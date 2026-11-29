@@ -1,6 +1,6 @@
 {
- "descricao": "CabIR pre-compilado para a Zoom G5 1.20 (gerado por g5/cabir_g5.py; ainda nao testado no pedal)",
- "testado_no_pedal": false,
+ "descricao": "CabIR pre-compilado para a Zoom G5 1.20 (gerado por g5/cabir_g5.py)",
+ "testado_no_pedal": true,
  "nir_max": 14,
  "magico": "0xcab1ba53",
  "secao_lo": "0xc0190000",

@@ -10,8 +10,8 @@ The self-test runs as on the G3 (Python-assembled section == compiled section).
 
 New-section size: 30,068 B, so the image ends exactly at flash 0x136000 (a 4 KB sector start;
 the G5 flash is free from 0x12F000 to the presets at 0x1D0000, see g5/README.md) and the section
-stays inside the free RAM window 0xC0190000..0xC0198000. Nothing built from this model has been
-flashed yet.
+stays inside the free RAM window 0xC0190000..0xC0198000. Tested on the pedal on 29/11/2026
+(2 IRs, then 14 IRs).
 
 Usage: python g5/cabir_g5.py [--saida g5/cabir_modelo_g5.json]
 """
@@ -42,10 +42,10 @@ def main():
     sys.argv = [sys.argv[0], "--saida", str(saida), "--nir-max", str(NIR_MAX)]
     cm.main()
     m = json.loads(saida.read_text(encoding="utf-8"))
-    m["descricao"] = "CabIR pre-compilado para a Zoom G5 1.20 (gerado por g5/cabir_g5.py; ainda nao testado no pedal)"
+    m["descricao"] = "CabIR pre-compilado para a Zoom G5 1.20 (gerado por g5/cabir_g5.py)"
     m["firmware"] = "G5 1.20"
     m["defs"] = {k: hex(v) for k, v in DEFS.items()}
-    m["testado_no_pedal"] = False
+    # testado_no_pedal: compilar_modelo keeps it only while the binary stays the same
     saida.write_text(json.dumps(m, indent=1) + "\n", encoding="utf-8")
 
 
