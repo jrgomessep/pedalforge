@@ -30,6 +30,10 @@ The CabIR knob records follow the same recipe as on the G3 (IR = Z-Organ's "Uppe
 
 The display art and the knob-box layout are different on the G5: the G3 image structs (117, with `0x40800001`) do not exist there. The first G5 CabIR can keep Bomber's picture; finding the G5 equivalent is left for later.
 
+### CabIR for the G5 (compiled, not flashed)
+
+`cabir_g5.py` compiles the G3's CabIR source (`g3/cabir/cabir_f14.c`, whose addresses are `FW_*` macros) with the G5 addresses and writes `cabir_modelo_g5.json`, in the same format as the G3 model. The audio code (1,792 B) fits in Bomber's area with 416 B to spare, and the self-test passes. Compared with the G3 build, the only differences are the address constants (checked in the disassembly). The new-section size limit (10,952 B, the G3 value) is provisional until the G5 flash map is known.
+
 Still unknown: the G5 flash chip and its map (where the image goes, the limit before the presets). The image is bigger than the G3's, so the flash is probably bigger than 1 MB.
 
 ### First test: IR in place of a CAB (data only)
@@ -81,6 +85,10 @@ A rotina de áudio do Z-Organ e os handlers dos knobs dele são idênticos aos d
 Os registros de knob do CabIR seguem a mesma receita da G3 (IR = "Upper" do Z-Organ renomeado, HPF, LPF com padrão 10, Level por último); nos registros de 48 bytes os campos passam de `+0x0A/+0x0C/+0x0E/+0x14/+0x24` para `+12/+16/+20/+28/+44`.
 
 A arte do display e a posição das caixas dos knobs são diferentes na G5: as estruturas de imagem da G3 (117, com `0x40800001`) não existem lá. O primeiro CabIR da G5 pode manter o desenho do Bomber; achar o equivalente da G5 fica para depois.
+
+### CabIR para a G5 (compilado, não gravado)
+
+O `cabir_g5.py` compila o código do CabIR da G3 (`g3/cabir/cabir_f14.c`, cujos endereços são macros `FW_*`) com os endereços da G5 e grava o `cabir_modelo_g5.json`, no mesmo formato do modelo da G3. O código de áudio (1.792 B) cabe na área do Bomber com 416 B de folga, e o autoteste passa. Comparado com a compilação da G3, as únicas diferenças são as constantes de endereço (conferidas no disassembly). O limite de tamanho da seção nova (10.952 B, o valor da G3) é provisório até conhecermos o mapa da flash da G5.
 
 Ainda não se sabe: o chip de flash da G5 e o mapa dela (onde a imagem é gravada, o limite antes dos presets). A imagem é maior que a da G3, então a flash provavelmente tem mais de 1 MB.
 
