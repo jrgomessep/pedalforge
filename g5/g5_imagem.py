@@ -43,14 +43,15 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "g3"))
-sys.path.insert(0, str(HERE.parent / "g3" / "cabir"))
-import g3_atualizar as up                      # noqa: E402  (PE helpers)
-import g3_loader_nucleo as nucleo              # noqa: E402  (IR processing, Modelo, Projeto)
+for _p in (HERE.parent / "loader", HERE.parent / "g3", HERE.parent / "g3" / "cabir"):
+    sys.path.insert(0, str(_p))
+import atualizar as up                         # noqa: E402  (PE helpers)
+import nucleo                                  # noqa: E402  (IR processing, Modelo, Projeto)
+import pedais                                  # noqa: E402
 from g3_map_effects import Mem                 # noqa: E402
 
-EXE_SHA = "bd43552be26a226d3fa4c3a906de5ef102b013538645d258688dd4862e48f791"
-BIN_SHA = "c5b1b2c77b12bfbe9a8e2ec2ad698d964bcebf26f19fd804fff7fb0318503162"
+G5 = pedais.G5
+EXE_SHA, BIN_SHA = G5.exe_sha, G5.bin_sha
 REC = 48                                       # effect/knob record size on the G5
 N_CABS = 23
 CAB_PTRS_SRC = 0xC011B740                      # .cinit source (section 9): 23 pointers to the blocks
@@ -59,12 +60,12 @@ SEC_CONST = 7                                  # section with the CAB blocks and
 IDS = 0xC011F830                               # ID array: entry = the effect's OnOff record
 ID_ZORGAN, ID_ALVO = 2, 9                      # CabIR takes Bomber's entry with Z-Organ's setup
 RAM_LIVRE = (0xC0190000, 0xC0198000)
-FLASH_IMAGEM = 0x25000                         # where the bootloader writes the image (2 MB dump)
-FLASH_FIM = 0x136000                           # default end of a grown image (4 KB sector start)
-FLASH_LIMITE = 0x1CF000                        # never past this: keeps 4 KB free before the presets at 0x1D0000
+FLASH_IMAGEM = G5.flash_imagem                 # 0x25000: where the bootloader writes the image (2 MB dump)
+FLASH_FIM = G5.flash_fim                       # 0x136000: default end of a grown image (4 KB sector start)
+FLASH_LIMITE = G5.flash_limite                 # 0x1CF000: keeps 4 KB free before the presets at 0x1D0000
 UI = ((0xC006AC90, "cabir_cond", 0xC005C014), (0xC006AD04, "cabir_desenha", 0xC000E560))
 UI_CMPEQ = (0xC006ACA4, bytes.fromhex("5a2a0100"), bytes.fromhex("5aa30400"))   # CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0
-MODELO = HERE / "cabir_modelo_g5.json"
+MODELO = G5.modelo
 AIS_SECTION_LOAD, AIS_JUMP_CLOSE = 0x58535901, 0x58535906
 
 
@@ -284,8 +285,7 @@ def main():
 
     out.mkdir(parents=True, exist_ok=True)
     (out / "bin_resource_mod.bin").write_bytes(mod)
-    up.UPDATER_SHA, up.BIN_ORIGINAL_SHA = EXE_SHA, BIN_SHA       # monta_updater checks these
-    novo_exe, modo = up.monta_updater(mod, a.updater)
+    novo_exe, modo = up.monta_updater(mod, a.updater, G5)
     up.confere_montagem(novo_exe, mod)
     exe_nome = a.updater.stem + "_MODIFICADO.exe"
     (out / exe_nome).write_bytes(novo_exe)
@@ -293,7 +293,7 @@ def main():
     rel = dict(aviso="IMAGEM MODIFICADA DA G5. Nao gravar sem backup verificado da flash.",
                updater_original=EXE_SHA, bin_original=BIN_SHA, bin_modificado=sha(mod),
                exe_modificado=sha(novo_exe),
-               tamanho_bin=len(mod), bytes_alterados_no_lugar=len(dif), patches=patches, secao_nova=nova,
+               tamanho_bin=len(mod), bytes_alterados=len(dif), patches=patches, secao_nova=nova,
                flash=dict(inicio=hex(FLASH_IMAGEM), fim=hex(FLASH_IMAGEM + len(mod))))
     (out / "relatorio.json").write_text(json.dumps(rel, indent=1, ensure_ascii=False), encoding="utf-8")
     for p in patches:

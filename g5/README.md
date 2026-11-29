@@ -8,6 +8,10 @@
 
 The G5 is very close to the G3: the same updater program, the same firmware format (an AIS stream in the updater's "BIN" resource, 1,088,128 B) and the same DSP memory map. The code was recompiled, so the addresses change.
 
+### Loader (window)
+
+The project's loader (`Loader Zoom.bat`, see [`../loader/README.md`](../loader/README.md)) recognizes the G5 from its official updater and builds CabIR (up to 14 IRs of 1024 points) and CAB swaps for it, calling `g5_imagem.py`. Built from the window, the phase 4 image comes out byte for byte the same as the one flashed and tested.
+
 ### What is known (firmware 1.20)
 
 | | G3 (2.10) | G5 (1.20) |
@@ -83,6 +87,10 @@ Back up the flash before the first flash.
 **Estado:** análise estática do firmware 1.20 feita e backup de 2 MB da flash tirado. Fase 1 (CAB 15 = ajuste do Marshall G12, imagem do mesmo tamanho) gravada e funcionando no pedal (29/11/2026). Fase 2 (imagem aumentada até `0x136000` na flash, só zeros) gravada e funcionando. Fase 3 (CabIR com 2 IRs no lugar do Bomber) gravada e funcionando. Fase 4 (CabIR com o banco cheio, 14 IRs de 1024 pontos) gravada e funcionando; os nomes dos IRs aparecem certos no display da G5.
 
 A G5 é muito parecida com a G3: o mesmo programa de atualização, o mesmo formato de firmware (stream AIS no recurso "BIN" do updater, 1.088.128 B) e o mesmo mapa de memória do DSP. O código foi recompilado, então os endereços mudam.
+
+### Loader (janela)
+
+O loader do projeto (`Loader Zoom.bat`, ver [`../loader/README.pt-BR.md`](../loader/README.pt-BR.md)) reconhece a G5 pelo updater oficial e monta para ela o CabIR (até 14 IRs de 1024 pontos) e as trocas de CAB, chamando o `g5_imagem.py`. Gerada pela janela, a imagem da fase 4 sai idêntica, byte a byte, à que foi gravada e testada.
 
 ### O que já se sabe (firmware 1.20)
 

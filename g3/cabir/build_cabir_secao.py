@@ -68,7 +68,7 @@ def alteracoes_entrada(mem, sym, codigo, kn, nome="CabIR", alvo="bomber"):
     mem: original 2.10 firmware (Mem); sym: addresses of cabir_p24, cabir_cond,
     cabir_desenha and cabir_arte; codigo: .text in Bomber's area (b"" if not used);
     kn: the 4 knob records (f14_knobs.json format). Each "before" is read from mem.
-    Used by build_cabir_secao.py and by the loader (g3_loader_nucleo.py)."""
+    Used by build_cabir_secao.py and by the loader (loader/nucleo.py)."""
     ID, ONOFF, IMG, NOME_ANT, P24_ANT, NKNOBS = ALVOS[alvo]
     cod = BOMBER_COD
     alts = []

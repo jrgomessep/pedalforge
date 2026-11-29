@@ -35,7 +35,7 @@ Generic patches (--alteracoes file.json): list of {addr, antes, depois, desc};
 each "antes" is checked byte for byte and nothing may overlap. Used by CabIR (cabir/ folder).
 
 New section (--secao-nova ADDRESS=file.bin): appends a SectionLoad before the
-JumpClose (the image grows; flash with g3_atualizar.py, not with --exe). Only the
+JumpClose (the image grows; flash with loader/atualizar.py, not with --exe). Only the
 RAM window with no references in the firmware or the bootloader is accepted (DIARIO, 29/11):
 RAM_LIVRE = 0xC00D8240..0xC0110000. The image must end by 0xF3000 in flash
 (the 0xF3000-0xF3FFF sector stays free before the presets); --sem-margem allows up to 0xF4000.
@@ -120,7 +120,7 @@ def main():
     if not a.cab and not a.rotulo_cab15 and not a.rotulo and not a.alteracoes and not a.secao_nova:
         sys.exit("nada a fazer: use --cab, --rotulo-cab15, --rotulo, --alteracoes e/ou --secao-nova")
     if a.secao_nova and a.exe:
-        sys.exit("--secao-nova aumenta a imagem: grave com g3_atualizar.py (sem --exe)")
+        sys.exit("--secao-nova aumenta a imagem: grave com loader/atualizar.py (sem --exe)")
 
     out = a.saida.resolve()
     if HERE == out or HERE in out.parents:
@@ -317,11 +317,11 @@ def main():
 
     out.mkdir(parents=True, exist_ok=True)
     (out / "bin_resource_mod.bin").write_bytes(new)
-    if a.exe:                                        # default: just the .bin (flash with g3_atualizar.py)
+    if a.exe:                                        # default: just the .bin (flash with loader/atualizar.py)
         exe_name = a.updater.stem + "_MODIFICADO.exe"
         (out / exe_name).write_bytes(new_exe)
     rel = dict(aviso="IMAGEM MODIFICADA. Nao gravar no pedal sem backup verificado da flash.",
-               gravar_com="python g3_atualizar.py <esta pasta>\\bin_resource_mod.bin",
+               gravar_com="python loader/atualizar.py <esta pasta>\\bin_resource_mod.bin --updater <updater oficial>",
                updater_original=EXE_SHA, bin_original=BIN_SHA,
                bin_modificado=sha(bytes(new)), exe_modificado=sha(bytes(new_exe)) if a.exe else None,
                pe_checksum_original=hex(pe.OPTIONAL_HEADER.CheckSum),

@@ -143,8 +143,8 @@ def main():
     ap.add_argument("--cgt", type=Path, default=Path(os.environ.get(
         "C6000_CGT", str(Path.home() / "Downloads" / "ti-cgt-c6000_8.5.0.LTS"))))
     a = ap.parse_args()
-    sys.path.insert(0, str(HERE.parent))
-    from g3_loader_nucleo import Modelo                     # noqa: E402
+    sys.path.insert(0, str(HERE.parent.parent / "loader"))
+    from nucleo import Modelo                               # noqa: E402
 
     tmp = Path(tempfile.mkdtemp(prefix="cabir_modelo_", dir=os.environ.get("CABIR_TMP")))
     base = compilar(a.cgt, a.nir_max, [], tmp / "modelo")

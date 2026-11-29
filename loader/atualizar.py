@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-g3_atualizar.py - Zoom G3 (2.10) update launcher.
+atualizar.py - Zoom G3/G5 update launcher.
 
-Pick a firmware (.bin = AIS stream, like the bin_resource_mod.bin that
-g3_rebuild_image.py generates) from any folder. The launcher:
-  1. checks the ORIGINAL Zoom updater (known SHA-256);
+Pick a firmware (.bin = AIS stream, like the bin_resource_mod.bin that the loader,
+g3/g3_rebuild_image.py or g5/g5_imagem.py generate) and the official updater of the
+same pedal. The launcher:
+  1. recognizes the pedal by the ORIGINAL Zoom updater (known SHA-256, pedais.py);
   2. validates the firmware: an AIS stream that closes exactly at the end, starts
-     with the "TIPA" magic and fits in flash with a margin: 0x25000 + size <= 0xF3000
-     (the 0xF3000-0xF3FFF sector is always left free before the presets at 0xF4000;
-     --sem-margem allows up to 0xF4000);
+     with the "TIPA" magic and fits in flash before the pedal's limit
+     (G3: 0x25000 + size <= 0xF3000, the 0xF3000-0xF3FFF sector stays free before the
+     presets at 0xF4000; G5: up to 0x1CF000, presets at 0x1D0000; --sem-margem allows
+     up to the presets);
   3. builds a temporary copy of the updater with that firmware in the "BIN" resource
      (in place if it fits; otherwise appended to the end of the .rsrc section, which
      is the last one in the exe) and recomputes the PE checksum;
@@ -18,15 +20,12 @@ g3_rebuild_image.py generates) from any folder. The launcher:
 No dependencies beyond the Python standard library (tkinter for the window).
 
 Usage:
-    python g3_atualizar.py                    # window to pick the .bin
-    python g3_atualizar.py firmware.bin       # direct
-    python g3_atualizar.py firmware.bin --so-montar output.exe  # build only, don't open
-    python g3_atualizar.py firmware.bin --sem-margem            # accept up to 0xF4000 (NOT recommended)
-    python g3_atualizar.py firmware.bin --updater "<Zoom G3v2 G3X System v2.10 Updater.exe>"
-The original updater is looked up in --updater, in the G3_UPDATER variable or in
-G3_v2.10_Win_E/SYSTEM version 2.00 or later/ next to this script.
-Before flashing: pedal with POWER OFF, hold both PATCH SELECT (v and ^)
-and plug in USB ("Ready for version update!").
+    python atualizar.py                                         # windows to pick the .bin and the updater
+    python atualizar.py firmware.bin --updater "<official updater.exe>"
+    python atualizar.py firmware.bin --updater ... --so-montar output.exe  # build only, don't open
+    python atualizar.py firmware.bin --updater ... --sem-margem            # up to the presets (NOT recommended)
+The updater can also come from the STOMPSMITH_UPDATER (or G3_UPDATER) variable.
+The G5 shows up as "ZOOM G3 Series" in the updater: never send a G3 image to a G5 or the reverse.
 """
 import hashlib
 import json
@@ -38,17 +37,17 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-UPDATER = HERE / "G3_v2.10_Win_E" / "SYSTEM version 2.00 or later" / "Zoom G3v2 G3X System v2.10 Updater.exe"
-UPDATER_SHA = "b78706aff25de25ee101c372bd669f288e394816191389d35b555c6defda04eb"
-BIN_ORIGINAL_SHA = "1f6da8f8d7fead8f9f32062b283e3e482e1f6afb278106c8764b9ec2b54839e3"
-FLASH_IMAGEM = 0x25000            # where the bootloader writes the image
-FLASH_PRESETS = 0xF4000           # start of the factory presets: the image must not touch it
-FLASH_MARGEM = 0xF3000            # default limit: keeps the 4 KB sector before the presets free
-LIMITE = FLASH_MARGEM             # replaced by FLASH_PRESETS with --sem-margem
+sys.path.insert(0, str(HERE))
+import pedais                                                 # noqa: E402
+
+
+def limite(pedal, sem_margem=False):
+    """Last flash address the image may reach: the margin, or the presets with --sem-margem."""
+    return pedal.flash_presets if sem_margem else pedal.flash_limite
 
 
 # ---------------------------------------------------------------- firmware validation
-def valida_ais(b):
+def valida_ais(b, pedal, sem_margem=False):
     """Checks the AIS stream end to end. Returns a list of (address, size) of the SectionLoads."""
     if len(b) < 8 or struct.unpack_from("<I", b, 0)[0] != 0x41504954:
         raise ValueError("nao comeca com o magico AIS 'TIPA'")
@@ -76,9 +75,10 @@ def valida_ais(b):
             raise ValueError(f"opcode AIS desconhecido {op:#x} em {p:#x}")
     if p != len(b):
         raise ValueError(f"o stream AIS termina em {p:#x}, mas o arquivo tem {len(b):#x} bytes")
-    if FLASH_IMAGEM + len(b) > LIMITE:
-        raise ValueError(f"grande demais: iria ate {FLASH_IMAGEM + len(b):#x} na flash "
-                         f"(limite {LIMITE:#x}; presets em {FLASH_PRESETS:#x})")
+    lim = limite(pedal, sem_margem)
+    if pedal.flash_imagem + len(b) > lim:
+        raise ValueError(f"grande demais para a {pedal.nome}: iria ate {pedal.flash_imagem + len(b):#x} na flash "
+                         f"(limite {lim:#x}; presets em {pedal.flash_presets:#x})")
     return secs
 
 
@@ -141,24 +141,40 @@ def _checksum(exe, pe):
 
 
 def acha_updater(updater=None):
-    """Original updater: the given path, the G3_UPDATER variable or the default folder next to the script."""
-    return Path(updater or os.environ.get("G3_UPDATER") or UPDATER)
+    """Original updater: the given path or the STOMPSMITH_UPDATER / G3_UPDATER variable."""
+    p = updater or os.environ.get("STOMPSMITH_UPDATER") or os.environ.get("G3_UPDATER")
+    if not p:
+        raise ValueError("indique o updater oficial da pedaleira (--updater ou STOMPSMITH_UPDATER)")
+    return Path(p)
 
 
-def monta_updater(firmware, updater=None):
+def pedal_do_updater(updater):
+    """(pedal, exe bytes) of an official updater; refuses any other file."""
     updater = acha_updater(updater)
     if not updater.exists():
-        raise ValueError(f"updater original nao encontrado: {updater} (use --updater ou G3_UPDATER)")
-    exe = bytearray(updater.read_bytes())
-    if hashlib.sha256(exe).hexdigest() != UPDATER_SHA:
-        raise ValueError(f"o updater original nao confere (SHA-256): {updater}")
+        raise ValueError(f"updater original nao encontrado: {updater}")
+    exe = updater.read_bytes()
+    pedal = pedais.por_updater(exe)
+    if pedal is None:
+        raise ValueError(f"nao e um updater oficial conhecido (SHA-256): {updater}\n"
+                         f"Suportados:\n{pedais.nomes_updaters()}")
+    return pedal, exe
+
+
+def monta_updater(firmware, updater, pedal=None):
+    """The official updater with `firmware` in its BIN resource. Returns (exe, how it was placed)."""
+    achado, exe = pedal_do_updater(updater)
+    if pedal is not None and achado is not pedal:
+        raise ValueError(f"o updater e o da {achado.nome}, mas a imagem e para a {pedal.nome}")
+    pedal = achado
+    exe = bytearray(exe)
     pe, opt, secs = _pe(exe)
     rsrc_rva, rsrc_size = struct.unpack_from("<II", exe, opt + 96 + 8 * 2)   # DataDirectory[2] = resources
     de = _entrada_bin(exe, secs, rsrc_rva)
     rva, size = struct.unpack_from("<II", exe, de)
     off = _rva_off(secs, rva)
-    if hashlib.sha256(exe[off:off + size]).hexdigest() != BIN_ORIGINAL_SHA:
-        raise ValueError("o recurso BIN do updater nao e o 2.10 esperado")
+    if hashlib.sha256(exe[off:off + size]).hexdigest() != pedal.bin_sha:
+        raise ValueError(f"o recurso BIN do updater nao e o {pedal.firmware} esperado")
     if len(firmware) <= size:                                 # fits in place
         exe[off:off + len(firmware)] = firmware
         exe[off + len(firmware):off + size] = bytes(size - len(firmware))
@@ -200,16 +216,19 @@ def confere_montagem(exe, firmware):
 
 
 # ---------------------------------------------------------------- flow
-def resumo(fw_path, firmware, secs):
+def resumo(fw_path, firmware, secs, pedal, sem_margem=False):
     sha = hashlib.sha256(firmware).hexdigest()
-    from g3_i18n import t
-    linhas = [t("Firmware: {p}", p=fw_path),
+    from i18n import t
+    lim = limite(pedal, sem_margem)
+    linhas = [t("Pedaleira: Zoom {pedal}", pedal=pedal.titulo),
+              t("Firmware: {p}", p=fw_path),
               t("Tamanho: {n} bytes (flash {ini:#x}..{fim:#x}; livre ate o limite {lim:#x}: {livre} B)",
-                n=len(firmware), ini=FLASH_IMAGEM, fim=FLASH_IMAGEM + len(firmware), lim=LIMITE,
-                livre=LIMITE - FLASH_IMAGEM - len(firmware)),
+                n=len(firmware), ini=pedal.flash_imagem, fim=pedal.flash_imagem + len(firmware), lim=lim,
+                livre=lim - pedal.flash_imagem - len(firmware)),
               f"SHA-256: {sha}",
               t("Secoes AIS: {n}", n=len(secs)),
-              t("E o firmware ORIGINAL 2.10 da Zoom.") if sha == BIN_ORIGINAL_SHA else t("Firmware MODIFICADO.")]
+              t("E o firmware ORIGINAL {versao} da Zoom.", versao=pedal.firmware) if sha == pedal.bin_sha
+              else t("Firmware MODIFICADO.")]
     rel = fw_path.with_name("relatorio.json")
     if rel.exists():
         try:
@@ -224,17 +243,30 @@ def resumo(fw_path, firmware, secs):
     return "\n".join(linhas)
 
 
-def prepara(fw_path, updater=None):
+def prepara(fw_path, updater, sem_margem=False):
+    """Checks the firmware against the pedal of `updater` and builds the updater copy.
+    Returns (firmware, AIS sections, exe, how the resource was placed, pedal)."""
+    pedal, _ = pedal_do_updater(updater)
     firmware = Path(fw_path).read_bytes()
-    secs = valida_ais(firmware)
-    exe, modo = monta_updater(firmware, updater)
+    secs = valida_ais(firmware, pedal, sem_margem)
+    rel = Path(fw_path).with_name("relatorio.json")             # images built here record their original firmware
+    if rel.exists():
+        try:
+            origem = json.loads(rel.read_text(encoding="utf-8")).get("bin_original")
+        except (ValueError, OSError):
+            origem = None
+        outro = next((p for p in pedais.PEDAIS if p.bin_sha == origem), None)
+        if outro is not None and outro is not pedal:
+            raise ValueError(f"esta imagem foi feita a partir do firmware da {outro.nome}, "
+                             f"mas o updater e o da {pedal.nome}")
+    exe, modo = monta_updater(firmware, updater, pedal)
     confere_montagem(exe, firmware)
-    return firmware, secs, exe, modo
+    return firmware, secs, exe, modo, pedal
 
 
-def abre_updater(firmware, exe):
+def abre_updater(firmware, exe, pedal):
     """Writes the built updater copy to a temporary folder and opens it."""
-    destino = Path(tempfile.gettempdir()) / f"G3_updater_{hashlib.sha256(firmware).hexdigest()[:8]}.exe"
+    destino = Path(tempfile.gettempdir()) / f"{pedal.nome}_updater_{hashlib.sha256(firmware).hexdigest()[:8]}.exe"
     destino.write_bytes(exe)
     subprocess.Popen([str(destino)], cwd=str(destino.parent))
     return destino
@@ -248,10 +280,9 @@ def main():
         i = args.index("--updater")
         updater = args[i + 1]
         del args[i:i + 2]
-    global LIMITE
-    if "--sem-margem" in args:
+    sem_margem = "--sem-margem" in args
+    if sem_margem:
         args.remove("--sem-margem")
-        LIMITE = FLASH_PRESETS
     if "--so-montar" in args:
         i = args.index("--so-montar")
         so_montar = Path(args[i + 1])
@@ -262,34 +293,39 @@ def main():
         from tkinter import filedialog, messagebox
         root = tk.Tk()
         root.withdraw()
-        fw = filedialog.askopenfilename(title="Escolha o firmware da G3 (.bin)",
-                                        filetypes=[("Firmware G3 (stream AIS)", "*.bin"), ("Todos", "*.*")],
+        fw = filedialog.askopenfilename(title="Escolha o firmware (.bin)",
+                                        filetypes=[("Firmware Zoom (stream AIS)", "*.bin"), ("Todos", "*.*")],
                                         initialdir=os.environ.get("G3_IMAGENS", str(Path.cwd())))
         if not fw:
             return
         args = [fw]
+        if not (updater or os.environ.get("STOMPSMITH_UPDATER") or os.environ.get("G3_UPDATER")):
+            updater = filedialog.askopenfilename(title="Escolha o updater oficial da mesma pedaleira (.exe)",
+                                                 filetypes=[("Updater da Zoom", "*.exe"), ("Todos", "*.*")])
+            if not updater:
+                return
     fw_path = Path(args[0])
     try:
-        firmware, secs, exe, modo = prepara(fw_path, updater)
+        firmware, secs, exe, modo, pedal = prepara(fw_path, updater, sem_margem)
     except Exception as e:                                    # noqa: BLE001
         if gui:
-            messagebox.showerror("G3 - firmware recusado", str(e))
+            messagebox.showerror("Firmware recusado", str(e))
         else:
             print("RECUSADO:", e)
         sys.exit(1)
-    texto = resumo(fw_path, firmware, secs) + f"\nRecurso no updater: {modo}."
+    texto = resumo(fw_path, firmware, secs, pedal, sem_margem) + f"\nRecurso no updater: {modo}."
     if so_montar:
         so_montar.write_bytes(exe)
         print(texto, f"\nupdater montado em {so_montar}")
         return
-    instr = ("\n\nNo pedal: POWER em OFF, segure os dois PATCH SELECT (v e ^) e conecte o USB "
-             "ate aparecer 'Ready for version update!'. Depois clique em Execute no updater.")
+    instr = pedal.instrucoes()
     if gui:
-        if not messagebox.askokcancel("G3 - confirmar firmware", texto + instr + "\n\nAbrir o updater agora?"):
+        if not messagebox.askokcancel(f"{pedal.nome} - confirmar firmware",
+                                      texto + instr + "\n\nAbrir o updater agora?"):
             return
     else:
         print(texto + instr)
-    abre_updater(firmware, exe)
+    abre_updater(firmware, exe, pedal)
 
 
 if __name__ == "__main__":

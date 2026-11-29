@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
+#!/usr/bin/env python3
 """
-g3_loader_nucleo.py - headless core of the Zoom G3 (2.10) IR loader.
+nucleo.py - headless core of the Zoom G3/G5 IR loader.
 
-Used by the window (g3_loader.py) and usable from the command line:
-  - reads the official 2.10 updater the user downloaded (checks the SHA-256);
+Used by the window (loader.py) and usable from the command line:
+  - reads the official updater the user downloaded and recognizes the pedal by its
+    SHA-256 (pedais.py): G3 2.10 or G5 1.20;
   - processes each IR (.wav from any folder): channel, sound onset, number of
     taps (256/512/768/1024), normalization, int16 quantization;
-  - computes the space: the new section has 10,952 B (flash limit at 0xF3000);
-  - builds the CabIR section from the precompiled model (cabir/cabir_modelo.json),
-    without needing TI's compiler;
-  - optionally fits IRs to the amps' CABs (g3_cab_fit, biquads only, 0 B in the section);
-  - generates the .bin with g3_rebuild_image.py (the usual checks).
+  - computes the space: the pedal's precompiled CabIR model gives the new-section size
+    (G3: 10,952 B, flash limit 0xF3000; G5: 30,068 B, the free RAM window);
+  - builds the CabIR section from the precompiled model, without needing TI's compiler;
+  - optionally fits IRs to the amps' CABs (g3_cab_fit, biquads only, 0 B in the section;
+    the G5 has the same 23 CAB blocks);
+  - generates the .bin with the pedal's builder (g3/g3_rebuild_image.py or
+    g5/g5_imagem.py), with their usual checks.
 
 Command-line usage (project saved by the window):
-    python g3_loader_nucleo.py projeto.json <updater.exe> <output_dir>
+    python nucleo.py projeto.json <updater.exe> <output_dir>
 """
 import json
 import os
@@ -27,21 +31,21 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE / "cabir"))
-from g3_i18n import t                                           # noqa: E402
+RAIZ = HERE.parent
+for _p in (HERE, RAIZ / "g3", RAIZ / "g3" / "cabir"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+import pedais                                                   # noqa: E402
+from i18n import t                                              # noqa: E402
 
-MODELO_PADRAO = HERE / "cabir" / "cabir_modelo.json"
-KNOBS_PADRAO = HERE / "cabir" / "f14_knobs.json"
+MODELO_PADRAO = pedais.G3.modelo
+KNOBS_PADRAO = RAIZ / "g3" / "cabir" / "f14_knobs.json"         # G3 knob records (the G5 builder makes its own)
 PONTOS = (256, 512, 768, 1024)
 CANAIS = ("esquerdo", "direito", "media")
 FS = 44100
-ARTE_ESTIMADA = 456                    # size of the art generated from 2.10 (checked when generating)
+ARTE_ESTIMADA = 456                    # size of the art generated from G3 2.10 (checked when generating)
 LINHA_MAX = 9                          # characters per name line on the display (bank maximum)
 LIMITES = (9, 5, 9)                    # per line: the 2nd one past 5-6 spills into the neighboring element (pedal, 29/11)
-EXE_SHA = "b78706aff25de25ee101c372bd669f288e394816191389d35b555c6defda04eb"
-BIN_SHA = "1f6da8f8d7fead8f9f32062b283e3e482e1f6afb278106c8764b9ec2b54839e3"
-CAB_NAMES = 0xC00D47D8                 # 3 text pointers per CAB (g3_rebuild_image.py)
 N_CABS = 22                            # CABs 0..21 (22 is the neutral one)
 GRADE = np.geomspace(40, 16000, 200)   # curve grid for the window
 
@@ -230,18 +234,23 @@ def processa(ir):
 
 
 # ---------------------------------------------------------------- firmware
+def arte_estimada(pedal):
+    """Display art size before the updater is read (only the G3 gets art)."""
+    return ARTE_ESTIMADA if pedal.arte else 0
+
+
 class Firmware:
-    """Official 2.10 updater, read and checked."""
+    """Official updater, read, checked and recognized (self.pedal: pedais.G3 or pedais.G5)."""
 
     def __init__(self, caminho):
-        import hashlib
         import pefile
         from g3_map_effects import Mem
         self.caminho = Path(caminho)
         exe = self.caminho.read_bytes()
-        if hashlib.sha256(exe).hexdigest() != EXE_SHA:
-            raise ValueError(t("este arquivo nao e o updater oficial 'Zoom G3v2 G3X System v2.10 Updater.exe' "
-                               "(SHA-256 diferente)"))
+        self.pedal = pedais.por_updater(exe)
+        if self.pedal is None:
+            raise ValueError(t("este arquivo nao e um updater oficial suportado (SHA-256 diferente). "
+                               "Suportados:\n{lista}", lista=pedais.nomes_updaters()))
         pe = pefile.PE(data=exe)
         for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
             if entry.name and entry.name.decode() == "BIN":
@@ -251,16 +260,27 @@ class Firmware:
                 break
         else:
             raise ValueError(t("recurso BIN nao encontrado no updater"))
-        if hashlib.sha256(self.blob).hexdigest() != BIN_SHA:
-            raise ValueError(t("o firmware dentro do updater nao e o 2.10 esperado"))
+        if pedais.sha256(self.blob) != self.pedal.bin_sha:
+            raise ValueError(t("o firmware dentro do updater nao e o {versao} esperado", versao=self.pedal.firmware))
         self.mem = Mem.from_ais(self.blob)
         self._arte = None
         self._cabs = None
+        self._modelo = None
+
+    def modelo(self):
+        """The pedal's precompiled CabIR model."""
+        if self._modelo is None:
+            self._modelo = Modelo.carregar(self.pedal.modelo)
+        return self._modelo
 
     def arte(self):
+        """CabIR display art (G3); b"" on the G5, which keeps Bomber's picture."""
         if self._arte is None:
-            from make_art import gera_arte
-            self._arte = gera_arte(self.mem)[0]
+            if self.pedal.arte:
+                from make_art import gera_arte
+                self._arte = gera_arte(self.mem)[0]
+            else:
+                self._arte = b""
         return self._arte
 
     def _cstr(self, addr):
@@ -269,30 +289,33 @@ class Firmware:
 
     def nomes_cabs(self):
         """[(L1, L2, L3)] of CABs 0..21 as they appear on the display."""
-        return [tuple(self._cstr(self.mem.u32(CAB_NAMES + k * 12 + 4 * j)) for j in range(3))
+        return [tuple(self._cstr(self.mem.u32(self.pedal.cab_nomes + k * 12 + 4 * j)) for j in range(3))
                 for k in range(N_CABS)]
 
     def cabs(self):
+        """(pointers, blocks of 55 floats) of the 23 CABs (22 is the neutral one)."""
         if self._cabs is None:
-            from g3_cab_response import load_cabs
-            self._cabs = load_cabs(self.mem)
+            ptrs = tuple(self.mem.u32(self.pedal.cab_blocos + 4 * k) for k in range(N_CABS + 1))
+            self._cabs = ptrs, [struct.unpack("<55f", self.mem.raw(p, 220)) for p in ptrs]
         return self._cabs
 
-    def textos_secao9(self):
-        """(Whole) texts that already exist in section 9: the only ones accepted in CAB labels."""
-        s9 = next(d for i, _, d in self.mem.secs if i == 9)
-        out, ini = set(), 0
-        for k, b in enumerate(s9):
-            if b == 0:
-                t = s9[ini:k]
-                if 1 <= len(t) <= LINHA_MAX and all(32 <= c < 127 for c in t):
-                    out.add(t.decode())
-                ini = k + 1
-        return sorted(out, key=lambda t: (t.upper(), t))
+    def _secao_textos(self):
+        return next(d for i, _, d in self.mem.secs if i == self.pedal.secao_textos)
 
-    def texto_existe(self, t):
-        s9 = next(d for i, _, d in self.mem.secs if i == 9)
-        return (t.encode("ascii", "replace") + b"\0") in s9
+    def textos_firmware(self):
+        """(Whole) texts that already exist in the firmware's text section: the only ones accepted in CAB labels."""
+        s = self._secao_textos()
+        out, ini = set(), 0
+        for k, b in enumerate(s):
+            if b == 0:
+                txt = s[ini:k]
+                if 1 <= len(txt) <= LINHA_MAX and all(32 <= c < 127 for c in txt):
+                    out.add(txt.decode())
+                ini = k + 1
+        return sorted(out, key=lambda x: (x.upper(), x))
+
+    def texto_existe(self, texto):
+        return (texto.encode("ascii", "replace") + b"\0") in self._secao_textos()
 
 
 # ---------------------------------------------------------------- IR in place of a CAB
@@ -377,31 +400,38 @@ def knobs_para(n_irs, caminho=KNOBS_PADRAO):
     return kn
 
 
+def _processa_irs(projeto, modelo, arte, log):
+    """Processes the project's IRs and checks the space. Returns [(q, scale, lines)]."""
+    proc = []
+    for k, ir in enumerate(projeto.irs):
+        r = processa(ir)
+        proc.append((r["q"], r["esc"], tuple(ir.linhas)))
+        log(t("IR {k}: {arquivo} -> {pontos} pontos, '{nome}', cauda cortada {cauda:.2f}%", k=k,
+              arquivo=ir.nome_arquivo(), pontos=ir.pontos, nome=" / ".join(ir.linhas), cauda=r["cauda_pct"]))
+    esp = modelo.espaco([len(q) for q, _, _ in proc], len(arte))
+    if esp["livre"] < 0:
+        raise ValueError(t("nao cabe: faltam {n} B na secao nova", n=-esp["livre"]))
+    return proc, esp
+
+
 def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
-    """Generates <saida>/bin_resource_mod.bin. ajustes: {n_cab: ajusta_cab result} already computed
-    (missing ones are computed here). Returns the path of the .bin."""
-    from build_cabir_secao import alteracoes_entrada
-    modelo = modelo or Modelo.carregar()
+    """Generates <saida>/bin_resource_mod.bin for fw.pedal. ajustes: {n_cab: ajusta_cab result} already
+    computed (missing ones are computed here). Returns the path of the .bin."""
+    pedal = fw.pedal
+    modelo = modelo or fw.modelo()
     saida = Path(saida).resolve()
-    if HERE.parent == saida or HERE.parent in saida.parents:
+    if RAIZ == saida or RAIZ in saida.parents:
         raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto stompsmith"))
     if not projeto.irs and not projeto.cabs:
         raise ValueError(t("nada a fazer: adicione IRs ao CabIR ou troque algum CAB"))
     if len(projeto.irs) > modelo.nir_max:
         raise ValueError(t("no maximo {n} IRs no CabIR", n=modelo.nir_max))
     args = []
-    tmp = Path(tempfile.mkdtemp(prefix="g3_loader_"))
-    if projeto.irs:
+    tmp = Path(tempfile.mkdtemp(prefix="stompsmith_loader_"))
+    if projeto.irs and pedal.id == "g3":
+        from build_cabir_secao import alteracoes_entrada
         arte = fw.arte()
-        proc = []
-        for k, ir in enumerate(projeto.irs):
-            r = processa(ir)
-            proc.append((r["q"], r["esc"], tuple(ir.linhas)))
-            log(t("IR {k}: {arquivo} -> {pontos} pontos, '{nome}', cauda cortada {cauda:.2f}%", k=k,
-                  arquivo=ir.nome_arquivo(), pontos=ir.pontos, nome=" / ".join(ir.linhas), cauda=r["cauda_pct"]))
-        esp = modelo.espaco([len(q) for q, _, _ in proc], len(arte))
-        if esp["livre"] < 0:
-            raise ValueError(t("nao cabe: faltam {n} B na secao nova", n=-esp["livre"]))
+        proc, esp = _processa_irs(projeto, modelo, arte, log)
         sec = modelo.montar_secao(proc, arte)
         if len(sec) != esp["total"]:
             raise ValueError("tamanho da secao diferente do calculado")
@@ -415,6 +445,12 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
         args += ["--alteracoes", str(tmp / "cabir.json"),
                  "--secao-nova", f"{modelo.sec_lo:X}={tmp / 'secao.bin'}"]
         log(t("secao nova: {n} de {tam} B ({livre} B livres)", n=len(sec), tam=modelo.sec_tam, livre=esp["livre"]))
+    elif projeto.irs:                                            # G5: g5_imagem.py builds the section and the patches
+        _, esp = _processa_irs(projeto, modelo, b"", log)
+        Projeto(irs=projeto.irs).salvar(tmp / "cabir_irs.json")
+        args += ["--cabir", str(tmp / "cabir_irs.json")]
+        log(t("secao nova: {n} de {tam} B ({livre} B livres)", n=esp["total"], tam=modelo.sec_tam,
+              livre=esp["livre"]))
     ajustes = dict(ajustes or {})
     for n, troca in sorted(projeto.cabs.items()):
         aj = ajustes.get(n)
@@ -426,19 +462,19 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
         log(t("CAB {n}: {arquivo}, erro RMS {rms} dB", n=n, arquivo=Path(troca.caminho).name, rms=aj["erro_rms_db"]))
         if troca.rotulo:
             erro = valida_linhas(troca.rotulo)
-            faltam = [t for t in troca.rotulo if not fw.texto_existe(t)]
+            faltam = [x for x in troca.rotulo if not fw.texto_existe(x)]
             if erro or faltam:
                 raise ValueError(t("rotulo do CAB {n}: {erro}", n=n, erro=erro or t(
                     "textos que nao existem no firmware: {textos}", textos=", ".join(faltam))))
             args += ["--rotulo", f"{n}={'/'.join(troca.rotulo)}"]
-    cmd = [sys.executable, str(HERE / "g3_rebuild_image.py"), str(fw.caminho), str(saida)] + args
-    r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(HERE),
+    cmd = [sys.executable, str(pedal.montador), str(fw.caminho), str(saida)] + args
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(pedal.montador.parent),
                        env=dict(os.environ, PYTHONIOENCODING="utf-8"))
     for linha in (r.stdout + r.stderr).splitlines():
         if linha.strip() and not linha.startswith((" ", "{", "}", "\"")):
             log(linha)
     if r.returncode != 0:
-        raise RuntimeError(t("g3_rebuild_image.py recusou a imagem (veja o registro)"))
+        raise RuntimeError(t("{script} recusou a imagem (veja o registro)", script=pedal.montador.name))
     projeto.salvar(saida / "projeto_loader.json")
     return saida / "bin_resource_mod.bin"
 

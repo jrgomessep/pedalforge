@@ -28,7 +28,7 @@ FS = 44100
 
 def converte(x, fs, n, normalizar=True):
     """IR (float, any fs) -> (q int16[n], scale, quantization error in dB).
-    Also used by the loader (g3_loader_nucleo.py)."""
+    Also used by the loader (loader/nucleo.py)."""
     if fs != FS:
         from scipy.signal import resample_poly
         g = gcd(FS, fs)

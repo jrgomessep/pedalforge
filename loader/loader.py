@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """
-g3_loader.py - windowed IR loader for the Zoom G3 (firmware 2.10).
+loader.py - windowed IR loader for the Zoom G3 (firmware 2.10) and G5 (firmware 1.20).
 
-  - pick the official 2.10 updater (downloaded from Zoom's website);
+  - pick the official updater (downloaded from Zoom's website); the pedal is recognized
+    from it (pedais.py) and everything else follows: CabIR model and IR limit (G3: 5 IRs
+    of 1024 points with display art; G5: 14, keeping Bomber's picture), CAB names,
+    flash map and the update-mode instructions;
   - CabIR: add IRs (.wav from any folder), set order, 3-line name,
     taps (256/512/768/1024), channel, normalization and leading-silence trim;
     the meter shows how much of the new section each IR takes and how much is left;
@@ -11,9 +14,9 @@ g3_loader.py - windowed IR loader for the Zoom G3 (firmware 2.10).
   - build the .bin and send it to the pedal (opens the Zoom updater with it).
 
 Nothing is flashed without confirmation. Before the first flash, back up the flash chip
-(docs/hardware/backup-flash.md).
+(g3/docs/hardware/backup-flash.md; G5: g5/README.md).
 
-Usage: python g3_loader.py [projeto.json]
+Usage: python loader.py [projeto.json]
 """
 import json
 import os
@@ -27,55 +30,61 @@ from tkinter import filedialog, messagebox, ttk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import g3_i18n as i18n                                           # noqa: E402
-from g3_i18n import t                                            # noqa: E402
+import i18n                                                      # noqa: E402
+from i18n import t                                               # noqa: E402
 
 
-DEBUG = os.environ.get("G3_DEBUG") == "1"       # "Loader G3 - debug.bat": log and errors also on the console
+DEBUG = "1" in (os.environ.get("STOMPSMITH_DEBUG"), os.environ.get("G3_DEBUG"))   # "Loader Zoom - debug.bat"
+ERRO_TXT = Path(tempfile.gettempdir()) / "stompsmith_loader_erro.txt"
 
 
 def erro_fatal(titulo, exc):
-    """Without a console (pythonw), shows the error in a window and writes it to g3_loader_erro.txt."""
+    """Without a console (pythonw), shows the error in a window and writes it to ERRO_TXT."""
     import traceback
     txt = "".join(traceback.format_exception(exc))
     if DEBUG:
         print(txt, file=sys.stderr, flush=True)
     try:
-        (Path(tempfile.gettempdir()) / "g3_loader_erro.txt").write_text(txt, encoding="utf-8")
+        ERRO_TXT.write_text(txt, encoding="utf-8")
     except OSError:
         pass
     try:
         r = tk.Tk()
         r.withdraw()
         messagebox.showerror(titulo, t("{erro}\n\nDetalhes em {arquivo}", erro=exc,
-                                       arquivo=Path(tempfile.gettempdir()) / "g3_loader_erro.txt"))
+                                       arquivo=ERRO_TXT))
         r.destroy()
     except Exception:                                            # noqa: BLE001
         print(txt, file=sys.stderr)
 
 
 try:
-    import g3_loader_nucleo as nucleo                            # noqa: E402
+    import nucleo                                                # noqa: E402
+    import pedais                                                # noqa: E402
 except Exception as _e:                                          # noqa: BLE001
-    erro_fatal("Loader G3 - faltam dependências / missing dependencies",
-               Exception(f"{_e}\n\nRode 'Loader G3.bat' (ele instala o que falta) ou "
+    erro_fatal("Loader Zoom - faltam dependências / missing dependencies",
+               Exception(f"{_e}\n\nRode 'Loader Zoom.bat' (ele instala o que falta) ou "
                          f"'pip install -r requirements.txt'.\n"
-                         f"Run 'Loader G3.bat' (it installs what is missing) or "
+                         f"Run 'Loader Zoom.bat' (it installs what is missing) or "
                          f"'pip install -r requirements.txt'."))
     sys.exit(1)
 
-CONFIG = Path(os.environ.get("APPDATA", Path.home())) / "stompsmith" / "g3_loader.json"
+PASTA_CONFIG = Path(os.environ.get("APPDATA", Path.home())) / "stompsmith"
+CONFIG = PASTA_CONFIG / "loader.json"
+CONFIG_ANTIGA = PASTA_CONFIG / "g3_loader.json"                  # before the G3/G5 loader: read once
 CORES_IR = ["#2a78d6", "#e8743b", "#19a979", "#d64e8f", "#8f6bd6",
             "#c9a227", "#1fa3b8", "#b5523b", "#5c8f2e", "#6b7a99"]
 COR_FIXO, COR_ARTE, COR_LIVRE, COR_ESTOURO = "#9aa0a6", "#6b6f75", "#ffffff", "#d93025"
-TITULO = "stompsmith - loader de IRs da Zoom G3 (2.10)"
+TITULO = "stompsmith - loader de IRs Zoom G3/G5"
 
 
 def carrega_config():
-    try:
-        return json.loads(CONFIG.read_text(encoding="utf-8"))
-    except Exception:                                            # noqa: BLE001
-        return {}
+    for arq in (CONFIG, CONFIG_ANTIGA):
+        try:
+            return json.loads(arq.read_text(encoding="utf-8"))
+        except Exception:                                        # noqa: BLE001
+            pass
+    return {}
 
 
 def salva_config(cfg):
@@ -156,11 +165,12 @@ class Loader(tk.Tk):
         super().__init__()
         self.cfg = carrega_config()
         i18n.define(self.cfg.get("idioma") or i18n.idioma_sistema())
-        TITULO = t("stompsmith - loader de IRs da Zoom G3 (2.10)")
+        TITULO = t("stompsmith - loader de IRs Zoom G3/G5")
         self.title(TITULO)
         self.geometry(estado["geometria"] if estado else "1180x800")
         self.minsize(1000, 700)
-        self.modelo = nucleo.Modelo.carregar()
+        self.pedal = pedais.por_id(self.cfg.get("pedal")) or pedais.G3     # until an updater is read
+        self.modelo = nucleo.Modelo.carregar(self.pedal.modelo)
         self.fw = None
         self.projeto = nucleo.Projeto()
         self.cache = {}                     # IR key -> processa() result
@@ -223,12 +233,12 @@ class Loader(tk.Tk):
 
         topo = ttk.Frame(self, padding=(10, 8, 10, 0))
         topo.pack(fill="x")
-        ttk.Label(topo, text=t("Updater oficial 2.10:")).pack(side="left")
+        ttk.Label(topo, text=t("Updater oficial (G3 2.10 ou G5 1.20):")).pack(side="left")
         self.var_updater = tk.StringVar(value=self.cfg.get("updater", ""))
         ttk.Entry(topo, textvariable=self.var_updater, state="readonly").pack(side="left", fill="x",
                                                                                expand=True, padx=6)
         ttk.Button(topo, text=t("Procurar..."), command=self._escolhe_updater).pack(side="left")
-        self.lbl_updater = ttk.Label(topo, text="", width=26)
+        self.lbl_updater = ttk.Label(topo, text="", width=30)
         self.lbl_updater.pack(side="left", padx=(8, 0))
         self.var_idioma = tk.StringVar(value=i18n.IDIOMAS[i18n.LANG])
         cb = ttk.Combobox(topo, textvariable=self.var_idioma, values=list(i18n.IDIOMAS.values()),
@@ -237,15 +247,10 @@ class Loader(tk.Tk):
         cb.bind("<<ComboboxSelected>>", lambda e: self._troca_idioma())
         ttk.Label(topo, text=t("Idioma:")).pack(side="right", padx=(12, 4))
 
-        if not self.modelo.testado:
-            ttk.Label(self, style="Aviso.TLabel", wraplength=1100, text=t(
-                "Atenção: esta versão do CabIR (montada pelo loader, até {n} IRs) ainda não foi gravada num pedal "
-                "real. Antes de gravar, faça o backup da flash (docs/hardware/backup-flash.md) e tenha à mão uma "
-                "imagem que já funcionou ou o updater original para voltar.", n=self.modelo.nir_max)
-            ).pack(fill="x", padx=10, pady=(8, 0))
-
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=10, pady=8)
+        self.lbl_aviso = ttk.Label(self, style="Aviso.TLabel", wraplength=1100)
+        self._mostra_aviso()
         self.nb.add(self._aba_irs(self.nb), text=t("  CabIR: IRs  "))
         self.nb.add(self._aba_cabs(self.nb), text=t("  IR no lugar de um CAB  "))
 
@@ -399,6 +404,17 @@ class Loader(tk.Tk):
         dir_.rowconfigure(7, weight=1)
         return f
 
+    def _mostra_aviso(self):
+        """Yellow banner while the pedal's CabIR model has not been tested on a real pedal."""
+        if self.modelo.testado:
+            self.lbl_aviso.pack_forget()
+            return
+        self.lbl_aviso.configure(text=t(
+            "Atenção: esta versão do CabIR para a {pedal} (montada pelo loader, até {n} IRs) ainda não foi gravada "
+            "num pedal real. Antes de gravar, faça o backup da flash e tenha à mão uma imagem que já funcionou ou o "
+            "updater original para voltar.", pedal=self.pedal.nome, n=self.modelo.nir_max))
+        self.lbl_aviso.pack(fill="x", padx=10, pady=(8, 0), before=self.nb)
+
     # ------------------------------------------------------------ log / tasks
     def escreve(self, txt):
         if DEBUG:
@@ -449,7 +465,8 @@ class Loader(tk.Tk):
     # ------------------------------------------------------------ updater
     def _escolhe_updater(self):
         p = filedialog.askopenfilename(
-            title=t("Escolha o updater oficial da G3 (Zoom G3v2 G3X System v2.10 Updater.exe)"),
+            title=t("Escolha o updater oficial da pedaleira (G3: Zoom G3v2 G3X System v2.10 Updater.exe; "
+                    "G5: Zoom G5 System v1.20 Updater.exe)"),
             filetypes=[(t("Updater da Zoom"), "*.exe"), (t("Todos"), "*.*")],
             initialdir=str(Path(self.var_updater.get()).parent) if self.var_updater.get() else None)
         if p:
@@ -470,10 +487,20 @@ class Loader(tk.Tk):
         self._usa_fw(fw)
 
     def _usa_fw(self, fw):
-        self.fw = fw
+        troca = self.fw is not None and fw.pedal is not self.pedal
+        self.fw, self.pedal = fw, fw.pedal
+        self.modelo = fw.modelo()
+        if troca:                                    # the last .bin and the CAB fits were for the other pedal
+            self.ultimo_bin, self.ajustes = None, {}
+            self.escreve(t("Pedaleira trocada: agora {pedal}. Gere o .bin de novo antes de enviar.",
+                           pedal=self.pedal.titulo))
+        self.cfg["pedal"] = self.pedal.id
+        salva_config(self.cfg)
+        self.title(f"{TITULO} - {self.pedal.titulo}")
+        self._mostra_aviso()
         self.var_updater.set(str(fw.caminho))
-        self.lbl_updater.configure(text=t("✓ 2.10 original conferido"), style="Ok.TLabel")
-        textos = fw.textos_secao9()
+        self.lbl_updater.configure(text=t("✓ {pedal} original conferido", pedal=self.pedal.titulo), style="Ok.TLabel")
+        textos = fw.textos_firmware()
         for cb in self.cb_rot:
             cb.configure(values=textos)
         self._atualiza_tudo()
@@ -734,7 +761,7 @@ class Loader(tk.Tk):
         self._atualiza_tudo(manter_selecao)
 
     def _espaco(self):
-        arte = len(self.fw.arte()) if self.fw else nucleo.ARTE_ESTIMADA
+        arte = len(self.fw.arte()) if self.fw else nucleo.arte_estimada(self.pedal)
         return self.modelo.espaco([ir.pontos for ir in self.projeto.irs], arte)
 
     def _atualiza_tudo(self, manter_selecao=False):
@@ -769,7 +796,11 @@ class Loader(tk.Tk):
         self.esp = esp
         self._desenha_barra()
         n = len(self.projeto.irs)
-        if esp["livre"] >= 0:
+        if n > self.modelo.nir_max:
+            self.lbl_mem.configure(text=t(
+                "A {pedal} aceita no máximo {nmax} IRs no CabIR: remova {k}.", pedal=self.pedal.nome,
+                nmax=self.modelo.nir_max, k=n - self.modelo.nir_max), foreground="#c5221f")
+        elif esp["livre"] >= 0:
             self.lbl_mem.configure(text=t(
                 "Seção nova: {total} de {limite} usados, {livre} livres  |  IRs: {n} de {nmax}  |  cabe mais: "
                 "{a} de 1024, {b} de 512 ou {c} de 256 pontos", total=fmt_b(esp["total"]), limite=fmt_b(esp["limite"]),
@@ -817,7 +848,7 @@ class Loader(tk.Tk):
 
     def _atualiza_botoes(self):
         pode = bool(self.fw) and not self.ocupado and (self.projeto.irs or self.projeto.cabs) \
-            and self.esp["livre"] >= 0
+            and self.esp["livre"] >= 0 and len(self.projeto.irs) <= self.modelo.nir_max
         self.btn_gerar.configure(state="normal" if pode else "disabled")
         self.btn_enviar.configure(state="normal" if (pode or (self.ultimo_bin and not self.sujo))
                                   and not self.ocupado else "disabled")
@@ -935,22 +966,21 @@ class Loader(tk.Tk):
                 return
             self._gerar(depois=self._enviar)
             return
-        import g3_atualizar as atu
+        import atualizar as atu
         try:
-            firmware, secs, exe, modo = atu.prepara(self.ultimo_bin, self.fw.caminho)
+            firmware, secs, exe, modo, pedal = atu.prepara(self.ultimo_bin, self.fw.caminho)
         except Exception as e:                                   # noqa: BLE001
             messagebox.showerror(TITULO, t("Firmware recusado:\n{erro}", erro=e))
             return
-        texto = atu.resumo(Path(self.ultimo_bin), firmware, secs)
+        texto = atu.resumo(Path(self.ultimo_bin), firmware, secs, pedal)
         aviso = "" if self.modelo.testado else t(
             "\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num pedal real. "
             "Tenha o backup da flash antes de continuar.")
-        instr = t("\n\nNo pedal: POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB até aparecer "
-                  "'Ready for version update!'. Depois clique em Execute no updater que vai abrir.")
-        if not messagebox.askokcancel(TITULO + t(" - enviar"), texto + aviso + instr + t("\n\nAbrir o updater agora?"),
+        if not messagebox.askokcancel(TITULO + t(" - enviar"),
+                                      texto + aviso + pedal.instrucoes() + t("\n\nAbrir o updater agora?"),
                                       icon="warning"):
             return
-        destino = atu.abre_updater(firmware, exe)
+        destino = atu.abre_updater(firmware, exe, pedal)
         self.escreve(t("updater aberto: {p}", p=destino))
 
     def _fechar(self):
@@ -966,9 +996,9 @@ def main():
         try:
             app = Loader(sys.argv[1] if len(sys.argv) > 1 else None, estado=estado)
         except Exception as e:                                   # noqa: BLE001
-            erro_fatal(t("Loader G3 - erro ao abrir"), e)
+            erro_fatal(t("Loader Zoom - erro ao abrir"), e)
             sys.exit(1)
-        app.report_callback_exception = lambda tipo, e, tb: erro_fatal(t("Loader G3 - erro"), e)
+        app.report_callback_exception = lambda tipo, e, tb: erro_fatal(t("Loader Zoom - erro"), e)
         app.mainloop()
         estado = app.reabrir                                     # set by _troca_idioma
         if not estado:

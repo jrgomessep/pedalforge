@@ -1,9 +1,9 @@
 """
-g3_i18n.py - interface language for the G3 loader (Portuguese or English).
+i18n.py - interface language for the G3/G5 loader (Portuguese or English).
 
 The Portuguese text is the key: t("texto {x}", x=1) returns it as is in Portuguese,
 or the English entry from EN, formatted with the same fields. A missing entry falls
-back to Portuguese, so nothing breaks; `python g3_i18n.py` lists missing entries and
+back to Portuguese, so nothing breaks; `python i18n.py` lists missing entries and
 entries whose {fields} differ from the Portuguese.
 """
 import locale
@@ -36,22 +36,24 @@ def t(s, **kw):
 
 EN = {
     # --- startup / fatal errors
-    "Loader G3 - erro ao abrir": "G3 Loader - error on startup",
-    "Loader G3 - erro": "G3 Loader - error",
+    "Loader Zoom - erro ao abrir": "Zoom Loader - error on startup",
+    "Loader Zoom - erro": "Zoom Loader - error",
     "{erro}\n\nDetalhes em {arquivo}": "{erro}\n\nDetails in {arquivo}",
-    "stompsmith - loader de IRs da Zoom G3 (2.10)": "stompsmith - Zoom G3 (2.10) IR loader",
+    "stompsmith - loader de IRs Zoom G3/G5": "stompsmith - Zoom G3/G5 IR loader",
     # --- top bar
-    "Updater oficial 2.10:": "Official 2.10 updater:",
+    "Updater oficial (G3 2.10 ou G5 1.20):": "Official updater (G3 2.10 or G5 1.20):",
     "Procurar...": "Browse...",
     "Idioma:": "Language:",
     "✗ não confere": "✗ does not match",
-    "✓ 2.10 original conferido": "✓ original 2.10 verified",
-    ("Atenção: esta versão do CabIR (montada pelo loader, até {n} IRs) ainda não foi gravada num pedal real. "
-     "Antes de gravar, faça o backup da flash (docs/hardware/backup-flash.md) e tenha à mão uma imagem que já "
-     "funcionou ou o updater original para voltar."):
-    ("Warning: this CabIR version (built by the loader, up to {n} IRs) has not been flashed to a real pedal yet. "
-     "Before flashing, back up the flash (docs/hardware/backup-flash.md) and keep an image that already worked, or "
-     "the original updater, at hand to go back."),
+    "✓ {pedal} original conferido": "✓ original {pedal} verified",
+    ("Atenção: esta versão do CabIR para a {pedal} (montada pelo loader, até {n} IRs) ainda não foi gravada num "
+     "pedal real. Antes de gravar, faça o backup da flash e tenha à mão uma imagem que já funcionou ou o updater "
+     "original para voltar."):
+    ("Warning: this CabIR version for the {pedal} (built by the loader, up to {n} IRs) has not been flashed to a "
+     "real pedal yet. Before flashing, back up the flash and keep an image that already worked, or the original "
+     "updater, at hand to go back."),
+    "Pedaleira trocada: agora {pedal}. Gere o .bin de novo antes de enviar.":
+        "Pedal changed: now {pedal}. Build the .bin again before sending.",
     # --- tabs
     "  CabIR: IRs  ": "  CabIR: IRs  ",
     "  IR no lugar de um CAB  ": "  IR in place of a CAB  ",
@@ -61,6 +63,8 @@ EN = {
      "{b} de 512 ou {c} de 256 pontos"):
     ("New section: {total} of {limite} used, {livre} free  |  IRs: {n} of {nmax}  |  room for: {a} of 1024, "
      "{b} of 512 or {c} of 256 taps"),
+    "A {pedal} aceita no máximo {nmax} IRs no CabIR: remova {k}.":
+        "The {pedal} takes at most {nmax} IRs in CabIR: remove {k}.",
     "NÃO CABE: faltam {falta}. Diminua os pontos de algum IR ou remova um IR.":
         "DOES NOT FIT: {falta} short. Reduce the taps of an IR or remove an IR.",
     ("Fixo do CabIR (interface, filtros, banco e nomes): {fixo}  |  arte do display: {arte}  |  código de áudio na "
@@ -155,8 +159,10 @@ EN = {
     "a ajustar": "to fit",
     # --- tasks / project
     "Espere a tarefa atual terminar.": "Wait for the current task to finish.",
-    "Escolha o updater oficial da G3 (Zoom G3v2 G3X System v2.10 Updater.exe)":
-        "Choose the official G3 updater (Zoom G3v2 G3X System v2.10 Updater.exe)",
+    ("Escolha o updater oficial da pedaleira (G3: Zoom G3v2 G3X System v2.10 Updater.exe; "
+     "G5: Zoom G5 System v1.20 Updater.exe)"):
+    ("Choose the pedal's official updater (G3: Zoom G3v2 G3X System v2.10 Updater.exe; "
+     "G5: Zoom G5 System v1.20 Updater.exe)"),
     "Updater da Zoom": "Zoom updater",
     "Salvar projeto": "Save project",
     "Abrir projeto": "Open project",
@@ -182,27 +188,37 @@ EN = {
     "Firmware recusado:\n{erro}": "Firmware rejected:\n{erro}",
     "\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num pedal real. Tenha o backup da flash antes de continuar.":
         "\n\nWARNING: this CabIR version has not been tested on a real pedal yet. Have the flash backup before going on.",
-    ("\n\nNo pedal: POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB até aparecer "
-     "'Ready for version update!'. Depois clique em Execute no updater que vai abrir."):
-    ("\n\nOn the pedal: POWER OFF, hold both PATCH SELECT buttons (▼ and ▲) and plug in USB until "
-     "'Ready for version update!' appears. Then click Execute in the updater that will open."),
+    # --- pedais.Pedal.instrucoes (update mode)
+    ("\n\nNa G3: POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB até aparecer "
+     "'Ready for version update!'. Confira que a pedaleira conectada é a G3. Depois clique em Execute "
+     "no updater que vai abrir."):
+    ("\n\nOn the G3: POWER OFF, hold both PATCH SELECT buttons (▼ and ▲) and plug in USB until "
+     "'Ready for version update!' appears. Make sure the connected pedal is the G3. Then click Execute "
+     "in the updater that will open."),
+    ("\n\nNa G5: com o POWER em OFF e o USB conectado, segure os pedais 1 e 2 e ligue o POWER até "
+     "aparecer 'Ready for version update!'. O updater mostra 'ZOOM G3 Series' também para a G5: confira "
+     "que a pedaleira conectada é a G5. Depois clique em Execute no updater que vai abrir."):
+    ("\n\nOn the G5: with POWER OFF and USB connected, hold foot switches 1 and 2 and turn the POWER on "
+     "until 'Ready for version update!' appears. The updater shows 'ZOOM G3 Series' for the G5 too: make "
+     "sure the connected pedal is the G5. Then click Execute in the updater that will open."),
     " - enviar": " - send",
     "\n\nAbrir o updater agora?": "\n\nOpen the updater now?",
     "updater aberto: {p}": "updater opened: {p}",
     "Há alterações que não foram salvas nem geradas. Sair mesmo assim?":
         "There are changes that were neither saved nor built. Quit anyway?",
-    # --- g3_atualizar.resumo (send confirmation)
+    # --- atualizar.resumo (send confirmation)
+    "Pedaleira: Zoom {pedal}": "Pedal: Zoom {pedal}",
     "Firmware: {p}": "Firmware: {p}",
     "Tamanho: {n} bytes (flash {ini:#x}..{fim:#x}; livre ate o limite {lim:#x}: {livre} B)":
         "Size: {n} bytes (flash {ini:#x}..{fim:#x}; free up to the {lim:#x} limit: {livre} B)",
     "Secoes AIS: {n}": "AIS sections: {n}",
-    "E o firmware ORIGINAL 2.10 da Zoom.": "This is Zoom's ORIGINAL 2.10 firmware.",
+    "E o firmware ORIGINAL {versao} da Zoom.": "This is Zoom's ORIGINAL {versao} firmware.",
     "Firmware MODIFICADO.": "MODIFIED firmware.",
     "relatorio.json confere: {n} bytes alterados, {p} alteracoes.": "relatorio.json matches: {n} bytes changed, {p} patches.",
     "ATENCAO: relatorio.json ao lado NAO corresponde a este .bin.":
         "WARNING: the relatorio.json next to it does NOT match this .bin.",
     "relatorio.json ilegivel: {erro}": "relatorio.json unreadable: {erro}",
-    # --- g3_loader_nucleo messages
+    # --- nucleo messages
     "no maximo {n} IRs": "at most {n} IRs",
     "{arquivo}: pontos tem de ser um de {pontos}": "{arquivo}: taps must be one of {pontos}",
     "{arquivo}: canal invalido": "{arquivo}: invalid channel",
@@ -212,10 +228,11 @@ EN = {
         "'{texto}': use only letters, digits and simple symbols (no accents, quotes or \\)",
     "o nome nao pode ficar vazio": "the name can't be empty",
     "{arquivo}: arquivo sem amostras": "{arquivo}: file has no samples",
-    "este arquivo nao e o updater oficial 'Zoom G3v2 G3X System v2.10 Updater.exe' (SHA-256 diferente)":
-        "this file is not the official 'Zoom G3v2 G3X System v2.10 Updater.exe' (SHA-256 differs)",
+    "este arquivo nao e um updater oficial suportado (SHA-256 diferente). Suportados:\n{lista}":
+        "this file is not a supported official updater (SHA-256 differs). Supported:\n{lista}",
     "recurso BIN nao encontrado no updater": "BIN resource not found in the updater",
-    "o firmware dentro do updater nao e o 2.10 esperado": "the firmware inside the updater is not the expected 2.10",
+    "o firmware dentro do updater nao e o {versao} esperado":
+        "the firmware inside the updater is not the expected {versao}",
     "ajuste instavel (raio {raio:.5f}); tente outro IR": "unstable fit (radius {raio:.5f}); try another IR",
     "arquivo de projeto desconhecido": "unknown project file",
     "escolha uma pasta de saida fora da pasta do projeto stompsmith":
@@ -230,7 +247,7 @@ EN = {
     "CAB {n}: {arquivo}, erro RMS {rms} dB": "CAB {n}: {arquivo}, RMS error {rms} dB",
     "textos que nao existem no firmware: {textos}": "texts not in the firmware: {textos}",
     "rotulo do CAB {n}: {erro}": "CAB {n} label: {erro}",
-    "g3_rebuild_image.py recusou a imagem (veja o registro)": "g3_rebuild_image.py rejected the image (see the log)",
+    "{script} recusou a imagem (veja o registro)": "{script} rejected the image (see the log)",
 }
 
 
@@ -268,7 +285,7 @@ def verifica(arquivos):
 if __name__ == "__main__":
     from pathlib import Path
     aqui = Path(__file__).resolve().parent
-    erros, sobra = verifica([aqui / f for f in ("g3_loader.py", "g3_loader_nucleo.py", "g3_atualizar.py")])
+    erros, sobra = verifica([aqui / f for f in ("loader.py", "nucleo.py", "atualizar.py", "pedais.py")])
     print("\n".join(erros) or "ok: todos os textos tem traducao")
     if sobra:
         print("entradas sem uso:", sobra)

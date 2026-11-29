@@ -1,8 +1,9 @@
 @echo off
-rem Zoom G3 IR loader: builds CabIR with your IRs and builds/sends the firmware.
-rem On first run it creates the project's Python environment (..\.venv) and installs the dependencies.
+rem Zoom G3/G5 IR loader: builds CabIR with your IRs and builds/sends the firmware.
+rem The pedal (G3 or G5) is recognized from the official updater you pick in the window.
+rem On first run it creates the project's Python environment (.venv) and installs the dependencies.
 setlocal
-set "RAIZ=%~dp0.."
+set "RAIZ=%~dp0."
 set "PY=%RAIZ%\.venv\Scripts\python.exe"
 if not exist "%PY%" (
   echo Primeira execucao: criando o ambiente Python do projeto em .venv ...
@@ -13,15 +14,15 @@ if not exist "%PY%" (
   echo Instalando dependencias que faltam ...
   "%PY%" -m pip install --disable-pip-version-check -q -r "%RAIZ%\requirements.txt" || goto erro
 )
-if "%G3_DEBUG%"=="1" goto debug
+if "%STOMPSMITH_DEBUG%"=="1" goto debug
 rem pythonw: opens only the window, no console (errors show up in a message box)
-start "" "%RAIZ%\.venv\Scripts\pythonw.exe" "%~dp0g3_loader.py" %*
+start "" "%RAIZ%\.venv\Scripts\pythonw.exe" "%RAIZ%\loader\loader.py" %*
 exit /b 0
 :debug
-rem debug mode (Loader G3 - debug.bat): console open with the full log and errors
-echo Loader G3 em modo debug: o registro e os erros aparecem nesta janela.
+rem debug mode (Loader Zoom - debug.bat): console open with the full log and errors
+echo Loader Zoom em modo debug: o registro e os erros aparecem nesta janela.
 echo.
-"%PY%" -X faulthandler "%~dp0g3_loader.py" %*
+"%PY%" -X faulthandler "%RAIZ%\loader\loader.py" %*
 echo.
 echo Loader fechado (codigo %errorlevel%).
 pause

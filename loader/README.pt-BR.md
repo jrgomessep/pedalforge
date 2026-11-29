@@ -1,0 +1,53 @@
+# Loader (Zoom G3 e G5)
+
+[English](README.md) · **Português**
+
+`Loader Zoom.bat` (na raiz do projeto, ou `python loader/loader.py`) monta o **CabIR** com os **seus** IRs, sem compilador e sem linha de comando. Na primeira vez ele cria o ambiente Python do projeto (`.venv`) e instala as dependências. `Loader Zoom - debug.bat` abre o mesmo loader com um console que mostra o registro e os erros completos, útil para diagnosticar problemas.
+
+A janela está em português e em inglês: escolha em **Idioma**, no canto de cima à direita (na primeira vez ela segue o idioma do Windows).
+
+## G3 ou G5: reconhecida pelo updater
+
+É um loader só para as duas pedaleiras. Ele reconhece a pedaleira pelo updater oficial que você indica (SHA-256), e todo o resto segue daí:
+
+| | G3 (G3v2/G3X System 2.10) | G5 (System 1.20) |
+|---|---|---|
+| Updater oficial | `Zoom G3v2 G3X System v2.10 Updater.exe` | `Zoom G5 System v1.20 Updater.exe` |
+| CabIR | no lugar do **Bomber**, knobs IR/HPF/LPF/Level | igual |
+| Seção nova | 10.952 B (limite da flash `0xF3000`) | 30.068 B (a janela de RAM livre; a imagem termina na flash em `0x136000`) |
+| IRs de 1024 pontos | 4 (+1 de 512) | **14** |
+| Display | arte própria do CabIR | mantém o desenho do Bomber; os nomes dos IRs aparecem no knob |
+| Modo de atualização | POWER em OFF, segurar os dois PATCH SELECT (▼ ▲), conectar o USB | POWER em OFF, USB conectado, segurar os pedais **1 e 2**, ligar o POWER |
+
+As duas foram gravadas e **testadas num pedal real** (G3 e G5, 29/11/2026).
+
+**A G5 aparece como "ZOOM G3 Series" no updater da Zoom**, então o updater não diferencia as duas pedaleiras. O loader recusa uma imagem feita para uma pedaleira com o updater da outra, e a janela de envio diz para qual pedaleira é a imagem. Mesmo assim, confira qual pedaleira está conectada antes de clicar em Execute.
+
+## Como usar
+
+1. Aponte o updater oficial (o loader confere o SHA-256, reconhece a pedaleira e lembra o caminho).
+2. Adicione IRs `.wav` de qualquer pasta. Para cada um você define a ordem (= posição no knob IR), o nome de 3 linhas (até 9, 5 e 9 caracteres: na G3, a linha do meio com mais de 5 invade o elemento vizinho no display; o nome sugerido vem das 3 primeiras palavras do arquivo), os pontos (256, 512, 768 ou 1024), o canal, se iguala o volume e se corta o silêncio do início. O gráfico compara o IR inteiro com o que vai para o pedal e mostra quanto da cauda se perde.
+3. O medidor mostra quanto cada IR ocupa na seção nova (IR de 1024 pontos = 2.048 B, de 512 = 1.024 B, de 256 = 512 B) e quanto sobra. Se não couber, ou se houver mais IRs do que a pedaleira aceita, o botão de gerar fica bloqueado.
+4. **Gerar .bin** salva `bin_resource_mod.bin`, `relatorio.json` e `projeto_loader.json` numa pasta fora do projeto. A pasta é escolhida na primeira vez e depois reaproveitada (ela aparece ao lado do botão; **Trocar pasta...** muda). **Enviar para a pedaleira** confere a imagem com a pedaleira e abre o updater da Zoom já com ela.
+
+**IR no lugar de um CAB** é a segunda aba: troca a resposta de um dos 22 gabinetes dos amps (CAB 0–21) por uma aproximação de um IR. A G3 e a G5 têm os mesmos 22 CABs. Não ocupa espaço na seção nova, mas o CAB só tem 6 filtros, então a aba mostra no gráfico o CAB original, o IR e o ajuste (com o erro RMS). O ajuste leva de 5 a 15 s por IR. O rótulo do CAB no display pode ficar como está ou usar textos que já existem no firmware.
+
+O projeto (lista de IRs e opções) pode ser salvo e reaberto, e o mesmo projeto serve para as duas pedaleiras (na G3, só até onde couber). Os IRs não ficam no repositório; cada pessoa usa os seus. Trocar o updater para o da outra pedaleira descarta o último `.bin`: gere de novo antes de enviar.
+
+Faça o backup da flash antes da primeira gravação ([G3](../g3/docs/hardware/backup-flash.pt-BR.md), [G5](../g5/README.md#português)).
+
+## Enviar um .bin sem a janela
+
+`Atualizar Zoom.bat` (ou `python loader/atualizar.py <bin> --updater <updater oficial>`) valida um `.bin` contra a pedaleira do updater (stream AIS, limite da flash, o `relatorio.json` ao lado) e abre o updater da Zoom com ele. `--so-montar saida.exe` só monta a cópia do updater.
+
+## Arquivos
+
+| Arquivo | Função |
+|---|---|
+| `loader.py` | A janela: IRs, medidor de memória, trocas de CAB, gerar e enviar. |
+| `nucleo.py` | Núcleo (sem janela): lê o updater, processa IRs, calcula espaço, ajusta CABs e chama o montador da pedaleira (`g3/g3_rebuild_image.py` ou `g5/g5_imagem.py`). `python nucleo.py projeto.json <updater> <saida>` gera pela linha de comando. |
+| `pedais.py` | As pedaleiras suportadas e o que muda entre elas (modelo, endereços, mapa da flash, modo de atualização). |
+| `atualizar.py` | Valida um `.bin` e abre o updater oficial com ele. |
+| `i18n.py` | Idioma da janela (português/inglês); `python i18n.py` confere se todo texto tem tradução. |
+
+As configurações (updater, pastas, idioma, última pedaleira) ficam em `%APPDATA%\stompsmith\loader.json`. O `g3_loader.json` do loader antigo da G3 é lido uma vez, se o arquivo novo ainda não existir.
