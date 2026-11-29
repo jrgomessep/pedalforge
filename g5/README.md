@@ -4,7 +4,7 @@
 
 ## English
 
-**Status:** static analysis of firmware 1.20 done and a 2 MB flash backup taken. Phase 1 (CAB 15 = Marshall G12 fit, same-size image) flashed and working on the pedal (29/11/2026). CabIR not flashed yet.
+**Status:** static analysis of firmware 1.20 done and a 2 MB flash backup taken. Phase 1 (CAB 15 = Marshall G12 fit, same-size image) flashed and working on the pedal (29/11/2026). Phase 2 (image grown to flash `0x136000`, zeros only) flashed and working. CabIR not flashed yet.
 
 The G5 is very close to the G3: the same updater program, the same firmware format (an AIS stream in the updater's "BIN" resource, 1,088,128 B) and the same DSP memory map. The code was recompiled, so the addresses change.
 
@@ -80,7 +80,7 @@ Back up the flash before the first flash.
 
 ## Português
 
-**Estado:** análise estática do firmware 1.20 feita e backup de 2 MB da flash tirado. Fase 1 (CAB 15 = ajuste do Marshall G12, imagem do mesmo tamanho) gravada e funcionando no pedal (29/11/2026). CabIR ainda não gravado.
+**Estado:** análise estática do firmware 1.20 feita e backup de 2 MB da flash tirado. Fase 1 (CAB 15 = ajuste do Marshall G12, imagem do mesmo tamanho) gravada e funcionando no pedal (29/11/2026). Fase 2 (imagem aumentada até `0x136000` na flash, só zeros) gravada e funcionando. CabIR ainda não gravado.
 
 A G5 é muito parecida com a G3: o mesmo programa de atualização, o mesmo formato de firmware (stream AIS no recurso "BIN" do updater, 1.088.128 B) e o mesmo mapa de memória do DSP. O código foi recompilado, então os endereços mudam.
 
