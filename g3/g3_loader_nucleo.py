@@ -29,6 +29,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "cabir"))
+from g3_i18n import t                                           # noqa: E402
 
 MODELO_PADRAO = HERE / "cabir" / "cabir_modelo.json"
 KNOBS_PADRAO = HERE / "cabir" / "f14_knobs.json"
@@ -71,7 +72,7 @@ class Modelo:
         (without the art if arte == b""). The art goes right after the samples, 4-aligned."""
         n = len(irs)
         if n > self.nir_max:
-            raise ValueError(f"no maximo {self.nir_max} IRs")
+            raise ValueError(t("no maximo {n} IRs", n=self.nir_max))
         N = self.nir_max
         sec = bytearray(self.prefixo)
         tams = [len(q) for q, _, _ in irs]
@@ -85,8 +86,8 @@ class Modelo:
         sec[o:o + len(cab)] = cab
         nomes = bytearray(N * 3 * 12)
         for k, (_, _, lin) in enumerate(irs):
-            for j, t in enumerate(lin):
-                b = t.encode("ascii")
+            for j, texto in enumerate(lin):
+                b = texto.encode("ascii")
                 nomes[(k * 3 + j) * 12:(k * 3 + j) * 12 + len(b)] = b
         o = self.sym["cabir_banco_nome"] - self.sec_lo
         sec[o:o + len(nomes)] = nomes
@@ -124,9 +125,9 @@ class IR:
 
     def valida(self):
         if self.pontos not in PONTOS:
-            raise ValueError(f"{self.nome_arquivo()}: pontos tem de ser um de {PONTOS}")
+            raise ValueError(t("{arquivo}: pontos tem de ser um de {pontos}", arquivo=self.nome_arquivo(), pontos=PONTOS))
         if self.canal not in CANAIS:
-            raise ValueError(f"{self.nome_arquivo()}: canal invalido")
+            raise ValueError(t("{arquivo}: canal invalido", arquivo=self.nome_arquivo()))
         erro = valida_linhas(self.linhas)
         if erro:
             raise ValueError(f"{self.nome_arquivo()}: {erro}")
@@ -137,14 +138,14 @@ class IR:
 
 def valida_linhas(linhas):
     if len(linhas) != 3:
-        return "o nome precisa de 3 linhas"
-    for j, t in enumerate(linhas):
-        if len(t) > LIMITES[j]:
-            return f"linha {j + 1} ('{t}') passa de {LIMITES[j]} caracteres"
-        if not all(32 <= ord(c) < 127 for c in t) or '"' in t or "\\" in t:
-            return f"'{t}': use so letras, numeros e simbolos simples (sem acentos, aspas ou \\)"
-    if not any(t.strip() for t in linhas):
-        return "o nome nao pode ficar vazio"
+        return t("o nome precisa de 3 linhas")
+    for j, lin in enumerate(linhas):
+        if len(lin) > LIMITES[j]:
+            return t("linha {n} ('{texto}') passa de {lim} caracteres", n=j + 1, texto=lin, lim=LIMITES[j])
+        if not all(32 <= ord(c) < 127 for c in lin) or '"' in lin or "\\" in lin:
+            return t("'{texto}': use so letras, numeros e simbolos simples (sem acentos, aspas ou \\)", texto=lin)
+    if not any(lin.strip() for lin in linhas):
+        return t("o nome nao pode ficar vazio")
     return None
 
 
@@ -173,7 +174,7 @@ def ler_wav(caminho):
             x = x.astype(np.float64) / np.iinfo(x.dtype).max
         x = np.atleast_2d(x.astype(np.float64).T).T
     if x.size == 0:
-        raise ValueError(f"{Path(caminho).name}: arquivo sem amostras")
+        raise ValueError(t("{arquivo}: arquivo sem amostras", arquivo=Path(caminho).name))
     return fs, x.shape[1], x
 
 
@@ -239,8 +240,8 @@ class Firmware:
         self.caminho = Path(caminho)
         exe = self.caminho.read_bytes()
         if hashlib.sha256(exe).hexdigest() != EXE_SHA:
-            raise ValueError("este arquivo nao e o updater oficial 'Zoom G3v2 G3X System v2.10 Updater.exe' "
-                             "(SHA-256 diferente)")
+            raise ValueError(t("este arquivo nao e o updater oficial 'Zoom G3v2 G3X System v2.10 Updater.exe' "
+                               "(SHA-256 diferente)"))
         pe = pefile.PE(data=exe)
         for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
             if entry.name and entry.name.decode() == "BIN":
@@ -249,9 +250,9 @@ class Firmware:
                 self.blob = exe[off:off + r.Size]
                 break
         else:
-            raise ValueError("recurso BIN nao encontrado no updater")
+            raise ValueError(t("recurso BIN nao encontrado no updater"))
         if hashlib.sha256(self.blob).hexdigest() != BIN_SHA:
-            raise ValueError("o firmware dentro do updater nao e o 2.10 esperado")
+            raise ValueError(t("o firmware dentro do updater nao e o 2.10 esperado"))
         self.mem = Mem.from_ais(self.blob)
         self._arte = None
         self._cabs = None
@@ -330,7 +331,7 @@ def ajusta_cab(fw, troca, n_cab):
     blk = cf.build_block(cabs[22], secs)
     raio = cf.check_stable(blk)
     if raio >= 0.9999:
-        raise ValueError(f"ajuste instavel (raio {raio:.5f}); tente outro IR")
+        raise ValueError(t("ajuste instavel (raio {raio:.5f}); tente outro IR", raio=raio))
     return dict(cab=n_cab, ir=caminho, canal=canal, erro_rms_db=round(rms, 2), erro_max_db=round(mx, 2),
                 raio_polo_max=round(raio, 5), bloco_hex=struct.pack("<55f", *blk).hex(),
                 grade=cf.GRID.tolist(), curva_alvo=alvo.tolist(),
@@ -352,7 +353,7 @@ class Projeto:
     @classmethod
     def de_json(cls, d):
         if d.get("formato") != "stompsmith-g3-loader-1":
-            raise ValueError("arquivo de projeto desconhecido")
+            raise ValueError(t("arquivo de projeto desconhecido"))
         return cls(irs=[IR(**i) for i in d.get("irs", [])],
                    cabs={int(k): TrocaCab(**v) for k, v in d.get("cabs", {}).items()})
 
@@ -383,11 +384,11 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
     modelo = modelo or Modelo.carregar()
     saida = Path(saida).resolve()
     if HERE.parent == saida or HERE.parent in saida.parents:
-        raise ValueError("escolha uma pasta de saida fora da pasta do projeto stompsmith")
+        raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto stompsmith"))
     if not projeto.irs and not projeto.cabs:
-        raise ValueError("nada a fazer: adicione IRs ao CabIR ou troque algum CAB")
+        raise ValueError(t("nada a fazer: adicione IRs ao CabIR ou troque algum CAB"))
     if len(projeto.irs) > modelo.nir_max:
-        raise ValueError(f"no maximo {modelo.nir_max} IRs no CabIR")
+        raise ValueError(t("no maximo {n} IRs no CabIR", n=modelo.nir_max))
     args = []
     tmp = Path(tempfile.mkdtemp(prefix="g3_loader_"))
     if projeto.irs:
@@ -396,11 +397,11 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
         for k, ir in enumerate(projeto.irs):
             r = processa(ir)
             proc.append((r["q"], r["esc"], tuple(ir.linhas)))
-            log(f"IR {k}: {ir.nome_arquivo()} -> {ir.pontos} pontos, '{' / '.join(ir.linhas)}', "
-                f"cauda cortada {r['cauda_pct']:.2f}%")
+            log(t("IR {k}: {arquivo} -> {pontos} pontos, '{nome}', cauda cortada {cauda:.2f}%", k=k,
+                  arquivo=ir.nome_arquivo(), pontos=ir.pontos, nome=" / ".join(ir.linhas), cauda=r["cauda_pct"]))
         esp = modelo.espaco([len(q) for q, _, _ in proc], len(arte))
         if esp["livre"] < 0:
-            raise ValueError(f"nao cabe: faltam {-esp['livre']} B na secao nova")
+            raise ValueError(t("nao cabe: faltam {n} B na secao nova", n=-esp["livre"]))
         sec = modelo.montar_secao(proc, arte)
         if len(sec) != esp["total"]:
             raise ValueError("tamanho da secao diferente do calculado")
@@ -413,21 +414,22 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
         (tmp / "secao.bin").write_bytes(sec)
         args += ["--alteracoes", str(tmp / "cabir.json"),
                  "--secao-nova", f"{modelo.sec_lo:X}={tmp / 'secao.bin'}"]
-        log(f"secao nova: {len(sec)} de {modelo.sec_tam} B ({esp['livre']} B livres)")
+        log(t("secao nova: {n} de {tam} B ({livre} B livres)", n=len(sec), tam=modelo.sec_tam, livre=esp["livre"]))
     ajustes = dict(ajustes or {})
     for n, troca in sorted(projeto.cabs.items()):
         aj = ajustes.get(n)
         if not ajuste_vale(aj, troca):
-            log(f"CAB {n}: ajustando {Path(troca.caminho).name} ...")
+            log(t("CAB {n}: ajustando {arquivo} ...", n=n, arquivo=Path(troca.caminho).name))
             aj = ajusta_cab(fw, troca, n)
         (tmp / f"cab{n}.json").write_text(json.dumps(aj), encoding="utf-8")
         args += ["--cab", f"{n}={tmp / f'cab{n}.json'}"]
-        log(f"CAB {n}: {Path(troca.caminho).name}, erro RMS {aj['erro_rms_db']} dB")
+        log(t("CAB {n}: {arquivo}, erro RMS {rms} dB", n=n, arquivo=Path(troca.caminho).name, rms=aj["erro_rms_db"]))
         if troca.rotulo:
             erro = valida_linhas(troca.rotulo)
             faltam = [t for t in troca.rotulo if not fw.texto_existe(t)]
             if erro or faltam:
-                raise ValueError(f"rotulo do CAB {n}: {erro or 'textos que nao existem no firmware: ' + ', '.join(faltam)}")
+                raise ValueError(t("rotulo do CAB {n}: {erro}", n=n, erro=erro or t(
+                    "textos que nao existem no firmware: {textos}", textos=", ".join(faltam))))
             args += ["--rotulo", f"{n}={'/'.join(troca.rotulo)}"]
     cmd = [sys.executable, str(HERE / "g3_rebuild_image.py"), str(fw.caminho), str(saida)] + args
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(HERE),
@@ -436,7 +438,7 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
         if linha.strip() and not linha.startswith((" ", "{", "}", "\"")):
             log(linha)
     if r.returncode != 0:
-        raise RuntimeError("g3_rebuild_image.py recusou a imagem (veja o registro)")
+        raise RuntimeError(t("g3_rebuild_image.py recusou a imagem (veja o registro)"))
     projeto.salvar(saida / "projeto_loader.json")
     return saida / "bin_resource_mod.bin"
 

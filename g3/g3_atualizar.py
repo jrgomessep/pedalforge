@@ -202,23 +202,25 @@ def confere_montagem(exe, firmware):
 # ---------------------------------------------------------------- flow
 def resumo(fw_path, firmware, secs):
     sha = hashlib.sha256(firmware).hexdigest()
-    linhas = [f"Firmware: {fw_path}",
-              f"Tamanho: {len(firmware)} bytes (flash {FLASH_IMAGEM:#x}..{FLASH_IMAGEM + len(firmware):#x}; "
-              f"livre ate o limite {LIMITE:#x}: {LIMITE - FLASH_IMAGEM - len(firmware)} B)",
+    from g3_i18n import t
+    linhas = [t("Firmware: {p}", p=fw_path),
+              t("Tamanho: {n} bytes (flash {ini:#x}..{fim:#x}; livre ate o limite {lim:#x}: {livre} B)",
+                n=len(firmware), ini=FLASH_IMAGEM, fim=FLASH_IMAGEM + len(firmware), lim=LIMITE,
+                livre=LIMITE - FLASH_IMAGEM - len(firmware)),
               f"SHA-256: {sha}",
-              f"Secoes AIS: {len(secs)}",
-              "E o firmware ORIGINAL 2.10 da Zoom." if sha == BIN_ORIGINAL_SHA else "Firmware MODIFICADO."]
+              t("Secoes AIS: {n}", n=len(secs)),
+              t("E o firmware ORIGINAL 2.10 da Zoom.") if sha == BIN_ORIGINAL_SHA else t("Firmware MODIFICADO.")]
     rel = fw_path.with_name("relatorio.json")
     if rel.exists():
         try:
             r = json.loads(rel.read_text(encoding="utf-8"))
             if r.get("bin_modificado") == sha:
-                linhas.append(f"relatorio.json confere: {r.get('bytes_alterados')} bytes alterados, "
-                              f"{len(r.get('patches', []))} alteracoes.")
+                linhas.append(t("relatorio.json confere: {n} bytes alterados, {p} alteracoes.",
+                                n=r.get("bytes_alterados"), p=len(r.get("patches", []))))
             else:
-                linhas.append("ATENCAO: relatorio.json ao lado NAO corresponde a este .bin.")
+                linhas.append(t("ATENCAO: relatorio.json ao lado NAO corresponde a este .bin."))
         except Exception as e:                                # noqa: BLE001
-            linhas.append(f"relatorio.json ilegivel: {e}")
+            linhas.append(t("relatorio.json ilegivel: {erro}", erro=e))
     return "\n".join(linhas)
 
 

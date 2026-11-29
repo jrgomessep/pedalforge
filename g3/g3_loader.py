@@ -27,6 +27,8 @@ from tkinter import filedialog, messagebox, ttk
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import g3_i18n as i18n                                           # noqa: E402
+from g3_i18n import t                                            # noqa: E402
 
 
 DEBUG = os.environ.get("G3_DEBUG") == "1"       # "Loader G3 - debug.bat": log and errors also on the console
@@ -45,7 +47,8 @@ def erro_fatal(titulo, exc):
     try:
         r = tk.Tk()
         r.withdraw()
-        messagebox.showerror(titulo, f"{exc}\n\nDetalhes em {Path(tempfile.gettempdir()) / 'g3_loader_erro.txt'}")
+        messagebox.showerror(titulo, t("{erro}\n\nDetalhes em {arquivo}", erro=exc,
+                                       arquivo=Path(tempfile.gettempdir()) / "g3_loader_erro.txt"))
         r.destroy()
     except Exception:                                            # noqa: BLE001
         print(txt, file=sys.stderr)
@@ -54,8 +57,10 @@ def erro_fatal(titulo, exc):
 try:
     import g3_loader_nucleo as nucleo                            # noqa: E402
 except Exception as _e:                                          # noqa: BLE001
-    erro_fatal("Loader G3 - faltam dependências",
+    erro_fatal("Loader G3 - faltam dependências / missing dependencies",
                Exception(f"{_e}\n\nRode 'Loader G3.bat' (ele instala o que falta) ou "
+                         f"'pip install -r requirements.txt'.\n"
+                         f"Run 'Loader G3.bat' (it installs what is missing) or "
                          f"'pip install -r requirements.txt'."))
     sys.exit(1)
 
@@ -82,7 +87,7 @@ def salva_config(cfg):
 
 
 def fmt_b(n):
-    return f"{n:,}".replace(",", ".") + " B"
+    return (f"{n:,}" if i18n.LANG == "en" else f"{n:,}".replace(",", ".")) + " B"
 
 
 # ---------------------------------------------------------------- simple plot (Canvas)
@@ -105,7 +110,7 @@ class Grafico(tk.Canvas):
         if w < 50 or h < 50:
             return
         if not self.series:
-            self.create_text(w / 2, h / 2, text=getattr(self, "aviso", "") or "selecione um item",
+            self.create_text(w / 2, h / 2, text=getattr(self, "aviso", "") or t("selecione um item"),
                              fill="#777")
             return
         x0, x1, y0, y1 = 42, w - 10, 10, h - 24
@@ -145,12 +150,16 @@ class Grafico(tk.Canvas):
 
 # ---------------------------------------------------------------- window
 class Loader(tk.Tk):
-    def __init__(self, projeto_inicial=None):
+    def __init__(self, projeto_inicial=None, estado=None):
+        """estado: dict kept by _troca_idioma, to rebuild the window in another language."""
+        global TITULO
         super().__init__()
-        self.title(TITULO)
-        self.geometry("1180x800")
-        self.minsize(1000, 700)
         self.cfg = carrega_config()
+        i18n.define(self.cfg.get("idioma") or i18n.idioma_sistema())
+        TITULO = t("stompsmith - loader de IRs da Zoom G3 (2.10)")
+        self.title(TITULO)
+        self.geometry(estado["geometria"] if estado else "1180x800")
+        self.minsize(1000, 700)
         self.modelo = nucleo.Modelo.carregar()
         self.fw = None
         self.projeto = nucleo.Projeto()
@@ -162,16 +171,45 @@ class Loader(tk.Tk):
         self.ultimo_bin = None
         self.sel_ir = None
         self.sel_cab = None
+        self.reabrir = None
         self._editando = False
         self._monta()
         self.after(100, self._bombeia_fila)
-        up = self.cfg.get("updater")
-        if up and Path(up).exists():
-            self._carrega_updater(up, silencioso=True)
-        if projeto_inicial:
-            self._abre_projeto(projeto_inicial)
+        if estado:
+            for k in ("projeto", "cache", "ajustes", "sujo", "ultimo_bin"):
+                setattr(self, k, estado[k])
+            if estado["fw"]:
+                self._usa_fw(estado["fw"])
+            for linha in estado["log"]:
+                self.escreve(linha)
+        else:
+            up = self.cfg.get("updater")
+            if up and Path(up).exists():
+                self._carrega_updater(up, silencioso=True)
+            if projeto_inicial:
+                self._abre_projeto(projeto_inicial)
         self._atualiza_tudo()
+        if estado and estado["sel_ir"] is not None and self.projeto.irs:
+            self._seleciona_indice(estado["sel_ir"])
+        if estado:
+            self.nb.select(estado["aba"])
         self.protocol("WM_DELETE_WINDOW", self._fechar)
+
+    def _troca_idioma(self):
+        novo = next(k for k, v in i18n.IDIOMAS.items() if v == self.var_idioma.get())
+        if novo == i18n.LANG:
+            return
+        if self.ocupado:
+            messagebox.showinfo(TITULO, t("Espere a tarefa atual terminar."))
+            self.var_idioma.set(i18n.IDIOMAS[i18n.LANG])
+            return
+        self.cfg["idioma"] = novo
+        salva_config(self.cfg)
+        self.reabrir = dict(projeto=self.projeto, cache=self.cache, ajustes=self.ajustes, sujo=self.sujo,
+                            ultimo_bin=self.ultimo_bin, fw=self.fw, sel_ir=self.sel_ir,
+                            aba=self.nb.index("current"), geometria=self.geometry(),
+                            log=self.log.get("1.0", "end-1c").splitlines())
+        self.destroy()
 
     # ------------------------------------------------------------ layout
     def _monta(self):
@@ -185,27 +223,33 @@ class Loader(tk.Tk):
 
         topo = ttk.Frame(self, padding=(10, 8, 10, 0))
         topo.pack(fill="x")
-        ttk.Label(topo, text="Updater oficial 2.10:").pack(side="left")
+        ttk.Label(topo, text=t("Updater oficial 2.10:")).pack(side="left")
         self.var_updater = tk.StringVar(value=self.cfg.get("updater", ""))
         ttk.Entry(topo, textvariable=self.var_updater, state="readonly").pack(side="left", fill="x",
                                                                                expand=True, padx=6)
-        ttk.Button(topo, text="Procurar...", command=self._escolhe_updater).pack(side="left")
+        ttk.Button(topo, text=t("Procurar..."), command=self._escolhe_updater).pack(side="left")
         self.lbl_updater = ttk.Label(topo, text="", width=26)
         self.lbl_updater.pack(side="left", padx=(8, 0))
+        self.var_idioma = tk.StringVar(value=i18n.IDIOMAS[i18n.LANG])
+        cb = ttk.Combobox(topo, textvariable=self.var_idioma, values=list(i18n.IDIOMAS.values()),
+                          state="readonly", width=10)
+        cb.pack(side="right")
+        cb.bind("<<ComboboxSelected>>", lambda e: self._troca_idioma())
+        ttk.Label(topo, text=t("Idioma:")).pack(side="right", padx=(12, 4))
 
         if not self.modelo.testado:
-            ttk.Label(self, style="Aviso.TLabel", wraplength=1100, text=(
-                f"Atenção: esta versão do CabIR (montada pelo loader, até {self.modelo.nir_max} IRs) ainda não foi "
-                "gravada num pedal real. Antes de gravar, faça o backup da flash (docs/hardware/backup-flash.md) e "
-                "tenha à mão uma imagem que já funcionou ou o updater original para voltar.")
+            ttk.Label(self, style="Aviso.TLabel", wraplength=1100, text=t(
+                "Atenção: esta versão do CabIR (montada pelo loader, até {n} IRs) ainda não foi gravada num pedal "
+                "real. Antes de gravar, faça o backup da flash (docs/hardware/backup-flash.md) e tenha à mão uma "
+                "imagem que já funcionou ou o updater original para voltar.", n=self.modelo.nir_max)
             ).pack(fill="x", padx=10, pady=(8, 0))
 
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=10, pady=8)
-        self.nb.add(self._aba_irs(self.nb), text="  CabIR: IRs  ")
-        self.nb.add(self._aba_cabs(self.nb), text="  IR no lugar de um CAB  ")
+        self.nb.add(self._aba_irs(self.nb), text=t("  CabIR: IRs  "))
+        self.nb.add(self._aba_cabs(self.nb), text=t("  IR no lugar de um CAB  "))
 
-        mem = ttk.LabelFrame(self, text="Memória", padding=(8, 4))
+        mem = ttk.LabelFrame(self, text=t("Memória"), padding=(8, 4))
         mem.pack(fill="x", padx=10)
         self.barra = tk.Canvas(mem, height=30, background="white", highlightthickness=1,
                                highlightbackground="#c8c8c8")
@@ -218,13 +262,13 @@ class Loader(tk.Tk):
 
         base = ttk.Frame(self, padding=(10, 6))
         base.pack(fill="x")
-        ttk.Button(base, text="Abrir projeto...", command=self._abre_projeto).pack(side="left")
-        ttk.Button(base, text="Salvar projeto...", command=self._salva_projeto).pack(side="left", padx=6)
-        self.btn_enviar = ttk.Button(base, text="Enviar para a pedaleira...", command=self._enviar)
+        ttk.Button(base, text=t("Abrir projeto..."), command=self._abre_projeto).pack(side="left")
+        ttk.Button(base, text=t("Salvar projeto..."), command=self._salva_projeto).pack(side="left", padx=6)
+        self.btn_enviar = ttk.Button(base, text=t("Enviar para a pedaleira..."), command=self._enviar)
         self.btn_enviar.pack(side="right")
-        self.btn_gerar = ttk.Button(base, text="Gerar .bin", command=self._gerar)
+        self.btn_gerar = ttk.Button(base, text=t("Gerar .bin"), command=self._gerar)
         self.btn_gerar.pack(side="right", padx=6)
-        ttk.Button(base, text="Trocar pasta...", command=self._troca_saida).pack(side="right")
+        ttk.Button(base, text=t("Trocar pasta..."), command=self._troca_saida).pack(side="right")
         self.lbl_saida = ttk.Label(base, text="", foreground="#555")
         self.lbl_saida.pack(side="right", padx=(10, 6))
         self._mostra_saida()
@@ -243,55 +287,56 @@ class Loader(tk.Tk):
         esq.pack(side="left", fill="both", expand=True)
         cols = ("n", "arquivo", "nome", "pontos", "canal", "bytes")
         self.tv_irs = ttk.Treeview(esq, columns=cols, show="headings", selectmode="browse", height=12)
-        for c, t, w, a in (("n", "Knob", 50, "center"), ("arquivo", "Arquivo", 260, "w"),
-                           ("nome", "Nome no display", 200, "w"), ("pontos", "Pontos", 70, "center"),
-                           ("canal", "Canal", 80, "center"), ("bytes", "Ocupa", 80, "e")):
-            self.tv_irs.heading(c, text=t)
+        for c, tit, w, a in (("n", t("Knob"), 50, "center"), ("arquivo", t("Arquivo"), 260, "w"),
+                             ("nome", t("Nome no display"), 200, "w"), ("pontos", t("Pontos"), 70, "center"),
+                             ("canal", t("Canal"), 80, "center"), ("bytes", t("Ocupa"), 80, "e")):
+            self.tv_irs.heading(c, text=tit)
             self.tv_irs.column(c, width=w, anchor=a, stretch=c in ("arquivo", "nome"))
         self.tv_irs.pack(fill="both", expand=True)
         self.tv_irs.bind("<<TreeviewSelect>>", lambda e: self._seleciona_ir())
         self.tv_irs.bind("<Delete>", lambda e: self._remove_ir())
         bt = ttk.Frame(esq)
         bt.pack(fill="x", pady=(6, 0))
-        ttk.Button(bt, text="Adicionar IRs...", command=self._adiciona_irs).pack(side="left")
-        ttk.Button(bt, text="Remover", command=self._remove_ir).pack(side="left", padx=6)
-        ttk.Button(bt, text="▲ Subir", command=lambda: self._move_ir(-1)).pack(side="left")
-        ttk.Button(bt, text="▼ Descer", command=lambda: self._move_ir(1)).pack(side="left", padx=6)
-        ttk.Label(bt, text="Todos com:").pack(side="left", padx=(16, 4))
+        ttk.Button(bt, text=t("Adicionar IRs..."), command=self._adiciona_irs).pack(side="left")
+        ttk.Button(bt, text=t("Remover"), command=self._remove_ir).pack(side="left", padx=6)
+        ttk.Button(bt, text=t("▲ Subir"), command=lambda: self._move_ir(-1)).pack(side="left")
+        ttk.Button(bt, text=t("▼ Descer"), command=lambda: self._move_ir(1)).pack(side="left", padx=6)
+        ttk.Label(bt, text=t("Todos com:")).pack(side="left", padx=(16, 4))
         for p in nucleo.PONTOS:
             ttk.Button(bt, text=str(p), width=5, command=lambda p=p: self._todos_pontos(p)).pack(side="left")
 
-        dir_ = ttk.LabelFrame(f, text="IR selecionado", padding=8)
+        dir_ = ttk.LabelFrame(f, text=t("IR selecionado"), padding=8)
         dir_.pack(side="left", fill="both", padx=(10, 0))
         self.ed_irs = dir_
         self.var_lin = [tk.StringVar() for _ in range(3)]
         for j in range(3):
             lim = nucleo.LIMITES[j]
             vcmd = (self.register(lambda s, lim=lim: len(s) <= lim), "%P")
-            ttk.Label(dir_, text=f"Linha {j + 1}:").grid(row=j, column=0, sticky="w", pady=2)
+            ttk.Label(dir_, text=t("Linha {n}:", n=j + 1)).grid(row=j, column=0, sticky="w", pady=2)
             e = ttk.Entry(dir_, textvariable=self.var_lin[j], width=lim + 2, validate="key", validatecommand=vcmd,
                           font=("Consolas", 10))
             e.grid(row=j, column=1, sticky="w", pady=2)
-            ttk.Label(dir_, text=f"até {lim}", foreground="#666").grid(row=j, column=2, sticky="w", padx=4)
+            ttk.Label(dir_, text=t("até {n}", n=lim), foreground="#666").grid(row=j, column=2, sticky="w", padx=4)
             self.var_lin[j].trace_add("write", lambda *a: self._edita_ir())
-        ttk.Label(dir_, text="(sem acentos; a linha 2 é curta para não invadir o display)",
+        ttk.Label(dir_, text=t("(sem acentos; a linha 2 é curta para não invadir o display)"),
                   foreground="#666").grid(row=3, column=0, columnspan=3, sticky="w")
-        ttk.Label(dir_, text="Pontos:").grid(row=4, column=0, sticky="w", pady=(8, 2))
+        ttk.Label(dir_, text=t("Pontos:")).grid(row=4, column=0, sticky="w", pady=(8, 2))
         self.var_pontos = tk.StringVar()
         cb = ttk.Combobox(dir_, textvariable=self.var_pontos, values=[str(p) for p in nucleo.PONTOS],
                           state="readonly", width=8)
         cb.grid(row=4, column=1, sticky="w", pady=(8, 2))
         cb.bind("<<ComboboxSelected>>", lambda e: self._edita_ir())
-        ttk.Label(dir_, text="Canal:").grid(row=5, column=0, sticky="w", pady=2)
+        ttk.Label(dir_, text=t("Canal:")).grid(row=5, column=0, sticky="w", pady=2)
         self.var_canal = tk.StringVar()
-        cb = ttk.Combobox(dir_, textvariable=self.var_canal, values=nucleo.CANAIS, state="readonly", width=10)
+        cb = ttk.Combobox(dir_, textvariable=self.var_canal, values=[t(c) for c in nucleo.CANAIS], state="readonly",
+                          width=10)
         cb.grid(row=5, column=1, sticky="w", pady=2)
         cb.bind("<<ComboboxSelected>>", lambda e: self._edita_ir())
         self.var_norm = tk.BooleanVar()
         self.var_corta = tk.BooleanVar()
-        ttk.Checkbutton(dir_, text="Igualar volume (200 Hz-3 kHz em 0 dB)", variable=self.var_norm,
+        ttk.Checkbutton(dir_, text=t("Igualar volume (200 Hz-3 kHz em 0 dB)"), variable=self.var_norm,
                         command=self._edita_ir).grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        ttk.Checkbutton(dir_, text="Cortar silêncio do início", variable=self.var_corta,
+        ttk.Checkbutton(dir_, text=t("Cortar silêncio do início"), variable=self.var_corta,
                         command=self._edita_ir).grid(row=7, column=0, columnspan=3, sticky="w")
         self.lbl_info_ir = ttk.Label(dir_, text="", foreground="#333", justify="left", wraplength=360)
         self.lbl_info_ir.grid(row=8, column=0, columnspan=3, sticky="w", pady=(8, 4))
@@ -304,42 +349,43 @@ class Loader(tk.Tk):
         f = ttk.Frame(nb, padding=8)
         esq = ttk.Frame(f)
         esq.pack(side="left", fill="both", expand=True)
-        ttk.Label(esq, wraplength=640, foreground="#444", text=(
+        ttk.Label(esq, wraplength=640, foreground="#444", text=t(
             "Troca a resposta de um dos 22 gabinetes (CAB) dos amps por uma aproximação do IR. Não ocupa espaço "
             "na memória, mas o CAB só tem 6 filtros: compare a curva do ajuste com a do IR antes de usar.")
         ).pack(anchor="w", pady=(0, 6))
         cols = ("n", "original", "ir", "erro", "rotulo")
         self.tv_cabs = ttk.Treeview(esq, columns=cols, show="headings", selectmode="browse", height=14)
-        for c, t, w, a in (("n", "CAB", 45, "center"), ("original", "No display (original)", 170, "w"),
-                           ("ir", "IR no lugar", 230, "w"), ("erro", "Erro RMS", 75, "center"),
-                           ("rotulo", "Rótulo novo", 150, "w")):
-            self.tv_cabs.heading(c, text=t)
+        for c, tit, w, a in (("n", "CAB", 45, "center"), ("original", t("No display (original)"), 170, "w"),
+                             ("ir", t("IR no lugar"), 230, "w"), ("erro", t("Erro RMS"), 75, "center"),
+                             ("rotulo", t("Rótulo novo"), 150, "w")):
+            self.tv_cabs.heading(c, text=tit)
             self.tv_cabs.column(c, width=w, anchor=a, stretch=c in ("ir", "original"))
         self.tv_cabs.pack(fill="both", expand=True)
         self.tv_cabs.bind("<<TreeviewSelect>>", lambda e: self._seleciona_cab())
         bt = ttk.Frame(esq)
         bt.pack(fill="x", pady=(6, 0))
-        ttk.Button(bt, text="Escolher IR...", command=self._escolhe_ir_cab).pack(side="left")
-        ttk.Button(bt, text="Desfazer troca", command=self._limpa_cab).pack(side="left", padx=6)
-        ttk.Button(bt, text="Ajustar agora", command=self._ajusta_cab_sel).pack(side="left")
+        ttk.Button(bt, text=t("Escolher IR..."), command=self._escolhe_ir_cab).pack(side="left")
+        ttk.Button(bt, text=t("Desfazer troca"), command=self._limpa_cab).pack(side="left", padx=6)
+        ttk.Button(bt, text=t("Ajustar agora"), command=self._ajusta_cab_sel).pack(side="left")
 
-        dir_ = ttk.LabelFrame(f, text="CAB selecionado", padding=8)
+        dir_ = ttk.LabelFrame(f, text=t("CAB selecionado"), padding=8)
         dir_.pack(side="left", fill="both", padx=(10, 0))
-        ttk.Label(dir_, text="Canal do IR:").grid(row=0, column=0, sticky="w")
-        self.var_canal_cab = tk.StringVar(value="esquerdo")
-        cb = ttk.Combobox(dir_, textvariable=self.var_canal_cab, values=nucleo.CANAIS, state="readonly", width=10)
+        ttk.Label(dir_, text=t("Canal do IR:")).grid(row=0, column=0, sticky="w")
+        self.var_canal_cab = tk.StringVar(value=t("esquerdo"))
+        cb = ttk.Combobox(dir_, textvariable=self.var_canal_cab, values=[t(c) for c in nucleo.CANAIS],
+                          state="readonly", width=10)
         cb.grid(row=0, column=1, sticky="w", pady=2)
         cb.bind("<<ComboboxSelected>>", lambda e: self._edita_cab())
         self.var_manter = tk.BooleanVar(value=True)
-        ttk.Checkbutton(dir_, text="Manter o rótulo original no display", variable=self.var_manter,
+        ttk.Checkbutton(dir_, text=t("Manter o rótulo original no display"), variable=self.var_manter,
                         command=self._edita_cab).grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 2))
-        ttk.Label(dir_, foreground="#666", wraplength=360, justify="left", text=(
+        ttk.Label(dir_, foreground="#666", wraplength=360, justify="left", text=t(
             "O rótulo do CAB só pode usar textos que já existem no firmware (nomes de efeitos, CABs, etc.).")
         ).grid(row=2, column=0, columnspan=3, sticky="w")
         self.var_rot = [tk.StringVar() for _ in range(3)]
         self.cb_rot = []
         for j in range(3):
-            ttk.Label(dir_, text=f"Linha {j + 1}:").grid(row=3 + j, column=0, sticky="w", pady=2)
+            ttk.Label(dir_, text=t("Linha {n}:", n=j + 1)).grid(row=3 + j, column=0, sticky="w", pady=2)
             cb = ttk.Combobox(dir_, textvariable=self.var_rot[j], width=14)
             cb.grid(row=3 + j, column=1, sticky="w", pady=2)
             cb.bind("<<ComboboxSelected>>", lambda e: self._edita_cab())
@@ -377,7 +423,7 @@ class Loader(tk.Tk):
     def _tarefa(self, func, ao_terminar, descricao):
         """Runs func() in a thread; ao_terminar(result, error) comes back on the window thread."""
         if self.ocupado:
-            messagebox.showinfo(TITULO, "Espere a tarefa atual terminar.")
+            messagebox.showinfo(TITULO, t("Espere a tarefa atual terminar."))
             return
         self.ocupado = True
         self.progresso.start(12)
@@ -403,8 +449,8 @@ class Loader(tk.Tk):
     # ------------------------------------------------------------ updater
     def _escolhe_updater(self):
         p = filedialog.askopenfilename(
-            title="Escolha o updater oficial da G3 (Zoom G3v2 G3X System v2.10 Updater.exe)",
-            filetypes=[("Updater da Zoom", "*.exe"), ("Todos", "*.*")],
+            title=t("Escolha o updater oficial da G3 (Zoom G3v2 G3X System v2.10 Updater.exe)"),
+            filetypes=[(t("Updater da Zoom"), "*.exe"), (t("Todos"), "*.*")],
             initialdir=str(Path(self.var_updater.get()).parent) if self.var_updater.get() else None)
         if p:
             self._carrega_updater(p)
@@ -414,15 +460,19 @@ class Loader(tk.Tk):
             fw = nucleo.Firmware(p)
             fw.arte()
         except Exception as e:                                   # noqa: BLE001
-            self.lbl_updater.configure(text="✗ não confere", style="Erro.TLabel")
+            self.lbl_updater.configure(text=t("✗ não confere"), style="Erro.TLabel")
             if not silencioso:
                 messagebox.showerror(TITULO, str(e))
             return
-        self.fw = fw
         self.var_updater.set(str(p))
         self.cfg["updater"] = str(p)
         salva_config(self.cfg)
-        self.lbl_updater.configure(text="✓ 2.10 original conferido", style="Ok.TLabel")
+        self._usa_fw(fw)
+
+    def _usa_fw(self, fw):
+        self.fw = fw
+        self.var_updater.set(str(fw.caminho))
+        self.lbl_updater.configure(text=t("✓ 2.10 original conferido"), style="Ok.TLabel")
         textos = fw.textos_secao9()
         for cb in self.cb_rot:
             cb.configure(values=textos)
@@ -441,17 +491,17 @@ class Loader(tk.Tk):
     def _adiciona_irs(self):
         livres = self.modelo.nir_max - len(self.projeto.irs)
         if livres <= 0:
-            messagebox.showinfo(TITULO, f"O CabIR aceita no máximo {self.modelo.nir_max} IRs.")
+            messagebox.showinfo(TITULO, t("O CabIR aceita no máximo {n} IRs.", n=self.modelo.nir_max))
             return
-        ps = filedialog.askopenfilenames(title="Escolha os IRs (.wav)", filetypes=[("IR (.wav)", "*.wav"),
-                                                                                    ("Todos", "*.*")],
+        ps = filedialog.askopenfilenames(title=t("Escolha os IRs (.wav)"), filetypes=[("IR (.wav)", "*.wav"),
+                                                                                       (t("Todos"), "*.*")],
                                          initialdir=self.cfg.get("pasta_irs"))
         if not ps:
             return
         self.cfg["pasta_irs"] = str(Path(ps[0]).parent)
         salva_config(self.cfg)
         if len(ps) > livres:
-            messagebox.showwarning(TITULO, f"Só cabem mais {livres} IR(s); os outros foram ignorados.")
+            messagebox.showwarning(TITULO, t("Só cabem mais {n} IR(s); os outros foram ignorados.", n=livres))
             ps = ps[:livres]
         espaco = self._espaco()
         for p in ps:
@@ -464,7 +514,7 @@ class Loader(tk.Tk):
                 continue
             self.projeto.irs.append(ir)
             espaco = self._espaco()
-            self.escreve(f"+ {Path(p).name} ({pontos} pontos)")
+            self.escreve(t("+ {arquivo} ({pontos} pontos)", arquivo=Path(p).name, pontos=pontos))
         self._mudou()
         if self.projeto.irs:
             self._seleciona_indice(len(self.projeto.irs) - 1)
@@ -512,13 +562,13 @@ class Loader(tk.Tk):
             for v in self.var_lin:
                 v.set("")
             self.lbl_info_ir.configure(text="")
-            self.graf_ir.mostra([], [], "adicione IRs e selecione um")
+            self.graf_ir.mostra([], [], t("adicione IRs e selecione um"))
         else:
             ir = self.projeto.irs[self.sel_ir]
-            for v, t in zip(self.var_lin, ir.linhas):
-                v.set(t)
+            for v, lin in zip(self.var_lin, ir.linhas):
+                v.set(lin)
             self.var_pontos.set(str(ir.pontos))
-            self.var_canal.set(ir.canal)
+            self.var_canal.set(t(ir.canal))
             self.var_norm.set(ir.normalizar)
             self.var_corta.set(ir.cortar_inicio)
             self._mostra_ir(ir)
@@ -533,7 +583,7 @@ class Loader(tk.Tk):
             ir.pontos = int(self.var_pontos.get())
         except ValueError:
             pass
-        ir.canal = self.var_canal.get() or ir.canal
+        ir.canal = self._canal(self.var_canal.get()) or ir.canal
         ir.normalizar = self.var_norm.get()
         ir.cortar_inicio = self.var_corta.get()
         self._mudou(manter_selecao=True)
@@ -543,24 +593,30 @@ class Loader(tk.Tk):
         try:
             r = self._processado(ir)
         except Exception as e:                                   # noqa: BLE001
-            self.lbl_info_ir.configure(text=f"Erro: {e}")
-            self.graf_ir.mostra([], [], "erro ao ler o IR")
+            self.lbl_info_ir.configure(text=t("Erro: {erro}", erro=e))
+            self.graf_ir.mostra([], [], t("erro ao ler o IR"))
             return
         erro = nucleo.valida_linhas(ir.linhas)
         cauda = r["cauda_pct"]
-        aviso = ("  (perde pouco)" if cauda < 1 else "  (perde parte do som: considere mais pontos)"
-                 if cauda < 5 else "  (perde bastante: use mais pontos)")
-        txt = (f"{ir.nome_arquivo()}\n"
-               f"Original: {r['duracao_ms']:.0f} ms, {r['fs']} Hz, {r['canais']} canal(is)\n"
-               f"Usando {ir.pontos} pontos = {1000 * ir.pontos / nucleo.FS:.1f} ms, ocupa {fmt_b(2 * ir.pontos)}\n"
-               f"Energia cortada no fim: {cauda:.2f}%{aviso}\n"
-               f"Erro de quantização (int16): {r['erro_q_db']:.0f} dB")
+        aviso = t("  (perde pouco)" if cauda < 1 else "  (perde parte do som: considere mais pontos)"
+                  if cauda < 5 else "  (perde bastante: use mais pontos)")
+        txt = "\n".join((
+            ir.nome_arquivo(),
+            t("Original: {ms:.0f} ms, {fs} Hz, {canais} canal(is)", ms=r["duracao_ms"], fs=r["fs"], canais=r["canais"]),
+            t("Usando {pontos} pontos = {ms:.1f} ms, ocupa {tam}", pontos=ir.pontos, ms=1000 * ir.pontos / nucleo.FS,
+              tam=fmt_b(2 * ir.pontos)),
+            t("Energia cortada no fim: {cauda:.2f}%{aviso}", cauda=cauda, aviso=aviso),
+            t("Erro de quantização (int16): {erro:.0f} dB", erro=r["erro_q_db"])))
         if erro:
-            txt += f"\nNome: {erro}"
+            txt += "\n" + t("Nome: {erro}", erro=erro)
         self.lbl_info_ir.configure(text=txt, foreground="#c5221f" if erro else "#333")
-        self.graf_ir.mostra(nucleo.GRADE, [(r["curva_inteiro"], "#9aa0a6", "IR inteiro"),
+        self.graf_ir.mostra(nucleo.GRADE, [(r["curva_inteiro"], "#9aa0a6", t("IR inteiro")),
                                            (r["curva_cortado"], CORES_IR[self.sel_ir % len(CORES_IR)],
-                                            f"{ir.pontos} pontos (no pedal)")])
+                                            t("{pontos} pontos (no pedal)", pontos=ir.pontos))])
+
+    def _canal(self, mostrado):
+        """Channel value stored in the project ('esquerdo'...) from the text shown in the combobox."""
+        return next((c for c in nucleo.CANAIS if t(c) == mostrado), None)
 
     # ------------------------------------------------------------ CABs
     def _seleciona_cab(self):
@@ -568,12 +624,12 @@ class Loader(tk.Tk):
         self.sel_cab = int(s[0]) if s else None
         self._editando = True
         troca = self.projeto.cabs.get(self.sel_cab) if self.sel_cab is not None else None
-        self.var_canal_cab.set(troca.canal if troca else "esquerdo")
+        self.var_canal_cab.set(t(troca.canal if troca else "esquerdo"))
         self.var_manter.set(not (troca and troca.rotulo))
         orig = self.fw.nomes_cabs()[self.sel_cab] if (self.fw and self.sel_cab is not None) else ("", "", "")
         rot = troca.rotulo if (troca and troca.rotulo) else list(orig)
-        for v, t in zip(self.var_rot, rot):
-            v.set(t)
+        for v, lin in zip(self.var_rot, rot):
+            v.set(lin)
         for cb in self.cb_rot:
             cb.configure(state="disabled" if self.var_manter.get() else "normal")
         self._editando = False
@@ -581,19 +637,19 @@ class Loader(tk.Tk):
 
     def _escolhe_ir_cab(self):
         if not self.fw:
-            messagebox.showinfo(TITULO, "Escolha o updater oficial primeiro (lá em cima).")
+            messagebox.showinfo(TITULO, t("Escolha o updater oficial primeiro (lá em cima)."))
             return
         if self.sel_cab is None:
-            messagebox.showinfo(TITULO, "Selecione um CAB na lista.")
+            messagebox.showinfo(TITULO, t("Selecione um CAB na lista."))
             return
-        p = filedialog.askopenfilename(title=f"IR para o CAB {self.sel_cab}",
-                                       filetypes=[("IR (.wav)", "*.wav"), ("Todos", "*.*")],
+        p = filedialog.askopenfilename(title=t("IR para o CAB {n}", n=self.sel_cab),
+                                       filetypes=[("IR (.wav)", "*.wav"), (t("Todos"), "*.*")],
                                        initialdir=self.cfg.get("pasta_irs"))
         if not p:
             return
         self.cfg["pasta_irs"] = str(Path(p).parent)
         salva_config(self.cfg)
-        self.projeto.cabs[self.sel_cab] = nucleo.TrocaCab(p, canal=self.var_canal_cab.get())
+        self.projeto.cabs[self.sel_cab] = nucleo.TrocaCab(p, canal=self._canal(self.var_canal_cab.get()) or "esquerdo")
         self.ajustes.pop(self.sel_cab, None)
         self._mudou()
         self._ajusta_cab_sel()
@@ -613,7 +669,7 @@ class Loader(tk.Tk):
         troca = self.projeto.cabs.get(self.sel_cab)
         if not troca:
             return
-        canal = self.var_canal_cab.get()
+        canal = self._canal(self.var_canal_cab.get()) or troca.canal
         if canal != troca.canal:
             troca.canal = canal
             self.ajustes.pop(self.sel_cab, None)
@@ -631,23 +687,24 @@ class Loader(tk.Tk):
         def fim(r, e):
             if e:
                 messagebox.showerror(TITULO, f"CAB {n}: {e}")
-                self.escreve(f"CAB {n}: erro: {e}")
+                self.escreve(t("CAB {n}: erro: {erro}", n=n, erro=e))
                 return
             if self.projeto.cabs.get(n) is not troca or not nucleo.ajuste_vale(r, troca):
-                self.escreve(f"CAB {n}: o IR ou o canal mudou durante o ajuste; resultado descartado")
+                self.escreve(t("CAB {n}: o IR ou o canal mudou durante o ajuste; resultado descartado", n=n))
                 self._mostra_cab()
                 return
             self.ajustes[n] = r
-            self.escreve(f"CAB {n}: ajuste pronto, erro RMS {r['erro_rms_db']} dB (máx. {r['erro_max_db']} dB)")
+            self.escreve(t("CAB {n}: ajuste pronto, erro RMS {rms} dB (máx. {mx} dB)", n=n, rms=r["erro_rms_db"],
+                           mx=r["erro_max_db"]))
             self._atualiza_tudo()
         self._tarefa(lambda: nucleo.ajusta_cab(fw, troca, n), fim,
-                     f"CAB {n}: ajustando {Path(troca.caminho).name} (alguns segundos)...")
+                     t("CAB {n}: ajustando {arquivo} (alguns segundos)...", n=n, arquivo=Path(troca.caminho).name))
 
     def _mostra_cab(self):
         n = self.sel_cab
         if n is None or not self.fw:
-            self.lbl_info_cab.configure(text="" if self.fw else "Escolha o updater oficial primeiro.")
-            self.graf_cab.mostra([], [], "selecione um CAB")
+            self.lbl_info_cab.configure(text="" if self.fw else t("Escolha o updater oficial primeiro."))
+            self.graf_cab.mostra([], [], t("selecione um CAB"))
             return
         troca = self.projeto.cabs.get(n)
         aj = self.ajustes.get(n) if troca and nucleo.ajuste_vale(self.ajustes.get(n), troca) else None
@@ -659,16 +716,17 @@ class Loader(tk.Tk):
                 faltam = [t for t in troca.rotulo if not self.fw.texto_existe(t)]
                 erro = nucleo.valida_linhas(troca.rotulo)
                 if erro or faltam:
-                    txt += f"\nRótulo: {erro or 'não existe no firmware: ' + ', '.join(faltam)}"
+                    txt += "\n" + t("Rótulo: {erro}", erro=erro or t("não existe no firmware: {textos}",
+                                                                        textos=", ".join(faltam)))
                     cor = "#c5221f"
         self.lbl_info_cab.configure(text=txt, foreground=cor)
         if aj:
-            self.graf_cab.mostra(aj["grade"], [(aj["curva_original"], "#9aa0a6", "CAB original"),
+            self.graf_cab.mostra(aj["grade"], [(aj["curva_original"], "#9aa0a6", t("CAB original")),
                                                (aj["curva_alvo"], "#2a78d6", "IR"),
                                                (aj["curva_ajuste"], "#e8743b",
-                                                f"ajuste ({aj['erro_rms_db']} dB RMS)")])
+                                                t("ajuste ({rms} dB RMS)", rms=aj["erro_rms_db"]))])
         else:
-            self.graf_cab.mostra([], [], "sem troca neste CAB" if not troca else "clique em 'Ajustar agora'")
+            self.graf_cab.mostra([], [], t("sem troca neste CAB") if not troca else t("clique em 'Ajustar agora'"))
 
     # ------------------------------------------------------------ refresh
     def _mudou(self, manter_selecao=False):
@@ -683,7 +741,7 @@ class Loader(tk.Tk):
         esp = self._espaco()
         existentes = set(self.tv_irs.get_children())
         for k, ir in enumerate(self.projeto.irs):
-            vals = (k, ir.nome_arquivo(), " / ".join(ir.linhas), ir.pontos, ir.canal, fmt_b(2 * ir.pontos))
+            vals = (k, ir.nome_arquivo(), " / ".join(ir.linhas), ir.pontos, t(ir.canal), fmt_b(2 * ir.pontos))
             if str(k) in existentes:
                 self.tv_irs.item(str(k), values=vals)
                 existentes.discard(str(k))
@@ -702,7 +760,7 @@ class Loader(tk.Tk):
             aj = self.ajustes.get(n) if troca and nucleo.ajuste_vale(self.ajustes.get(n), troca) else None
             vals = (n, " / ".join(t for t in nomes[n] if t),
                     Path(troca.caminho).name if troca else "",
-                    (f"{aj['erro_rms_db']} dB" if aj else "a ajustar") if troca else "",
+                    (f"{aj['erro_rms_db']} dB" if aj else t("a ajustar")) if troca else "",
                     " / ".join(troca.rotulo) if (troca and troca.rotulo) else "")
             if str(n) in existentes:
                 self.tv_cabs.item(str(n), values=vals)
@@ -712,19 +770,20 @@ class Loader(tk.Tk):
         self._desenha_barra()
         n = len(self.projeto.irs)
         if esp["livre"] >= 0:
-            self.lbl_mem.configure(text=(
-                f"Seção nova: {fmt_b(esp['total'])} de {fmt_b(esp['limite'])} usados, "
-                f"{fmt_b(esp['livre'])} livres  |  IRs: {n} de {self.modelo.nir_max}  |  "
-                f"cabe mais: {esp['livre'] // 2048} de 1024, {esp['livre'] // 1024} de 512 ou "
-                f"{esp['livre'] // 512} de 256 pontos"), foreground="#202124")
+            self.lbl_mem.configure(text=t(
+                "Seção nova: {total} de {limite} usados, {livre} livres  |  IRs: {n} de {nmax}  |  cabe mais: "
+                "{a} de 1024, {b} de 512 ou {c} de 256 pontos", total=fmt_b(esp["total"]), limite=fmt_b(esp["limite"]),
+                livre=fmt_b(esp["livre"]), n=n, nmax=self.modelo.nir_max, a=esp["livre"] // 2048,
+                b=esp["livre"] // 1024, c=esp["livre"] // 512), foreground="#202124")
         else:
-            self.lbl_mem.configure(text=(
-                f"NÃO CABE: faltam {fmt_b(-esp['livre'])}. Diminua os pontos de algum IR ou remova um IR."),
-                foreground="#c5221f")
-        self.lbl_mem2.configure(text=(
-            f"Fixo do CabIR (interface, filtros, banco e nomes): {fmt_b(esp['fixo'])}  |  arte do display: "
-            f"{fmt_b(esp['arte'])}  |  código de áudio na área do Bomber: {fmt_b(esp['codigo'])} de "
-            f"{fmt_b(esp['codigo_limite'])}  |  trocas de CAB: {len(self.projeto.cabs)} (0 B)"))
+            self.lbl_mem.configure(text=t(
+                "NÃO CABE: faltam {falta}. Diminua os pontos de algum IR ou remova um IR.",
+                falta=fmt_b(-esp["livre"])), foreground="#c5221f")
+        self.lbl_mem2.configure(text=t(
+            "Fixo do CabIR (interface, filtros, banco e nomes): {fixo}  |  arte do display: {arte}  |  código de "
+            "áudio na área do Bomber: {codigo} de {limite}  |  trocas de CAB: {cabs} (0 B)", fixo=fmt_b(esp["fixo"]),
+            arte=fmt_b(esp["arte"]), codigo=fmt_b(esp["codigo"]), limite=fmt_b(esp["codigo_limite"]),
+            cabs=len(self.projeto.cabs)))
         if self.sel_cab is not None:
             self._mostra_cab()
         self._atualiza_botoes()
@@ -750,7 +809,7 @@ class Loader(tk.Tk):
         seg(esp["fixo"], COR_FIXO, "CabIR")
         for k, b in enumerate(esp["por_ir"]):
             seg(b, CORES_IR[k % len(CORES_IR)], f"IR {k}")
-        seg(esp["arte"], COR_ARTE, "arte")
+        seg(esp["arte"], COR_ARTE, t("arte"))
         if esp["livre"] >= 0:
             seg(esp["livre"], COR_LIVRE)
         lim = 1 + (w - 2) * esp["limite"] / escala
@@ -765,17 +824,17 @@ class Loader(tk.Tk):
 
     # ------------------------------------------------------------ project
     def _salva_projeto(self):
-        p = filedialog.asksaveasfilename(title="Salvar projeto", defaultextension=".json",
-                                         filetypes=[("Projeto do loader", "*.json")],
+        p = filedialog.asksaveasfilename(title=t("Salvar projeto"), defaultextension=".json",
+                                         filetypes=[(t("Projeto do loader"), "*.json")],
                                          initialdir=self.cfg.get("pasta_projetos"))
         if p:
             self.projeto.salvar(p)
             self.cfg["pasta_projetos"] = str(Path(p).parent)
             salva_config(self.cfg)
-            self.escreve(f"projeto salvo: {p}")
+            self.escreve(t("projeto salvo: {p}", p=p))
 
     def _abre_projeto(self, p=None):
-        p = p or filedialog.askopenfilename(title="Abrir projeto", filetypes=[("Projeto do loader", "*.json")],
+        p = p or filedialog.askopenfilename(title=t("Abrir projeto"), filetypes=[(t("Projeto do loader"), "*.json")],
                                             initialdir=self.cfg.get("pasta_projetos"))
         if not p:
             return
@@ -784,16 +843,16 @@ class Loader(tk.Tk):
             faltam = [ir.caminho for ir in pr.irs if not Path(ir.caminho).exists()] + \
                      [t.caminho for t in pr.cabs.values() if not Path(t.caminho).exists()]
             if faltam:
-                raise ValueError("arquivos de IR não encontrados:\n" + "\n".join(faltam))
+                raise ValueError(t("arquivos de IR não encontrados:\n{lista}", lista="\n".join(faltam)))
             for ir in pr.irs:
                 self._processado(ir)
         except Exception as e:                                   # noqa: BLE001
-            messagebox.showerror(TITULO, f"Não abri o projeto:\n{e}")
+            messagebox.showerror(TITULO, t("Não abri o projeto:\n{erro}", erro=e))
             return
         self.projeto, self.ajustes, self.sel_ir = pr, {}, None
         self.cfg["pasta_projetos"] = str(Path(p).parent)
         salva_config(self.cfg)
-        self.escreve(f"projeto aberto: {p}")
+        self.escreve(t("projeto aberto: {p}", p=p))
         self._mudou()
         if pr.irs:
             self._seleciona_indice(0)
@@ -812,32 +871,32 @@ class Loader(tk.Tk):
     def _saida_valida(self, pasta):
         """None if the folder can be used for the output, otherwise the reason."""
         if not pasta:
-            return "nenhuma pasta escolhida"
+            return t("nenhuma pasta escolhida")
         p = Path(pasta).resolve()
         if p == nucleo.HERE.parent or nucleo.HERE.parent in p.parents:
-            return "a pasta fica dentro do projeto stompsmith"
+            return t("a pasta fica dentro do projeto stompsmith")
         if p.exists() and not p.is_dir():
-            return "o caminho não é uma pasta"
+            return t("o caminho não é uma pasta")
         return None
 
     def _mostra_saida(self):
         pasta = self.cfg.get("saida")
         if pasta and not self._saida_valida(pasta):
             txt = pasta if len(pasta) <= 45 else "…" + pasta[-44:]
-            self.lbl_saida.configure(text=f"Salvar em: {txt}")
+            self.lbl_saida.configure(text=t("Salvar em: {pasta}", pasta=txt))
         else:
-            self.lbl_saida.configure(text="Salvar em: (escolha ao gerar)")
+            self.lbl_saida.configure(text=t("Salvar em: (escolha ao gerar)"))
 
     def _troca_saida(self):
         """Asks for the output folder; returns it (and saves it) or None if cancelled/invalid."""
         ini = self.cfg.get("saida") or str(Path.home() / "Documents")
-        pasta = filedialog.askdirectory(title="Pasta onde salvar o .bin (fora da pasta do stompsmith)",
+        pasta = filedialog.askdirectory(title=t("Pasta onde salvar o .bin (fora da pasta do stompsmith)"),
                                         initialdir=ini, mustexist=False)
         if not pasta:
             return None
         erro = self._saida_valida(pasta)
         if erro:
-            messagebox.showerror(TITULO, f"Escolha outra pasta: {erro}.")
+            messagebox.showerror(TITULO, t("Escolha outra pasta: {erro}.", erro=erro))
             return None
         self.cfg["saida"] = pasta
         salva_config(self.cfg)
@@ -856,23 +915,23 @@ class Loader(tk.Tk):
 
         def fim(r, e):
             if e:
-                self.escreve(f"ERRO: {e}")
-                messagebox.showerror(TITULO, f"A imagem não foi gerada:\n{e}")
+                self.escreve(t("ERRO: {erro}", erro=e))
+                messagebox.showerror(TITULO, t("A imagem não foi gerada:\n{erro}", erro=e))
                 return
             self.ultimo_bin = r
             self.sujo = False
-            self.escreve(f"pronto: {r}")
+            self.escreve(t("pronto: {p}", p=r))
             if depois:
                 depois()
             else:
-                messagebox.showinfo(TITULO, f"Imagem gerada:\n{r}\n\nUse 'Enviar para a pedaleira' para gravar.")
+                messagebox.showinfo(TITULO, t("Imagem gerada:\n{p}\n\nUse 'Enviar para a pedaleira' para gravar.", p=r))
         self._tarefa(lambda: nucleo.gerar(fw, projeto, pasta, modelo, ajustes, log=self._log_thread), fim,
-                     "gerando a imagem...")
+                     t("gerando a imagem..."))
 
     def _enviar(self):
         if self.sujo or not self.ultimo_bin:
-            if not messagebox.askokcancel(TITULO, "Primeiro é preciso gerar o .bin com as escolhas atuais. "
-                                                  "Gerar agora?"):
+            if not messagebox.askokcancel(TITULO, t("Primeiro é preciso gerar o .bin com as escolhas atuais. "
+                                                    "Gerar agora?")):
                 return
             self._gerar(depois=self._enviar)
             return
@@ -880,35 +939,40 @@ class Loader(tk.Tk):
         try:
             firmware, secs, exe, modo = atu.prepara(self.ultimo_bin, self.fw.caminho)
         except Exception as e:                                   # noqa: BLE001
-            messagebox.showerror(TITULO, f"Firmware recusado:\n{e}")
+            messagebox.showerror(TITULO, t("Firmware recusado:\n{erro}", erro=e))
             return
         texto = atu.resumo(Path(self.ultimo_bin), firmware, secs)
-        aviso = "" if self.modelo.testado else (
+        aviso = "" if self.modelo.testado else t(
             "\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num pedal real. "
             "Tenha o backup da flash antes de continuar.")
-        instr = ("\n\nNo pedal: POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB até aparecer "
-                 "'Ready for version update!'. Depois clique em Execute no updater que vai abrir.")
-        if not messagebox.askokcancel(TITULO + " - enviar", texto + aviso + instr + "\n\nAbrir o updater agora?",
+        instr = t("\n\nNo pedal: POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB até aparecer "
+                  "'Ready for version update!'. Depois clique em Execute no updater que vai abrir.")
+        if not messagebox.askokcancel(TITULO + t(" - enviar"), texto + aviso + instr + t("\n\nAbrir o updater agora?"),
                                       icon="warning"):
             return
         destino = atu.abre_updater(firmware, exe)
-        self.escreve(f"updater aberto: {destino}")
+        self.escreve(t("updater aberto: {p}", p=destino))
 
     def _fechar(self):
         if self.sujo and (self.projeto.irs or self.projeto.cabs) and not messagebox.askyesno(
-                TITULO, "Há alterações que não foram salvas nem geradas. Sair mesmo assim?"):
+                TITULO, t("Há alterações que não foram salvas nem geradas. Sair mesmo assim?")):
             return
         self.destroy()
 
 
 def main():
-    try:
-        app = Loader(sys.argv[1] if len(sys.argv) > 1 else None)
-    except Exception as e:                                       # noqa: BLE001
-        erro_fatal("Loader G3 - erro ao abrir", e)
-        sys.exit(1)
-    app.report_callback_exception = lambda tipo, e, tb: erro_fatal("Loader G3 - erro", e)
-    app.mainloop()
+    estado = None
+    while True:
+        try:
+            app = Loader(sys.argv[1] if len(sys.argv) > 1 else None, estado=estado)
+        except Exception as e:                                   # noqa: BLE001
+            erro_fatal(t("Loader G3 - erro ao abrir"), e)
+            sys.exit(1)
+        app.report_callback_exception = lambda tipo, e, tb: erro_fatal(t("Loader G3 - erro"), e)
+        app.mainloop()
+        estado = app.reabrir                                     # set by _troca_idioma
+        if not estado:
+            break
 
 
 if __name__ == "__main__":

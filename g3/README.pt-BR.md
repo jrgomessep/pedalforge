@@ -17,7 +17,7 @@
 
 ## Loader (janela): o jeito mais fácil
 
-`Loader G3.bat` (ou `python g3_loader.py`) monta o CabIR com os **seus** IRs, sem compilador e sem linha de comando. Na primeira vez ele cria o ambiente Python do projeto (`.venv`) e instala as dependências. `Loader G3 - debug.bat` abre o mesmo loader com um console que mostra o registro e os erros completos, útil para diagnosticar problemas:
+`Loader G3.bat` (ou `python g3_loader.py`) monta o CabIR com os **seus** IRs, sem compilador e sem linha de comando. Na primeira vez ele cria o ambiente Python do projeto (`.venv`) e instala as dependências. `Loader G3 - debug.bat` abre o mesmo loader com um console que mostra o registro e os erros completos, útil para diagnosticar problemas. A janela está em português e em inglês: escolha em **Idioma**, no canto de cima à direita (na primeira vez ela segue o idioma do Windows).
 
 1. Aponte o updater oficial **"Zoom G3v2 G3X System v2.10 Updater.exe"** (o loader confere o SHA-256 e lembra o caminho).
 2. Adicione IRs `.wav` de qualquer pasta. Para cada um você define a ordem (= posição no knob IR), o nome de 3 linhas (até 9, 5 e 9 caracteres: a linha do meio com mais de 5 invade o elemento vizinho no display; o nome sugerido vem das 3 primeiras palavras do arquivo), os pontos (256, 512, 768 ou 1024), o canal, se iguala o volume e se corta o silêncio do início. O gráfico compara o IR inteiro com o que vai para o pedal e mostra quanto da cauda se perde.
@@ -95,6 +95,7 @@ A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --secao-nova` j�
 | Script | Função |
 |---|---|
 | `g3_loader.py` / `Loader G3.bat` | Janela do loader: IRs, medidor de memória, gerar e enviar. `Loader G3 - debug.bat`: o mesmo, com console. |
+| `g3_i18n.py` | Idioma da janela (português/inglês); `python g3_i18n.py` confere se todo texto tem tradução. |
 | `g3_loader_nucleo.py` | Núcleo do loader (sem janela): processa IRs, calcula espaço, monta a seção a partir do modelo e chama o `g3_rebuild_image.py`. |
 | `cabir/compilar_modelo.py` | Compila o CabIR uma vez e grava `cabir/cabir_modelo.json` (só para quem altera o C). |
 | `g3_extract.py` | Extrai do updater as seções do firmware e o catálogo de efeitos. |

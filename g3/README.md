@@ -19,14 +19,14 @@
 
 `Loader G3.bat` (or `python g3_loader.py`) builds CabIR with **your** IRs, with no compiler and no command line. On first run it creates the project's Python environment (`.venv`) and installs the dependencies. `Loader G3 - debug.bat` opens the same loader with a console that shows the full log and errors, useful for troubleshooting.
 
-The loader window is in Portuguese; the button names are given below with a translation.
+The window is available in English and Portuguese: pick it in **Language** at the top right (the first time, it follows the Windows language). The button names below are the English ones.
 
 1. Point it to the official updater **"Zoom G3v2 G3X System v2.10 Updater.exe"** (the loader checks the SHA-256 and remembers the path).
 2. Add `.wav` IRs from any folder. For each one you set the order (= position on the IR knob), the 3-line name (up to 9, 5 and 9 characters: a middle line longer than 5 spills into the neighboring element on the display; the suggested name comes from the first 3 words of the file name), the taps (256, 512, 768 or 1024), the channel, whether to match the volume and whether to trim the leading silence. The plot compares the full IR with what goes to the pedal and shows how much of the tail is lost.
 3. The meter shows how much each IR takes in the new section (10,952 B; a 1024-tap IR = 2,048 B, 512 = 1,024 B, 256 = 512 B) and how much is left. Up to 10 IRs. If they don't fit, the build button is disabled.
-4. **Gerar .bin** (build .bin) saves `bin_resource_mod.bin`, `relatorio.json` and `projeto_loader.json` to a folder outside the project. The folder is chosen the first time and then reused (it is shown next to the button; **Trocar pasta...** changes it). **Enviar para a pedaleira** (send to the pedal) checks the image and opens the Zoom updater with it.
+4. **Build .bin** saves `bin_resource_mod.bin`, `relatorio.json` and `projeto_loader.json` to a folder outside the project. The folder is chosen the first time and then reused (it is shown next to the button; **Change folder...** changes it). **Send to the pedal** checks the image and opens the Zoom updater with it.
 
-**IR no lugar de um CAB** (IR in place of a CAB) is the second tab: it replaces the response of one of the amps' 22 cabinets (CAB 0–21) with an approximation of an IR. It takes no space in the new section, but a CAB only has 6 filters, so the tab plots the original CAB, the IR and the fit (RMS error) side by side. Fitting takes about 5 to 15 s per IR. The CAB label on the display can stay as it is or use texts that already exist in the firmware. Flashed from the loader together with CabIR and **tested on a real pedal** (2026-11-29).
+**IR in place of a CAB** is the second tab: it replaces the response of one of the amps' 22 cabinets (CAB 0–21) with an approximation of an IR. It takes no space in the new section, but a CAB only has 6 filters, so the tab plots the original CAB, the IR and the fit (RMS error) side by side. Fitting takes about 5 to 15 s per IR. The CAB label on the display can stay as it is or use texts that already exist in the firmware. Flashed from the loader together with CabIR and **tested on a real pedal** (2026-11-29).
 
 The project (IR list and options) can be saved and reopened. IRs are not kept in the repository; everyone uses their own.
 
@@ -97,6 +97,7 @@ The image must end at `0xF3000`, and `g3_rebuild_image.py --secao-nova` already 
 | Script | Purpose |
 |---|---|
 | `g3_loader.py` / `Loader G3.bat` | Loader window: IRs, memory meter, build and send. `Loader G3 - debug.bat`: the same, with a console. |
+| `g3_i18n.py` | Window language (Portuguese/English); `python g3_i18n.py` checks that every text has a translation. |
 | `g3_loader_nucleo.py` | Loader core (no window): processes IRs, computes space, builds the section from the model and calls `g3_rebuild_image.py`. |
 | `cabir/compilar_modelo.py` | Compiles CabIR once and writes `cabir/cabir_modelo.json` (only for people changing the C code). |
 | `g3_extract.py` | Extracts the firmware sections and the effect catalog from the updater. |
