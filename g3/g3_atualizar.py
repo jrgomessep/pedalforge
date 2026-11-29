@@ -22,6 +22,9 @@ Uso:
     python g3_atualizar.py firmware.bin       # direto
     python g3_atualizar.py firmware.bin --so-montar saida.exe   # so monta, nao abre
     python g3_atualizar.py firmware.bin --sem-margem            # aceita ate 0xF4000 (NAO recomendado)
+    python g3_atualizar.py firmware.bin --updater "<Zoom G3v2 G3X System v2.10 Updater.exe>"
+O updater original e procurado em --updater, na variavel G3_UPDATER ou em
+G3_v2.10_Win_E/SYSTEM version 2.00 or later/ ao lado deste script.
 Antes de gravar: pedal com POWER em OFF, segurar os dois PATCH SELECT (v e ^)
 e conectar o USB ("Ready for version update!").
 """
@@ -137,10 +140,18 @@ def _checksum(exe, pe):
     return (s + len(exe)) & 0xFFFFFFFF
 
 
-def monta_updater(firmware):
-    exe = bytearray(UPDATER.read_bytes())
+def acha_updater(updater=None):
+    """Updater original: o caminho dado, a variavel G3_UPDATER ou a pasta padrao ao lado do script."""
+    return Path(updater or os.environ.get("G3_UPDATER") or UPDATER)
+
+
+def monta_updater(firmware, updater=None):
+    updater = acha_updater(updater)
+    if not updater.exists():
+        raise ValueError(f"updater original nao encontrado: {updater} (use --updater ou G3_UPDATER)")
+    exe = bytearray(updater.read_bytes())
     if hashlib.sha256(exe).hexdigest() != UPDATER_SHA:
-        raise ValueError(f"o updater original nao confere (SHA-256): {UPDATER}")
+        raise ValueError(f"o updater original nao confere (SHA-256): {updater}")
     pe, opt, secs = _pe(exe)
     rsrc_rva, rsrc_size = struct.unpack_from("<II", exe, opt + 96 + 8 * 2)   # DataDirectory[2] = recursos
     de = _entrada_bin(exe, secs, rsrc_rva)
@@ -211,17 +222,30 @@ def resumo(fw_path, firmware, secs):
     return "\n".join(linhas)
 
 
-def prepara(fw_path):
+def prepara(fw_path, updater=None):
     firmware = Path(fw_path).read_bytes()
     secs = valida_ais(firmware)
-    exe, modo = monta_updater(firmware)
+    exe, modo = monta_updater(firmware, updater)
     confere_montagem(exe, firmware)
     return firmware, secs, exe, modo
+
+
+def abre_updater(firmware, exe):
+    """Grava a copia montada do updater numa pasta temporaria e a abre."""
+    destino = Path(tempfile.gettempdir()) / f"G3_updater_{hashlib.sha256(firmware).hexdigest()[:8]}.exe"
+    destino.write_bytes(exe)
+    subprocess.Popen([str(destino)], cwd=str(destino.parent))
+    return destino
 
 
 def main():
     args = [a for a in sys.argv[1:]]
     so_montar = None
+    updater = None
+    if "--updater" in args:
+        i = args.index("--updater")
+        updater = args[i + 1]
+        del args[i:i + 2]
     global LIMITE
     if "--sem-margem" in args:
         args.remove("--sem-margem")
@@ -244,7 +268,7 @@ def main():
         args = [fw]
     fw_path = Path(args[0])
     try:
-        firmware, secs, exe, modo = prepara(fw_path)
+        firmware, secs, exe, modo = prepara(fw_path, updater)
     except Exception as e:                                    # noqa: BLE001
         if gui:
             messagebox.showerror("G3 - firmware recusado", str(e))
@@ -263,9 +287,7 @@ def main():
             return
     else:
         print(texto + instr)
-    destino = Path(tempfile.gettempdir()) / f"G3_updater_{hashlib.sha256(firmware).hexdigest()[:8]}.exe"
-    destino.write_bytes(exe)
-    subprocess.Popen([str(destino)], cwd=str(destino.parent))
+    abre_updater(firmware, exe)
 
 
 if __name__ == "__main__":

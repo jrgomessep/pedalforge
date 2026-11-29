@@ -64,8 +64,8 @@ def circulo(p, cx, cy, r, cor, cheio=False):
                 p[y, x] = cor
 
 
-def main():
-    m = Mem(SECOES)
+def gera_arte(m):
+    """Arte do CabIR a partir da do Z-Organ no firmware m (Mem). Devolve (rle, pixels)."""
     raw, _ = decode(m.raw(ARTE_ZORGAN, 800))
     p = raw_to_pixels(raw).copy()                 # 1 = tinta (preto)
 
@@ -90,6 +90,12 @@ def main():
     rle = encode(pixels_to_raw(p))
     raw2, _ = decode(rle)
     assert raw2 == pixels_to_raw(p), "RLE nao confere"
+    return rle, p
+
+
+def main():
+    rle, p = gera_arte(Mem(SECOES))
+    (HERE.parent / "analises").mkdir(exist_ok=True)
     (HERE / "arte_cabir.rle").write_bytes(rle)
     s = 6
     Image.fromarray(((1 - p) * 255).astype(np.uint8)).resize((128 * s, 64 * s), Image.NEAREST) \

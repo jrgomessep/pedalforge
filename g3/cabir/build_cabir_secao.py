@@ -62,6 +62,68 @@ BOMBER_COD = (0xC002CB40, 0xC002D380)                        # depois disso ha t
 UI = ((0xC004F610, "cabir_cond", 0xC00419CC), (0xC004F684, "cabir_desenha", 0xC000EB58))
 
 
+def alteracoes_entrada(mem, sym, codigo, kn, nome="CabIR", alvo="bomber"):
+    """Alteracoes na imagem original que ligam o CabIR na entrada do efeito alvo.
+
+    mem: firmware 2.10 original (Mem); sym: enderecos de cabir_p24, cabir_cond,
+    cabir_desenha e cabir_arte; codigo: .text na area do Bomber (b"" se nao for o caso);
+    kn: os 4 registros de knobs (formato do f14_knobs.json). Cada "antes" e lido de mem.
+    Usada pelo build_cabir_secao.py e pelo loader (g3_loader_nucleo.py)."""
+    ID, ONOFF, IMG, NOME_ANT, P24_ANT, NKNOBS = ALVOS[alvo]
+    cod = BOMBER_COD
+    alts = []
+    def alt(addr, novo, desc):
+        alts.append(dict(addr=hex(addr), antes=mem.raw(addr, len(novo)).hex(), depois=bytes(novo).hex(), desc=desc))
+
+    if codigo:
+        alt(cod[0], codigo, f"codigo do CabIR ({len(codigo)} B) na area da rotina de audio do Bomber")
+    desc_alvo = ONOFF + 40
+    if mem.raw(desc_alvo, 8) != NOME_ANT or struct.unpack("<I", mem.raw(desc_alvo + 0x18, 4))[0] != P24_ANT:
+        raise ValueError("descritor do alvo nao confere (nome/p24)")
+    if mem.raw(ZORGAN_ONOFF + 40, 8) != b"Z-Organ\0":
+        raise ValueError("descritor do Z-Organ nao confere")
+    last = struct.unpack("<I", mem.raw(ONOFF + 40 * (1 + NKNOBS) + 0x24, 4))[0]
+    if not last & 4:
+        raise ValueError("o alvo nao tem o numero de knobs esperado")
+    alt(ONOFF, mem.raw(ZORGAN_ONOFF, 40), f"{alvo}: registro OnOff = o do Z-Organ")
+    d = bytearray(mem.raw(ZORGAN_ONOFF + 40, 40))
+    nome_b = nome.encode("ascii")
+    if len(nome_b) > 7:
+        raise ValueError("nome com mais de 7 caracteres")
+    d[0:8] = nome_b.ljust(8, b"\0")
+    struct.pack_into("<I", d, 0x18, sym["cabir_p24"])
+    alt(desc_alvo, d, f"{alvo}: descritor = o do Z-Organ (init 0xC0048D50, custo 23,28), nome {nome}, "
+                      f"p24 -> cabir_p24={sym['cabir_p24']:#x}")
+    if [int(k["addr"], 16) for k in kn] != [ZORGAN_ONOFF + 80 + 40 * i for i in range(4)]:
+        raise ValueError("--knobs: esperava os 4 registros do Z-Organ (f10_knobs.json)")
+    for i, k in enumerate(kn):
+        r = bytes.fromhex(k["depois"])
+        alt(ONOFF + 80 + 40 * i, r, f"{alvo}: knob {i} = {r[:8].rstrip(bytes(1)).decode()} (registro F10 do Z-Organ)")
+    if struct.unpack("<I", bytes.fromhex(kn[3]["depois"])[0x24:0x28])[0] & 4 == 0:
+        raise ValueError("o 4o registro precisa ser o ultimo (bit 0x04)")
+    zi = mem.raw(ZORGAN_IMG, 56)
+    ai = mem.raw(IMG, 56)
+    if struct.unpack_from("<I", zi, 0)[0] != 2 or struct.unpack_from("<I", ai, 0)[0] != ID:
+        raise ValueError("estruturas de imagem nao conferem")
+    if struct.unpack_from("<I", ai, 16)[0] != 3 or struct.unpack_from("<I", zi, 16)[0] != 3:
+        raise ValueError("estrutura de imagem com numero de caixas diferente de 3")
+    ni = bytearray(zi[4:56])
+    struct.pack_into("<I", ni, 4, sym["cabir_arte"])
+    alt(IMG + 4, ni, f"{alvo}: estrutura de imagem = a do Z-Organ (caixas), arte -> cabir_arte={sym['cabir_arte']:#x}")
+    for addr, s, velho_alvo in UI:
+        velho = struct.unpack("<I", mem.raw(addr, 4))[0]
+        cst = (velho >> 7) & 0x1FFFFF
+        cst = cst - (1 << 21) if cst & (1 << 20) else cst
+        if ((addr & ~31) + 4 * cst) & 0xFFFFFFFF != velho_alvo or (velho & 0x7C) != 0x10:
+            raise ValueError(f"{addr:#x} nao e o CALLP esperado")
+        novo = (velho & ~(0x1FFFFF << 7)) | ((((sym[s] - (addr & ~31)) >> 2) & 0x1FFFFF) << 7)
+        alt(addr, struct.pack("<I", novo), f"UI: CALLP {velho_alvo:#x} -> {s}")
+    if mem.raw(0xC004F624, 4) != bytes.fromhex("5a2a0100"):
+        raise ValueError("0xC004F624 nao e o CMPEQ esperado")
+    alt(0xC004F624, bytes.fromhex("5aa30400"), "UI: CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0")
+    return alts
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fonte", type=Path)
@@ -203,57 +265,8 @@ SECTIONS {{ .text > {"COD" if cod else "SECAO"}, align(32)
     print("  " + ", ".join(f"{k}={v:#x}" for k, v in sym.items()))
 
     # ---- alteracoes na imagem original
-    alts = []
-    def alt(addr, novo, desc):
-        alts.append(dict(addr=hex(addr), antes=mem.raw(addr, len(novo)).hex(), depois=bytes(novo).hex(), desc=desc))
-
-    if codigo:
-        alt(cod[0], codigo, f"codigo do CabIR ({len(codigo)} B) na area da rotina de audio do Bomber")
-    desc_alvo = ONOFF + 40
-    if mem.raw(desc_alvo, 8) != NOME_ANT or struct.unpack("<I", mem.raw(desc_alvo + 0x18, 4))[0] != P24_ANT:
-        sys.exit("descritor do alvo nao confere (nome/p24)")
-    if mem.raw(ZORGAN_ONOFF + 40, 8) != b"Z-Organ\0":
-        sys.exit("descritor do Z-Organ nao confere")
-    last = struct.unpack("<I", mem.raw(ONOFF + 40 * (1 + NKNOBS) + 0x24, 4))[0]
-    if not last & 4:
-        sys.exit("o alvo nao tem o numero de knobs esperado")
-    alt(ONOFF, mem.raw(ZORGAN_ONOFF, 40), f"{a.alvo}: registro OnOff = o do Z-Organ")
-    d = bytearray(mem.raw(ZORGAN_ONOFF + 40, 40))
-    nome = a.nome.encode("ascii")
-    if len(nome) > 7:
-        sys.exit("nome com mais de 7 caracteres")
-    d[0:8] = nome.ljust(8, b"\0")
-    struct.pack_into("<I", d, 0x18, sym["cabir_p24"])
-    alt(desc_alvo, d, f"{a.alvo}: descritor = o do Z-Organ (init 0xC0048D50, custo 23,28), nome {a.nome}, "
-                      f"p24 -> cabir_p24={sym['cabir_p24']:#x}")
     kn = json.loads(a.knobs.read_text(encoding="utf-8"))
-    if [int(k["addr"], 16) for k in kn] != [ZORGAN_ONOFF + 80 + 40 * i for i in range(4)]:
-        sys.exit("--knobs: esperava os 4 registros do Z-Organ (f10_knobs.json)")
-    for i, k in enumerate(kn):
-        r = bytes.fromhex(k["depois"])
-        alt(ONOFF + 80 + 40 * i, r, f"{a.alvo}: knob {i} = {r[:8].rstrip(bytes(1)).decode()} (registro F10 do Z-Organ)")
-    if struct.unpack("<I", bytes.fromhex(kn[3]["depois"])[0x24:0x28])[0] & 4 == 0:
-        sys.exit("o 4o registro precisa ser o ultimo (bit 0x04)")
-    zi = mem.raw(ZORGAN_IMG, 56)
-    ai = mem.raw(IMG, 56)
-    if struct.unpack_from("<I", zi, 0)[0] != 2 or struct.unpack_from("<I", ai, 0)[0] != ID:
-        sys.exit("estruturas de imagem nao conferem")
-    if struct.unpack_from("<I", ai, 16)[0] != 3 or struct.unpack_from("<I", zi, 16)[0] != 3:
-        sys.exit("estrutura de imagem com numero de caixas diferente de 3")
-    ni = bytearray(zi[4:56])
-    struct.pack_into("<I", ni, 4, sym["cabir_arte"])
-    alt(IMG + 4, ni, f"{a.alvo}: estrutura de imagem = a do Z-Organ (caixas), arte -> cabir_arte={sym['cabir_arte']:#x}")
-    for addr, s, velho_alvo in UI:
-        velho = struct.unpack("<I", mem.raw(addr, 4))[0]
-        cst = (velho >> 7) & 0x1FFFFF
-        cst = cst - (1 << 21) if cst & (1 << 20) else cst
-        if ((addr & ~31) + 4 * cst) & 0xFFFFFFFF != velho_alvo or (velho & 0x7C) != 0x10:
-            sys.exit(f"{addr:#x} nao e o CALLP esperado")
-        novo = (velho & ~(0x1FFFFF << 7)) | ((((sym[s] - (addr & ~31)) >> 2) & 0x1FFFFF) << 7)
-        alt(addr, struct.pack("<I", novo), f"UI: CALLP {velho_alvo:#x} -> {s}")
-    if mem.raw(0xC004F624, 4) != bytes.fromhex("5a2a0100"):
-        sys.exit("0xC004F624 nao e o CMPEQ esperado")
-    alt(0xC004F624, bytes.fromhex("5aa30400"), "UI: CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0")
+    alts = alteracoes_entrada(mem, sym, codigo, kn, nome=a.nome, alvo=a.alvo)
     a.saida.write_text(json.dumps(alts, indent=1), encoding="utf-8")
     print(f"{len(alts)} alteracoes -> {a.saida}; temporarios em {tmp}")
 

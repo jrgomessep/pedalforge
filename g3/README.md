@@ -13,6 +13,21 @@
   - interface, filtros, banco de IRs, nomes e arte numa **seção AIS nova** em `0xC0108000` (10.576 de 10.952 B).
 - O banco de IRs tem número mágico e soma de verificação. Se a conferência falhar, o efeito deixa passar o sinal limpo.
 
+## Loader (janela): o jeito mais fácil
+
+`Loader G3.bat` (ou `python g3_loader.py`) monta o CabIR com os **seus** IRs, sem compilador e sem linha de comando. Na primeira vez ele cria o ambiente Python do projeto (`.venv`) e instala as dependências. `Loader G3 - debug.bat` abre o mesmo loader com um console que mostra o registro e os erros completos, útil para diagnosticar problemas:
+
+1. Aponte o updater oficial **"Zoom G3v2 G3X System v2.10 Updater.exe"** (o loader confere o SHA-256 e lembra o caminho).
+2. Adicione IRs `.wav` de qualquer pasta. Para cada um você define a ordem (= posição no knob IR), o nome de 3 linhas (até 9, 5 e 9 caracteres: a linha do meio com mais de 5 invade o elemento vizinho no display; o nome sugerido vem das 3 primeiras palavras do arquivo), os pontos (256, 512, 768 ou 1024), o canal, se iguala o volume e se corta o silêncio do início. O gráfico compara o IR inteiro com o que vai para o pedal e mostra quanto da cauda se perde.
+3. O medidor mostra quanto cada IR ocupa na seção nova (10.952 B; IR de 1024 pontos = 2.048 B, de 512 = 1.024 B, de 256 = 512 B) e quanto sobra. São até 10 IRs. Se não couber, o botão de gerar fica bloqueado.
+4. **Gerar .bin** salva `bin_resource_mod.bin`, `relatorio.json` e `projeto_loader.json` numa pasta fora do projeto. **Enviar para a pedaleira** confere a imagem e abre o updater da Zoom já com ela.
+
+O projeto (lista de IRs e opções) pode ser salvo e reaberto. Os IRs não ficam no repositório; cada pessoa usa os seus.
+
+A versão montada pelo loader usa o CabIR pré-compilado em `cabir/cabir_modelo.json` (até 10 IRs, amostras no fim da seção) e **foi gravada e testada num pedal real** (29/11/2026). Mesmo assim, faça o backup da flash antes da primeira gravação.
+
+Para quem mexe no código C: `python cabir/compilar_modelo.py` recompila o modelo (precisa do CGT da TI). Ele roda um autoteste que confere que a seção montada em Python é idêntica à compilada.
+
 ## Pré-requisitos
 
 - Python 3.12 e `pip install -r ../requirements.txt`.
@@ -75,6 +90,9 @@ A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --secao-nova` j�
 
 | Script | Função |
 |---|---|
+| `g3_loader.py` / `Loader G3.bat` | Janela do loader: IRs, medidor de memória, gerar e enviar. `Loader G3 - debug.bat`: o mesmo, com console. |
+| `g3_loader_nucleo.py` | Núcleo do loader (sem janela): processa IRs, calcula espaço, monta a seção a partir do modelo e chama o `g3_rebuild_image.py`. |
+| `cabir/compilar_modelo.py` | Compila o CabIR uma vez e grava `cabir/cabir_modelo.json` (só para quem altera o C). |
 | `g3_extract.py` | Extrai do updater as seções do firmware e o catálogo de efeitos. |
 | `g3_map_effects.py` | Mapa dos efeitos (descritores, parâmetros, código); classe `Mem` usada pelos outros scripts. |
 | `ais_parse.py` | Lê um stream AIS (formato de boot do DSP). |

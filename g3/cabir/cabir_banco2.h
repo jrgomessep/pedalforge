@@ -8,8 +8,13 @@
 #ifndef CABIR_BANCO2_H
 #define CABIR_BANCO2_H
 
+/* o loader (compilar_modelo.py) compila com -DCABIR_NIR_MAX=10 -DCABIR_BANCO_MAGICO=0xCAB1BA53u */
+#ifndef CABIR_BANCO_MAGICO
 #define CABIR_BANCO_MAGICO 0xCAB1BA52u
+#endif
+#ifndef CABIR_NIR_MAX
 #define CABIR_NIR_MAX      5
+#endif
 #define CABIR_N            1024
 
 typedef struct {

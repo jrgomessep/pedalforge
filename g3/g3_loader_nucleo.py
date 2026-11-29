@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""
+g3_loader_nucleo.py - nucleo do loader de IRs da Zoom G3 (2.10), sem interface.
+
+Usado pela janela (g3_loader.py) e utilizavel por linha de comando:
+  - le o updater oficial 2.10 que a pessoa baixou (confere o SHA-256);
+  - processa cada IR (.wav de qualquer pasta): canal, inicio do som, numero de
+    pontos (256/512/768/1024), normalizacao, quantizacao em int16;
+  - calcula o espaco: a secao nova tem 10.952 B (limite da flash em 0xF3000);
+  - monta a secao do CabIR a partir do modelo pre-compilado (cabir/cabir_modelo.json),
+    sem precisar do compilador da TI;
+  - opcionalmente ajusta IRs aos CABs dos amps (g3_cab_fit, so biquads, 0 B na secao);
+  - gera o .bin com o g3_rebuild_image.py (mesmas checagens de sempre).
+
+Uso por linha de comando (projeto salvo pela janela):
+    python g3_loader_nucleo.py projeto.json <updater.exe> <pasta_saida>
+"""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "cabir"))
+
+MODELO_PADRAO = HERE / "cabir" / "cabir_modelo.json"
+KNOBS_PADRAO = HERE / "cabir" / "f14_knobs.json"
+PONTOS = (256, 512, 768, 1024)
+CANAIS = ("esquerdo", "direito", "media")
+FS = 44100
+ARTE_ESTIMADA = 456                    # tamanho da arte gerada a partir do 2.10 (conferido ao gerar)
+LINHA_MAX = 9                          # caracteres por linha do nome no display (maximo do banco)
+LIMITES = (9, 5, 9)                    # por linha: a 2a passa de 5-6 e invade o elemento vizinho (pedal, 29/11)
+EXE_SHA = "b78706aff25de25ee101c372bd669f288e394816191389d35b555c6defda04eb"
+BIN_SHA = "1f6da8f8d7fead8f9f32062b283e3e482e1f6afb278106c8764b9ec2b54839e3"
+CAB_NAMES = 0xC00D47D8                 # 3 ponteiros de texto por CAB (g3_rebuild_image.py)
+N_CABS = 22                            # CABs 0..21 (o 22 e o neutro)
+GRADE = np.geomspace(40, 16000, 200)   # grade das curvas para a janela
+
+
+# ---------------------------------------------------------------- modelo pre-compilado
+class Modelo:
+    def __init__(self, d):
+        self.d = d
+        self.nir_max = d["nir_max"]
+        self.magico = int(d["magico"], 16)
+        self.sec_lo = int(d["secao_lo"], 16)
+        self.sec_tam = d["secao_tam"]
+        self.codigo = bytes.fromhex(d["codigo_hex"])
+        self.codigo_addr = int(d["codigo_addr"], 16)
+        self.codigo_limite = int(d["codigo_limite"], 16)
+        self.prefixo = bytes.fromhex(d["prefixo_hex"])
+        self.sym = {k: int(v, 16) for k, v in d["simbolos"].items()}
+        self.testado = bool(d.get("testado_no_pedal"))
+        if self.sec_lo + len(self.prefixo) != self.sym["cabir_banco_amostras"]:
+            raise ValueError("modelo inconsistente: o prefixo nao termina nas amostras")
+
+    @classmethod
+    def carregar(cls, caminho=MODELO_PADRAO):
+        return cls(json.loads(Path(caminho).read_text(encoding="utf-8")))
+
+    def montar_secao(self, irs, arte):
+        """irs: lista de (q int16, escala, (L1, L2, L3)). Devolve os bytes da secao nova
+        (sem a arte se arte == b""). A arte vai logo depois das amostras, alinhada em 4."""
+        n = len(irs)
+        if n > self.nir_max:
+            raise ValueError(f"no maximo {self.nir_max} IRs")
+        N = self.nir_max
+        sec = bytearray(self.prefixo)
+        tams = [len(q) for q, _, _ in irs]
+        inis = [sum(tams[:k]) for k in range(n)]
+        pad = [0] * (N - n)
+        cab = struct.pack(f"<II{N}f{N}i{N}I{N}I", self.magico, n,
+                          *([float(e) for _, e, _ in irs] + pad),
+                          *([int(np.sum(q, dtype=np.int64)) for q, _, _ in irs] + pad),
+                          *(inis + pad), *(tams + pad))
+        o = self.sym["cabir_banco"] - self.sec_lo
+        sec[o:o + len(cab)] = cab
+        nomes = bytearray(N * 3 * 12)
+        for k, (_, _, lin) in enumerate(irs):
+            for j, t in enumerate(lin):
+                b = t.encode("ascii")
+                nomes[(k * 3 + j) * 12:(k * 3 + j) * 12 + len(b)] = b
+        o = self.sym["cabir_banco_nome"] - self.sec_lo
+        sec[o:o + len(nomes)] = nomes
+        for q, _, _ in irs:
+            sec += np.asarray(q, dtype="<i2").tobytes()
+        if arte:
+            sec += bytes(-len(sec) % 4) + arte + bytes(-len(arte) % 4)
+        return bytes(sec)
+
+    def endereco_arte(self, total_pontos):
+        o = len(self.prefixo) + 2 * total_pontos
+        return self.sec_lo + o + (-o % 4)
+
+    def espaco(self, pontos, arte=ARTE_ESTIMADA):
+        """Ocupacao da secao nova para uma lista de numeros de pontos."""
+        fixo = len(self.prefixo)
+        amostras = 2 * sum(pontos)
+        alinh = -(fixo + amostras) % 4
+        arte_t = arte + (-arte % 4)
+        total = fixo + amostras + alinh + arte_t
+        return dict(limite=self.sec_tam, fixo=fixo, amostras=amostras, arte=arte_t + alinh,
+                    por_ir=[2 * p for p in pontos], total=total, livre=self.sec_tam - total,
+                    codigo=len(self.codigo), codigo_limite=self.codigo_limite - self.codigo_addr)
+
+
+# ---------------------------------------------------------------- IRs
+@dataclass
+class IR:
+    caminho: str
+    linhas: list = field(default_factory=lambda: ["IR", "", ""])
+    pontos: int = 1024
+    canal: str = "esquerdo"
+    normalizar: bool = True
+    cortar_inicio: bool = True
+
+    def valida(self):
+        if self.pontos not in PONTOS:
+            raise ValueError(f"{self.nome_arquivo()}: pontos tem de ser um de {PONTOS}")
+        if self.canal not in CANAIS:
+            raise ValueError(f"{self.nome_arquivo()}: canal invalido")
+        erro = valida_linhas(self.linhas)
+        if erro:
+            raise ValueError(f"{self.nome_arquivo()}: {erro}")
+
+    def nome_arquivo(self):
+        return Path(self.caminho).name
+
+
+def valida_linhas(linhas):
+    if len(linhas) != 3:
+        return "o nome precisa de 3 linhas"
+    for j, t in enumerate(linhas):
+        if len(t) > LIMITES[j]:
+            return f"linha {j + 1} ('{t}') passa de {LIMITES[j]} caracteres"
+        if not all(32 <= ord(c) < 127 for c in t) or '"' in t or "\\" in t:
+            return f"'{t}': use so letras, numeros e simbolos simples (sem acentos, aspas ou \\)"
+    if not any(t.strip() for t in linhas):
+        return "o nome nao pode ficar vazio"
+    return None
+
+
+def nome_sugerido(caminho):
+    """3 linhas a partir das 3 primeiras palavras do nome do arquivo, cortadas nos LIMITES.
+    Ex.: 'Orange 4x12 V30 shure57 cn.wav' -> ORANGE / 4x12 / V30."""
+    import re
+    pal = [p for p in Path(caminho).stem.replace("_", " ").replace("-", " ").split() if p]
+    lin = []
+    for j, p in enumerate(pal[:3]):
+        p = "".join(c for c in p if 32 <= ord(c) < 127 and c not in '"\\')
+        p = re.sub(r"(\d)X(\d)", r"\1x\2", p.upper())            # 4X12 -> 4x12
+        lin.append(p[:LIMITES[j]])
+    return (lin + ["", "", ""])[:3]
+
+
+def ler_wav(caminho):
+    """(fs, canais, matriz float [amostras, canais])."""
+    try:
+        import soundfile as sf
+        x, fs = sf.read(str(caminho), dtype="float64", always_2d=True)
+    except Exception:                                          # noqa: BLE001
+        from scipy.io import wavfile
+        fs, x = wavfile.read(caminho)
+        if np.issubdtype(x.dtype, np.integer):
+            x = x.astype(np.float64) / np.iinfo(x.dtype).max
+        x = np.atleast_2d(x.astype(np.float64).T).T
+    if x.size == 0:
+        raise ValueError(f"{Path(caminho).name}: arquivo sem amostras")
+    return fs, x.shape[1], x
+
+
+def _sinal(ir):
+    """Sinal do IR a 44,1 kHz, com canal e inicio aplicados."""
+    from math import gcd
+    fs, ch, x = ler_wav(ir.caminho)
+    if ir.canal == "direito" and ch > 1:
+        s = x[:, 1]
+    elif ir.canal == "media" and ch > 1:
+        s = x.mean(axis=1)
+    else:
+        s = x[:, 0]
+    if ir.cortar_inicio:                                        # mesmo criterio do g3_ir_survey.load
+        pk = np.max(np.abs(s)) or 1
+        on = int(np.argmax(np.abs(s) > pk * 0.01))
+        s = s[max(0, on - 8):]
+    if fs != FS:
+        from scipy.signal import resample_poly
+        g = gcd(FS, fs)
+        s = resample_poly(s, FS // g, fs // g)
+    return fs, ch, s
+
+
+def _curva(h):
+    n = 1 << 15
+    f = np.fft.rfftfreq(n, 1 / FS)
+    p = np.abs(np.fft.rfft(h, n)) ** 2
+    out = np.empty(len(GRADE))
+    for i, g in enumerate(GRADE):                               # 1/6 de oitava
+        m = (f[1:] >= g * 2 ** (-1 / 12)) & (f[1:] <= g * 2 ** (1 / 12))
+        out[i] = 10 * np.log10(np.mean(p[1:][m]) + 1e-20) if m.any() else np.nan
+    return out
+
+
+def processa(ir):
+    """Converte um IR. Devolve dict com q (int16), esc, erro_q_db, cauda_pct, duracao_ms, fs,
+    canais e as curvas (dB na GRADE) do IR inteiro e do IR cortado."""
+    from make_ir_header import converte
+    ir.valida()
+    fs, ch, s = _sinal(ir)
+    q, esc, err = converte(s, FS, ir.pontos, normalizar=ir.normalizar)
+    e = s ** 2
+    tot = float(np.sum(e)) or 1.0
+    cauda = 100.0 * float(np.sum(e[ir.pontos:])) / tot
+    h = q.astype(np.float64) * esc
+    # o IR inteiro na mesma escala do cortado (mesmo ganho da normalizacao)
+    m = min(len(s), ir.pontos)
+    k = float(np.dot(h[:m], s[:m]) / (np.dot(s[:m], s[:m]) or 1))
+    return dict(q=q, esc=float(np.float32(esc)), erro_q_db=float(err), cauda_pct=cauda,
+                duracao_ms=1000.0 * len(s) / FS, fs=fs, canais=ch,
+                curva_inteiro=_curva(s * k), curva_cortado=_curva(h))
+
+
+# ---------------------------------------------------------------- firmware
+class Firmware:
+    """Updater oficial 2.10 lido e conferido."""
+
+    def __init__(self, caminho):
+        import hashlib
+        import pefile
+        from g3_map_effects import Mem
+        self.caminho = Path(caminho)
+        exe = self.caminho.read_bytes()
+        if hashlib.sha256(exe).hexdigest() != EXE_SHA:
+            raise ValueError("este arquivo nao e o updater oficial 'Zoom G3v2 G3X System v2.10 Updater.exe' "
+                             "(SHA-256 diferente)")
+        pe = pefile.PE(data=exe)
+        for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+            if entry.name and entry.name.decode() == "BIN":
+                r = entry.directory.entries[0].directory.entries[0].data.struct
+                off = pe.get_offset_from_rva(r.OffsetToData)
+                self.blob = exe[off:off + r.Size]
+                break
+        else:
+            raise ValueError("recurso BIN nao encontrado no updater")
+        if hashlib.sha256(self.blob).hexdigest() != BIN_SHA:
+            raise ValueError("o firmware dentro do updater nao e o 2.10 esperado")
+        self.mem = Mem.from_ais(self.blob)
+        self._arte = None
+        self._cabs = None
+
+    def arte(self):
+        if self._arte is None:
+            from make_art import gera_arte
+            self._arte = gera_arte(self.mem)[0]
+        return self._arte
+
+    def _cstr(self, addr):
+        r = self.mem.raw(addr, 16)
+        return r[:r.index(0)].decode("ascii", "replace")
+
+    def nomes_cabs(self):
+        """[(L1, L2, L3)] dos CABs 0..21 como aparecem no display."""
+        return [tuple(self._cstr(self.mem.u32(CAB_NAMES + k * 12 + 4 * j)) for j in range(3))
+                for k in range(N_CABS)]
+
+    def cabs(self):
+        if self._cabs is None:
+            from g3_cab_response import load_cabs
+            self._cabs = load_cabs(self.mem)
+        return self._cabs
+
+    def textos_secao9(self):
+        """Textos (completos) que ja existem na secao 9: os unicos aceitos nos rotulos de CAB."""
+        s9 = next(d for i, _, d in self.mem.secs if i == 9)
+        out, ini = set(), 0
+        for k, b in enumerate(s9):
+            if b == 0:
+                t = s9[ini:k]
+                if 1 <= len(t) <= LINHA_MAX and all(32 <= c < 127 for c in t):
+                    out.add(t.decode())
+                ini = k + 1
+        return sorted(out, key=lambda t: (t.upper(), t))
+
+    def texto_existe(self, t):
+        s9 = next(d for i, _, d in self.mem.secs if i == 9)
+        return (t.encode("ascii", "replace") + b"\0") in s9
+
+
+# ---------------------------------------------------------------- IR no lugar de um CAB
+@dataclass
+class TrocaCab:
+    caminho: str
+    canal: str = "esquerdo"
+    rotulo: list = None                # None = manter o rotulo original do CAB
+
+
+def ajusta_cab(fw, troca, n_cab):
+    """Ajusta o IR aos biquads de um CAB (g3_cab_fit). Devolve o bloco e as curvas."""
+    import g3_cab_fit as cf
+    from g3_cab_response import response
+    ir = IR(troca.caminho, pontos=1024, canal=troca.canal, cortar_inicio=True)
+    _, _, s = _sinal(ir)
+    n = 1 << int(np.ceil(np.log2(max(len(s), 4096) * 2)))
+    H = np.fft.rfft(s, n)
+    f = np.fft.rfftfreq(n, 1 / FS)
+    db = 20 * np.log10(np.abs(H) + 1e-12)
+    keep = (f >= 20) & (f <= 20000)
+    alvo = np.interp(np.log(cf.GRID), np.log(f[keep]), cf.smooth_oct(f[keep], db[keep]))
+    ptrs, cabs = fw.cabs()
+    ref = cf.reference_level(cabs)
+    alvo = alvo - np.mean(alvo[cf.BAND]) + ref
+    secs, rms, mx = cf.fit(alvo)
+    blk = cf.build_block(cabs[22], secs)
+    raio = cf.check_stable(blk)
+    if raio >= 0.9999:
+        raise ValueError(f"ajuste instavel (raio {raio:.5f}); tente outro IR")
+    return dict(cab=n_cab, ir=troca.caminho, erro_rms_db=round(rms, 2), erro_max_db=round(mx, 2),
+                raio_polo_max=round(raio, 5), bloco_hex=struct.pack("<55f", *blk).hex(),
+                grade=cf.GRID.tolist(), curva_alvo=alvo.tolist(),
+                curva_ajuste=response(blk, cf.GRID, FS)[0].tolist(),
+                curva_original=response(cabs[n_cab], cf.GRID, FS)[0].tolist())
+
+
+# ---------------------------------------------------------------- projeto
+@dataclass
+class Projeto:
+    irs: list = field(default_factory=list)                     # [IR]
+    cabs: dict = field(default_factory=dict)                    # {n_cab: TrocaCab}
+
+    def para_json(self):
+        return dict(formato="stompsmith-g3-loader-1",
+                    irs=[asdict(i) for i in self.irs],
+                    cabs={str(k): asdict(v) for k, v in sorted(self.cabs.items())})
+
+    @classmethod
+    def de_json(cls, d):
+        if d.get("formato") != "stompsmith-g3-loader-1":
+            raise ValueError("arquivo de projeto desconhecido")
+        return cls(irs=[IR(**i) for i in d.get("irs", [])],
+                   cabs={int(k): TrocaCab(**v) for k, v in d.get("cabs", {}).items()})
+
+    def salvar(self, caminho):
+        Path(caminho).write_text(json.dumps(self.para_json(), indent=1, ensure_ascii=False), encoding="utf-8")
+
+    @classmethod
+    def abrir(cls, caminho):
+        return cls.de_json(json.loads(Path(caminho).read_text(encoding="utf-8")))
+
+
+def knobs_para(n_irs, caminho=KNOBS_PADRAO):
+    """Registros de knobs do CabIR com o maximo do knob IR = n_irs - 1 (campo +0x0A)."""
+    kn = json.loads(Path(caminho).read_text(encoding="utf-8"))
+    r = bytearray(bytes.fromhex(kn[0]["depois"]))
+    if r[:3] != b"IR\0":
+        raise ValueError("o 1o registro de knobs nao e o IR")
+    struct.pack_into("<H", r, 0x0A, n_irs - 1)
+    struct.pack_into("<H", r, 0x0C, 0)                          # padrao = IR 0
+    kn[0]["depois"] = r.hex()
+    return kn
+
+
+def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
+    """Gera <saida>/bin_resource_mod.bin. ajustes: {n_cab: resultado de ajusta_cab} ja calculados
+    (os que faltarem sao calculados aqui). Devolve o caminho do .bin."""
+    from build_cabir_secao import alteracoes_entrada
+    modelo = modelo or Modelo.carregar()
+    saida = Path(saida).resolve()
+    if HERE.parent == saida or HERE.parent in saida.parents:
+        raise ValueError("escolha uma pasta de saida fora da pasta do projeto stompsmith")
+    if not projeto.irs and not projeto.cabs:
+        raise ValueError("nada a fazer: adicione IRs ao CabIR ou troque algum CAB")
+    if len(projeto.irs) > modelo.nir_max:
+        raise ValueError(f"no maximo {modelo.nir_max} IRs no CabIR")
+    args = []
+    tmp = Path(tempfile.mkdtemp(prefix="g3_loader_"))
+    if projeto.irs:
+        arte = fw.arte()
+        proc = []
+        for k, ir in enumerate(projeto.irs):
+            r = processa(ir)
+            proc.append((r["q"], r["esc"], tuple(ir.linhas)))
+            log(f"IR {k}: {ir.nome_arquivo()} -> {ir.pontos} pontos, '{' / '.join(ir.linhas)}', "
+                f"cauda cortada {r['cauda_pct']:.2f}%")
+        esp = modelo.espaco([len(q) for q, _, _ in proc], len(arte))
+        if esp["livre"] < 0:
+            raise ValueError(f"nao cabe: faltam {-esp['livre']} B na secao nova")
+        sec = modelo.montar_secao(proc, arte)
+        if len(sec) != esp["total"]:
+            raise ValueError("tamanho da secao diferente do calculado")
+        sym = dict(modelo.sym)
+        sym["cabir_arte"] = modelo.endereco_arte(sum(len(q) for q, _, _ in proc))
+        if sec[sym["cabir_arte"] - modelo.sec_lo:][:len(arte)] != arte:
+            raise ValueError("arte fora do lugar")
+        alts = alteracoes_entrada(fw.mem, sym, modelo.codigo, knobs_para(len(proc)))
+        (tmp / "cabir.json").write_text(json.dumps(alts, indent=1), encoding="utf-8")
+        (tmp / "secao.bin").write_bytes(sec)
+        args += ["--alteracoes", str(tmp / "cabir.json"),
+                 "--secao-nova", f"{modelo.sec_lo:X}={tmp / 'secao.bin'}"]
+        log(f"secao nova: {len(sec)} de {modelo.sec_tam} B ({esp['livre']} B livres)")
+    ajustes = dict(ajustes or {})
+    for n, troca in sorted(projeto.cabs.items()):
+        aj = ajustes.get(n)
+        if not aj or aj.get("ir") != troca.caminho:
+            log(f"CAB {n}: ajustando {Path(troca.caminho).name} ...")
+            aj = ajusta_cab(fw, troca, n)
+        (tmp / f"cab{n}.json").write_text(json.dumps(aj), encoding="utf-8")
+        args += ["--cab", f"{n}={tmp / f'cab{n}.json'}"]
+        log(f"CAB {n}: {Path(troca.caminho).name}, erro RMS {aj['erro_rms_db']} dB")
+        if troca.rotulo:
+            erro = valida_linhas(troca.rotulo)
+            faltam = [t for t in troca.rotulo if not fw.texto_existe(t)]
+            if erro or faltam:
+                raise ValueError(f"rotulo do CAB {n}: {erro or 'textos que nao existem no firmware: ' + ', '.join(faltam)}")
+            args += ["--rotulo", f"{n}={'/'.join(troca.rotulo)}"]
+    cmd = [sys.executable, str(HERE / "g3_rebuild_image.py"), str(fw.caminho), str(saida)] + args
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(HERE),
+                       env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    for linha in (r.stdout + r.stderr).splitlines():
+        if linha.strip() and not linha.startswith((" ", "{", "}", "\"")):
+            log(linha)
+    if r.returncode != 0:
+        raise RuntimeError("g3_rebuild_image.py recusou a imagem (veja o registro)")
+    projeto.salvar(saida / "projeto_loader.json")
+    return saida / "bin_resource_mod.bin"
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    projeto = Projeto.abrir(sys.argv[1])
+    fw = Firmware(sys.argv[2])
+    print("->", gerar(fw, projeto, sys.argv[3]))
+
+
+if __name__ == "__main__":
+    main()
