@@ -203,7 +203,7 @@ class Loader(tk.Tk):
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=10, pady=8)
         self.nb.add(self._aba_irs(self.nb), text="  CabIR: IRs  ")
-        self.nb.add(self._aba_cabs(self.nb), text="  IR no lugar de um CAB (em teste)  ")
+        self.nb.add(self._aba_cabs(self.nb), text="  IR no lugar de um CAB  ")
 
         mem = ttk.LabelFrame(self, text="Memória", padding=(8, 4))
         mem.pack(fill="x", padx=10)
