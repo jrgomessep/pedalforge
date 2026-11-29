@@ -1,75 +1,77 @@
-# G3: backup da flash com CH341A
+# G3: flash backup with a CH341A
 
-Antes de gravar qualquer firmware modificado, faça uma cópia completa da flash do pedal. O caminho normal de recuperação é o modo de atualização (ver o final). O dump é a garantia caso ele falhe.
+**English** · [Português](backup-flash.pt-BR.md)
 
-> Leitura apenas. **Nunca** use Erase, Write ou Auto no programador enquanto estiver só fazendo o backup.
+Before flashing any modified firmware, make a full copy of the pedal's flash. The normal recovery path is update mode (see the end). The dump is your safety net in case that fails.
 
-## O chip
+> Read only. **Never** use Erase, Write or Auto in the programmer while you are only making the backup.
+
+## The chip
 
 | | |
 |---|---|
-| Referência na placa | **IC3**, ao lado do DSP ZFX-IV |
-| Marcação | cFeon **Q80A-100HIP** = Eon **EN25Q80A** |
-| Tipo | flash SPI (série 25), 8 Mbit = **1 MB**, SOIC-8, 3,3 V |
-| Pino 1 | canto com a bolinha, junto à serigrafia "1" (perto do R40) |
+| Board reference | **IC3**, next to the ZFX-IV DSP |
+| Marking | cFeon **Q80A-100HIP** = Eon **EN25Q80A** |
+| Type | SPI flash (25 series), 8 Mbit = **1 MB**, SOIC-8, 3.3 V |
+| Pin 1 | corner with the dot, next to the "1" silkscreen (near R40) |
 
-![Pontos de solda ao lado do IC3](g3-flash-pontos-solda.jpg)
+![Solder points next to IC3](g3-flash-pontos-solda.jpg)
 
-## Material
+## What you need
 
-- Programador **CH341A** trabalhando em **3,3 V**. A versão "preta" comum sai em 5 V nos sinais e precisa de adaptador ou modificação. Antes de ligar qualquer coisa, meça os pinos do soquete sem chip: todos devem estar em ~3,3 V, nunca 5 V.
-- 8 fios finos com terminal (tipo jumper), ferro de solda e multímetro.
-- Pedal **sem nenhuma alimentação** (fonte e USB desconectados).
+- A **CH341A** programmer working at **3.3 V**. The common "black" version drives the signals at 5 V and needs an adapter or a mod. Before connecting anything, measure the socket pins with no chip: they should all be at ~3.3 V, never 5 V.
+- 8 thin wires with terminals (jumper type), a soldering iron and a multimeter.
+- The pedal with **no power at all** (power supply and USB disconnected).
 
-## Ligação
+## Wiring
 
-A pinça SOIC-8 não é prática aqui: a flash fica colada ao DSP. Por isso os fios foram soldados nos pontos ao lado do IC3 (foto acima). A continuidade de cada ponto com o pino do chip foi conferida com o multímetro.
+A SOIC-8 clip isn't practical here: the flash sits right against the DSP. So the wires were soldered to the points next to IC3 (photo above). Continuity from each point to the chip pin was checked with the multimeter.
 
-| Pino da flash | Sinal | Cor usada |
+| Flash pin | Signal | Color used |
 |---|---|---|
-| 1 | CS# | laranja |
-| 2 | DO (MISO) | vermelho |
-| 3 | WP# | marrom |
-| 4 | GND | preto |
-| 5 | DI (MOSI) | amarelo |
-| 6 | CLK | verde |
-| 7 | HOLD# | azul |
-| 8 | VCC (3,3 V) | roxo |
+| 1 | CS# | orange |
+| 2 | DO (MISO) | red |
+| 3 | WP# | brown |
+| 4 | GND | black |
+| 5 | DI (MOSI) | yellow |
+| 6 | CLK | green |
+| 7 | HOLD# | blue |
+| 8 | VCC (3.3 V) | purple |
 
-No CH341A, os fios entram no soquete ZIF na área "25xx", nas **4 últimas posições de cada fileira, do lado da USB**, como se fosse um chip DIP-8: roxo, azul, verde e amarelo numa fileira; laranja, vermelho, marrom e preto na outra, com o pino 1 de frente para o 8. Confira por continuidade com o header lateral do CH341A (GND/3V3/MOSI/CLK/MISO/CS) antes de ligar.
+On the CH341A, the wires go into the ZIF socket in the "25xx" area, in the **last 4 positions of each row, on the USB side**, as if it were a DIP-8 chip: purple, blue, green and yellow on one row; orange, red, brown and black on the other, with pin 1 facing pin 8. Check by continuity against the CH341A side header (GND/3V3/MOSI/CLK/MISO/CS) before connecting.
 
-![Fios no soquete do CH341A](g3-ch341a-soquete.jpg)
+![Wires in the CH341A socket](g3-ch341a-soquete.jpg)
 
-![Ordem das cores no soquete](g3-ch341a-ordem-fios.jpg)
+![Color order in the socket](g3-ch341a-ordem-fios.jpg)
 
-### Dois cuidados que fizeram diferença
+### Two precautions that made the difference
 
-1. **Pino 3 (WP#): tire o fio marrom do soquete.** Na placa do pedal, o WP# está ligado ao GND de fábrica. Em muitos CH341A, os pinos 3 e 7 do soquete vão direto ao VCC, e aí esse fio faria um curto do 3,3 V com o GND. Ele não é necessário para leitura.
-2. **Pino 8 (VCC): levante o pino da flash.** Com tudo ligado, o CH341A alimentava a placa inteira pelo 3,3 V e caía da USB. A solução foi dessoldar e levantar o pino 8 da flash, para o programador alimentar só o chip. **Ressolde o pino, ou ligue um jumper, antes de ligar o pedal de novo.**
+1. **Pin 3 (WP#): take the brown wire out of the socket.** On the pedal board, WP# is tied to GND from the factory. On many CH341As, socket pins 3 and 7 go straight to VCC, so that wire would short 3.3 V to GND. It isn't needed for reading.
+2. **Pin 8 (VCC): lift the flash pin.** With everything connected, the CH341A was powering the whole board through 3.3 V and dropped off USB. The fix was to desolder and lift pin 8 of the flash, so the programmer powers only the chip. **Resolder the pin, or fit a jumper, before powering the pedal again.**
 
 ## Software
 
-- Driver: **CH341PAR** da WCH (site oficial wch.cn). O CH341SER, de porta serial, não serve. Com o driver certo, o Windows mostra "USB-EPP/I2C... CH341A" sem erro.
-- Programa: NeoProgrammer ou AsProgrammer. Escolha **SPI FLASH → EON → EN25Q80(A)**, 1 MB. ID esperado: `1C 30 14`.
-- Faça **Read ID** e depois **Read**. Repita a leitura 3 ou 4 vezes, salvando cada uma em um arquivo, e compare os hashes: todos têm de ser iguais e ter 1.048.576 bytes. Se o ID ou os dados variarem, revise a ligação antes de continuar.
+- Driver: **CH341PAR** from WCH (official site wch.cn). CH341SER, the serial-port one, won't work. With the right driver, Windows shows "USB-EPP/I2C... CH341A" with no error.
+- Program: NeoProgrammer or AsProgrammer. Pick **SPI FLASH → EON → EN25Q80(A)**, 1 MB. Expected ID: `1C 30 14`.
+- Do **Read ID** and then **Read**. Repeat the read 3 or 4 times, saving each one to a file, and compare the hashes: they must all match and be 1,048,576 bytes. If the ID or the data vary, check the wiring before going on.
 
-## O que tem no dump
+## What's in the dump
 
-| Faixa | Conteúdo |
+| Range | Contents |
 |---|---|
-| `0x00000–0x24FFF` | Carregador da Zoom (stream AIS próprio), com o **modo de atualização**. O updater nunca regrava essa área. |
-| `0x25000–…` | Firmware principal: o recurso "BIN" do updater, gravado cru, byte a byte. |
-| até `0xF2FFF` | Limite usado pelas imagens modificadas (deixa o setor `0xF3000` livre). |
-| `0xF4000–0xF5FFF` | Presets de fábrica (fonte do All Initialize). |
-| `0xF6000–0xFFFFF` | Patches do usuário, em dois bancos que se alternam. |
+| `0x00000–0x24FFF` | Zoom bootloader (its own AIS stream), with **update mode**. The updater never rewrites this area. |
+| `0x25000–…` | Main firmware: the updater's "BIN" resource, written raw, byte for byte. |
+| up to `0xF2FFF` | Limit used by the modified images (keeps the `0xF3000` sector free). |
+| `0xF4000–0xF5FFF` | Factory presets (source for All Initialize). |
+| `0xF6000–0xFFFFF` | User patches, in two alternating banks. |
 
-Depois de gravar um firmware modificado, um dump novo pode ser conferido com:
+After flashing a modified firmware, a new dump can be checked with:
 
 ```sh
-python g3_confere_dump.py <dump.bin> <bin_resource_mod.bin> [<dump_de_referencia.bin>]
+python g3_confere_dump.py <dump.bin> <bin_resource_mod.bin> [<reference_dump.bin>]
 ```
 
-## Recuperação
+## Recovery
 
-1. **Modo de atualização (normal):** POWER OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB. Aparece "Ready for version update!". Grave uma imagem conhecida ou o updater original. Como o modo de atualização fica no carregador, ele continua funcionando mesmo depois de uma gravação interrompida (testado).
-2. **CH341A (último recurso):** grave o dump de backup inteiro de volta na flash. Só aqui Erase/Write são usados.
+1. **Update mode (normal):** POWER OFF, hold both PATCH SELECT buttons (▼ and ▲) and plug in USB. "Ready for version update!" appears. Flash a known image or the original updater. Since update mode lives in the bootloader, it keeps working even after an interrupted flash (tested).
+2. **CH341A (last resort):** write the whole backup dump back to the flash. This is the only time Erase/Write are used.
