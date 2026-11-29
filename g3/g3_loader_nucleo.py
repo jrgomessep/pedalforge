@@ -302,11 +302,20 @@ class TrocaCab:
     rotulo: list = None                # None = keep the CAB's original label
 
 
+RESTARTS_CAB = 48                      # g3_cab_fit.fit tries; 12 can land in a worse local minimum
+
+
+def ajuste_vale(aj, troca):
+    """True if a cached ajusta_cab() result still matches the swap (same IR file and channel)."""
+    return bool(aj) and aj.get("ir") == troca.caminho and aj.get("canal") == troca.canal
+
+
 def ajusta_cab(fw, troca, n_cab):
     """Fits the IR to a CAB's biquads (g3_cab_fit). Returns the block and the curves."""
     import g3_cab_fit as cf
     from g3_cab_response import response
-    ir = IR(troca.caminho, pontos=1024, canal=troca.canal, cortar_inicio=True)
+    caminho, canal = troca.caminho, troca.canal                 # read once: the window may edit troca meanwhile
+    ir = IR(caminho, pontos=1024, canal=canal, cortar_inicio=True)
     _, _, s = _sinal(ir)
     n = 1 << int(np.ceil(np.log2(max(len(s), 4096) * 2)))
     H = np.fft.rfft(s, n)
@@ -317,12 +326,12 @@ def ajusta_cab(fw, troca, n_cab):
     ptrs, cabs = fw.cabs()
     ref = cf.reference_level(cabs)
     alvo = alvo - np.mean(alvo[cf.BAND]) + ref
-    secs, rms, mx = cf.fit(alvo)
+    secs, rms, mx = cf.fit(alvo, restarts=RESTARTS_CAB)
     blk = cf.build_block(cabs[22], secs)
     raio = cf.check_stable(blk)
     if raio >= 0.9999:
         raise ValueError(f"ajuste instavel (raio {raio:.5f}); tente outro IR")
-    return dict(cab=n_cab, ir=troca.caminho, erro_rms_db=round(rms, 2), erro_max_db=round(mx, 2),
+    return dict(cab=n_cab, ir=caminho, canal=canal, erro_rms_db=round(rms, 2), erro_max_db=round(mx, 2),
                 raio_polo_max=round(raio, 5), bloco_hex=struct.pack("<55f", *blk).hex(),
                 grade=cf.GRID.tolist(), curva_alvo=alvo.tolist(),
                 curva_ajuste=response(blk, cf.GRID, FS)[0].tolist(),
@@ -408,7 +417,7 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
     ajustes = dict(ajustes or {})
     for n, troca in sorted(projeto.cabs.items()):
         aj = ajustes.get(n)
-        if not aj or aj.get("ir") != troca.caminho:
+        if not ajuste_vale(aj, troca):
             log(f"CAB {n}: ajustando {Path(troca.caminho).name} ...")
             aj = ajusta_cab(fw, troca, n)
         (tmp / f"cab{n}.json").write_text(json.dumps(aj), encoding="utf-8")

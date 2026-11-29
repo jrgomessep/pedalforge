@@ -64,7 +64,6 @@ CORES_IR = ["#2a78d6", "#e8743b", "#19a979", "#d64e8f", "#8f6bd6",
             "#c9a227", "#1fa3b8", "#b5523b", "#5c8f2e", "#6b7a99"]
 COR_FIXO, COR_ARTE, COR_LIVRE, COR_ESTOURO = "#9aa0a6", "#6b6f75", "#ffffff", "#d93025"
 TITULO = "stompsmith - loader de IRs da Zoom G3 (2.10)"
-MOSTRAR_CABS = os.environ.get("G3_LOADER_CABS") == "1"   # phase 2: IR in place of a CAB (under test)
 
 
 def carrega_config():
@@ -204,9 +203,7 @@ class Loader(tk.Tk):
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=10, pady=8)
         self.nb.add(self._aba_irs(self.nb), text="  CabIR: IRs  ")
-        aba_cabs = self._aba_cabs(self.nb)
-        if MOSTRAR_CABS:
-            self.nb.add(aba_cabs, text="  IR no lugar de um CAB (opcional)  ")
+        self.nb.add(self._aba_cabs(self.nb), text="  IR no lugar de um CAB (em teste)  ")
 
         mem = ttk.LabelFrame(self, text="Memória", padding=(8, 4))
         mem.pack(fill="x", padx=10)
@@ -632,8 +629,11 @@ class Loader(tk.Tk):
                 messagebox.showerror(TITULO, f"CAB {n}: {e}")
                 self.escreve(f"CAB {n}: erro: {e}")
                 return
-            if self.projeto.cabs.get(n) is troca:
-                self.ajustes[n] = r
+            if self.projeto.cabs.get(n) is not troca or not nucleo.ajuste_vale(r, troca):
+                self.escreve(f"CAB {n}: o IR ou o canal mudou durante o ajuste; resultado descartado")
+                self._mostra_cab()
+                return
+            self.ajustes[n] = r
             self.escreve(f"CAB {n}: ajuste pronto, erro RMS {r['erro_rms_db']} dB (máx. {r['erro_max_db']} dB)")
             self._atualiza_tudo()
         self._tarefa(lambda: nucleo.ajusta_cab(fw, troca, n), fim,
@@ -646,7 +646,7 @@ class Loader(tk.Tk):
             self.graf_cab.mostra([], [], "selecione um CAB")
             return
         troca = self.projeto.cabs.get(n)
-        aj = self.ajustes.get(n)
+        aj = self.ajustes.get(n) if troca and nucleo.ajuste_vale(self.ajustes.get(n), troca) else None
         txt = f"CAB {n}: " + " / ".join(t for t in self.fw.nomes_cabs()[n] if t)
         cor = "#333"
         if troca:
@@ -695,7 +695,7 @@ class Loader(tk.Tk):
         existentes = set(self.tv_cabs.get_children())
         for n in range(nucleo.N_CABS):
             troca = self.projeto.cabs.get(n)
-            aj = self.ajustes.get(n)
+            aj = self.ajustes.get(n) if troca and nucleo.ajuste_vale(self.ajustes.get(n), troca) else None
             vals = (n, " / ".join(t for t in nomes[n] if t),
                     Path(troca.caminho).name if troca else "",
                     (f"{aj['erro_rms_db']} dB" if aj else "a ajustar") if troca else "",

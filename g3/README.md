@@ -26,6 +26,8 @@ The loader window is in Portuguese; the button names are given below with a tran
 3. The meter shows how much each IR takes in the new section (10,952 B; a 1024-tap IR = 2,048 B, 512 = 1,024 B, 256 = 512 B) and how much is left. Up to 10 IRs. If they don't fit, the build button is disabled.
 4. **Gerar .bin** (build .bin) saves `bin_resource_mod.bin`, `relatorio.json` and `projeto_loader.json` to a folder outside the project. **Enviar para a pedaleira** (send to the pedal) checks the image and opens the Zoom updater with it.
 
+**IR no lugar de um CAB** (IR in place of a CAB, under test) is the second tab: it replaces the response of one of the amps' 22 cabinets (CAB 0–21) with an approximation of an IR. It takes no space in the new section, but a CAB only has 6 filters, so the tab plots the original CAB, the IR and the fit (RMS error) side by side. Fitting takes about 5 to 15 s per IR. The CAB label on the display can stay as it is or use texts that already exist in the firmware. This kind of swap (CAB 15 ← Marshall G12, without the loader) was flashed and checked on the pedal on 2026-11-28; flashing it from the loader, together with CabIR, has not been tested on the pedal yet.
+
 The project (IR list and options) can be saved and reopened. IRs are not kept in the repository; everyone uses their own.
 
 The version the loader builds uses the precompiled CabIR in `cabir/cabir_modelo.json` (up to 10 IRs, samples at the end of the section) and **has been flashed and tested on a real pedal** (2026-11-29). Even so, back up the flash before your first flash.

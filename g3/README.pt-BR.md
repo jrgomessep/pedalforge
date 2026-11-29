@@ -24,6 +24,8 @@
 3. O medidor mostra quanto cada IR ocupa na seção nova (10.952 B; IR de 1024 pontos = 2.048 B, de 512 = 1.024 B, de 256 = 512 B) e quanto sobra. São até 10 IRs. Se não couber, o botão de gerar fica bloqueado.
 4. **Gerar .bin** salva `bin_resource_mod.bin`, `relatorio.json` e `projeto_loader.json` numa pasta fora do projeto. **Enviar para a pedaleira** confere a imagem e abre o updater da Zoom já com ela.
 
+**IR no lugar de um CAB** (em teste) é a segunda aba: troca a resposta de um dos 22 gabinetes dos amps (CAB 0–21) por uma aproximação de um IR. Não ocupa espaço na seção nova, mas o CAB só tem 6 filtros, então a aba mostra no gráfico o CAB original, o IR e o ajuste (com o erro RMS). O ajuste leva de 5 a 15 s por IR. O rótulo do CAB no display pode ficar como está ou usar textos que já existem no firmware. Esse tipo de troca (CAB 15 ← Marshall G12, sem o loader) foi gravado e conferido no pedal em 28/11/2026; gravado pelo loader, junto com o CabIR, ainda não foi testado no pedal.
+
 O projeto (lista de IRs e opções) pode ser salvo e reaberto. Os IRs não ficam no repositório; cada pessoa usa os seus.
 
 A versão montada pelo loader usa o CabIR pré-compilado em `cabir/cabir_modelo.json` (até 10 IRs, amostras no fim da seção) e **foi gravada e testada num pedal real** (29/11/2026). Mesmo assim, faça o backup da flash antes da primeira gravação.
