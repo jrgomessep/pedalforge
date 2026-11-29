@@ -63,6 +63,7 @@ Com os mesmos 5 IRs da versão gravada, esses passos reproduzem a imagem byte a 
 
 ## Gravar
 
+0. Tenha um backup da flash ([`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.md)).
 1. Pedal com POWER em OFF. Segure os dois PATCH SELECT (▼ e ▲) e conecte o USB. O display mostra "Ready for version update!".
 2. Rode `Atualizar G3.bat` (ou `python g3_atualizar.py saida_f14/bin_resource_mod.bin`). O script valida a imagem e abre o updater da Zoom com ela.
 
@@ -89,5 +90,6 @@ A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --secao-nova` j�
 
 ## Documentação
 
+- [`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.md): backup da flash com CH341A (pontos na placa, ligação, cuidados, mapa da flash e recuperação). **Leia antes de gravar.**
 - [`docs/g3_mapa_efeitos_2.10.md`](docs/g3_mapa_efeitos_2.10.md): mapa dos efeitos do firmware 2.10.
 - [`docs/g3_efeitos_firmware_2.10.md`](docs/g3_efeitos_firmware_2.10.md): catálogo dos efeitos.
