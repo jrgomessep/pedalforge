@@ -11,7 +11,7 @@
 | Pedal | Status |
 |---|---|
 | **G3** (classic, firmware 2.10) | Working: a **CabIR** effect (cabinet IR, 1024-tap FIR, 5 IRs) replaces the Bomber effect. Flashed and tested on a real unit. See [`g3/`](g3/README.md). |
-| **G5** | Not started yet. See [`g5/`](g5/README.md). |
+| **G5** (firmware 1.20) | In progress: firmware mapped (same format and CABs as the G3); data-only CAB test image ready, not flashed yet. See [`g5/`](g5/README.md). |
 
 ### What is (and is not) here
 
@@ -39,7 +39,7 @@ Ferramentas **não oficiais** para estudar e modificar o firmware de pedaleiras 
 | Pedal | Estado |
 |---|---|
 | **G3** (clássica, firmware 2.10) | Funcionando: efeito **CabIR** (IR de gabinete, FIR de 1024 pontos, 5 IRs) no lugar do Bomber. Gravado e testado num pedal real. Ver [`g3/`](g3/README.pt-BR.md). |
-| **G5** | A começar. Ver [`g5/`](g5/README.md#português). |
+| **G5** (firmware 1.20) | Em andamento: firmware mapeado (mesmo formato e mesmos CABs da G3); imagem de teste com CAB trocado pronta, ainda não gravada. Ver [`g5/`](g5/README.md#português). |
 
 ### O que este repositório tem (e o que não tem)
 
