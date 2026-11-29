@@ -1,6 +1,6 @@
-"""zoom_rle.py - imagem de tela da Zoom: 128x64, 1 bit, colunas (8 paginas x 128),
-comprimida com o RLE da Zoom (mesmo formato do ZoomMultistompZDL tools/cover_art.js):
-dois bytes iguais seguidos = b, b, n (n repeticoes extras, ate 255); senao literal."""
+"""zoom_rle.py - Zoom screen image: 128x64, 1 bit, column-major (8 pages x 128),
+compressed with Zoom's RLE (same format as ZoomMultistompZDL tools/cover_art.js):
+two equal bytes in a row = b, b, n (n extra repeats, up to 255); otherwise literal."""
 import numpy as np
 
 
@@ -41,7 +41,7 @@ def raw_to_pixels(raw):
     p = np.zeros((64, 128), np.uint8)
     for b in range(8):
         p[np.arange(8) * 8 + b] = (a >> b) & 1
-    return p                                    # 1 = tinta
+    return p                                    # 1 = ink
 
 
 def pixels_to_raw(p):

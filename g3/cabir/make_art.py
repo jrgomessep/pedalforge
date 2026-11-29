@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-make_art.py - arte do CabIR para o display da G3 (128x64, 1 bit), feita a
-partir da arte do ex-Z-Organ (RLE da Zoom em 0xC0081C80; ponteiro em 0xC0067A50,
-estrutura de imagem com as caixas dos knobs em x=31/54/77, y=11; DIARIO 28/11).
+make_art.py - CabIR art for the G3 display (128x64, 1 bit), made from
+the former Z-Organ art (Zoom RLE at 0xC0081C80; pointer at 0xC0067A50,
+image struct with the knob boxes at x=31/54/77, y=11; DIARIO 28/11).
 
-- rotulos da faixa preta: "IR  HPF  LPF" (fonte 3x5 do ZoomMultistompZDL, MIT)
-- painel branco: "CabIR" (5x7 ampliada 2x) + 2 alto-falantes e a chave de pe
+- labels on the black strip: "IR  HPF  LPF" (3x5 font from ZoomMultistompZDL, MIT)
+- white panel: "CabIR" (5x7 scaled 2x) + 2 speakers and the footswitch
 
-Saidas: cabir/arte_cabir.rle (RLE da Zoom), analises/arte_cabir.png (previa 6x)
-Uso: python cabir/make_art.py
+Outputs: cabir/arte_cabir.rle (Zoom RLE), analises/arte_cabir.png (6x preview)
+Usage: python cabir/make_art.py
 """
 import os
 import sys
@@ -27,7 +27,7 @@ SECOES = Path(os.environ.get("G3_SECOES",
                            Path(__file__).resolve().parent.parent / "work" / "secoes_2.10"))
 ARTE_ZORGAN = 0xC0081C80
 
-F35 = {  # 3x5 (mesma do Canvas do ZoomMultistompZDL)
+F35 = {  # 3x5 (same as ZoomMultistompZDL's Canvas)
     "I": ["111", "010", "010", "010", "111"], "R": ["110", "101", "110", "101", "101"],
     "H": ["101", "101", "111", "101", "101"], "P": ["110", "101", "110", "100", "100"],
     "F": ["111", "100", "110", "100", "100"], "L": ["100", "100", "100", "100", "111"],
@@ -65,26 +65,26 @@ def circulo(p, cx, cy, r, cor, cheio=False):
 
 
 def gera_arte(m):
-    """Arte do CabIR a partir da do Z-Organ no firmware m (Mem). Devolve (rle, pixels)."""
+    """CabIR art from the Z-Organ art in firmware m (Mem). Returns (rle, pixels)."""
     raw, _ = decode(m.raw(ARTE_ZORGAN, 800))
-    p = raw_to_pixels(raw).copy()                 # 1 = tinta (preto)
+    p = raw_to_pixels(raw).copy()                 # 1 = ink (black)
 
-    # faixa preta: apaga "UPPER LOWER DRY" e escreve os rotulos centrados nas caixas
+    # black strip: erase "UPPER LOWER DRY" and write the labels centered in the boxes
     p[4:11, 26:104] = 1
     for cx, lab in ((41, "IR"), (64, "HPF"), (87, "LPF")):
         w = largura(lab, F35)
         texto(p, lab, cx - w // 2, 5, F35, 0)
 
-    # painel branco: apaga logo + teclado
+    # white panel: erase logo + keyboard
     p[30:57, 30:98] = 0
-    for x in range(50, 79):                       # arco da chave antiga abaixo do painel: copia a borda
+    for x in range(50, 79):                       # old switch arc below the panel: copy the border
         p[54:62, x] = p[54:62, 46]
     w = largura("CabIR", F57, esc=2)
     texto(p, "CabIR", 64 - w // 2, 31, F57, 1, esc=2)
-    for cx in (42, 86):                           # alto-falantes
+    for cx in (42, 86):                           # speakers
         circulo(p, cx, 51, 5, 1)
         circulo(p, cx, 51, 2, 1, cheio=True)
-    circulo(p, 64, 51, 5, 1)                      # chave de pe
+    circulo(p, 64, 51, 5, 1)                      # footswitch
     circulo(p, 64, 51, 3, 1, cheio=True)
 
     rle = encode(pixels_to_raw(p))

@@ -1,28 +1,28 @@
 /*
- * cabir_f14.c - CabIR (Fase 14: F11/F13 + IRs de 512 ou 1024 pontos, banco formato 2) para a Zoom G3 2.10.
- * Rotina de audio (p24) da entrada do efeito ID 9 (ex-Bomber), que recebe a configuracao
- * aprovada no Z-Organ (OnOff, init, knobs; DIARIO 29/11). O Z-Organ volta ao original. Contrato
- * levantado nas Fases 1-4 (DIARIO): p24 sem argumentos, 8 amostras por chamada;
- * slot em 0xC00D7DD8; audio float no lugar (L 0x11F00140, R 0x11F00160);
- * knobs crus em 0xC00C3728 + slot*44 + 4*k; estado do slot (L1D, 0xCC bytes
- * zerados pelo init a cada carga) em *(0xC00C8808 + 4*slot); memoria de
- * trabalho (SDRAM, 441.000 B) em *(0xC00C8820 + 12*slot).
+ * cabir_f14.c - CabIR (Phase 14: F11/F13 + 512- or 1024-tap IRs, bank format 2) for the Zoom G3 2.10.
+ * Audio routine (p24) for the entry of effect ID 9 (former Bomber), which gets the setup
+ * approved on Z-Organ (OnOff, init, knobs; DIARIO 29/11). Z-Organ goes back to the original.
+ * Contract worked out in Phases 1-4 (DIARIO): p24 takes no arguments, 8 samples per call;
+ * slot at 0xC00D7DD8; float audio in place (L 0x11F00140, R 0x11F00160);
+ * raw knobs at 0xC00C3728 + slot*44 + 4*k; slot state (L1D, 0xCC bytes
+ * zeroed by init on every load) at *(0xC00C8808 + 4*slot); work memory
+ * (SDRAM, 441,000 B) at *(0xC00C8820 + 12*slot).
  *
- * Knobs (registros reordenados pelo json da F7; Level marcado como ultimo, +0x24 bit 0x04):
+ * Knobs (records reordered by the F7 json; Level flagged as last, +0x24 bit 0x04):
  *   0 IR    : 0 = Marshall G12, 1 = Orange 4x12 V30
- *   1 HPF   : 0 desligado; 1..10 = 40..315 Hz (12 dB/oit.)
- *   2 LPF   : 10 desligado; 0..9 = 3..12 kHz (12 dB/oit.)
- *   3 Level : 0..150, 100 = 0 dB, suavizado
- * Mono, 1024 pontos: (L+R)/2 -> FIR -> filtros -> L e R.
- * Liga/desliga: o firmware rampa (16 ms) coef[0] (ganho do efeito) e coef[1]
- * (ganho do sinal original) do slot; saida = efeito*coef[0] + original*coef[1]
- * (o mesmo que o THRU faz com coef[0]+coef[1]). DIARIO 28/11.
- * IRs em int16 no banco (cabir_banco.h, secao nova em 0xC0108000; DIARIO 29/11).
- * Bomber e M-Filter voltam a ser os originais. Ao carregar um IR, o codigo
- * confere o magico do banco e a soma das amostras; se algo nao bater (secao nao
- * carregada ou corrompida), o CabIR deixa passar o sinal limpo, sem processar.
- * Filtros (filtros.h) junto do codigo (.cabir_ir). Convertidos para float na memoria de
- * trabalho quando o efeito carrega ou o knob IR muda.
+ *   1 HPF   : 0 off; 1..10 = 40..315 Hz (12 dB/oct.)
+ *   2 LPF   : 10 off; 0..9 = 3..12 kHz (12 dB/oct.)
+ *   3 Level : 0..150, 100 = 0 dB, smoothed
+ * Mono, 1024 taps: (L+R)/2 -> FIR -> filters -> L and R.
+ * On/off: the firmware ramps (16 ms) the slot's coef[0] (effect gain) and coef[1]
+ * (dry signal gain); output = effect*coef[0] + dry*coef[1]
+ * (the same as THRU does with coef[0]+coef[1]). DIARIO 28/11.
+ * IRs as int16 in the bank (cabir_banco.h, new section at 0xC0108000; DIARIO 29/11).
+ * Bomber and M-Filter go back to the originals. When loading an IR, the code
+ * checks the bank magic and the sample sum; if anything doesn't match (section not
+ * loaded or corrupted), CabIR passes the dry signal through without processing.
+ * Filters (filtros.h) next to the code (.cabir_ir). Converted to float in work
+ * memory when the effect loads or the IR knob changes.
  */
 #include "cabir_banco2.h"
 #include "filtros.h"
@@ -37,9 +37,9 @@
 #define BUF_L       ((float *)0x11F00140u)
 #define BUF_R       ((float *)0x11F00160u)
 
-/* estado (L1D): [0] magico [1] pos [2] IR atual [3] IR valido (1) ou nao (0) [4] ganho suave
- *               [5..8] filtros: HPF z1 z2, LPF z1 z2 ([9..12] sem uso)
- * trabalho (SDRAM): h[NMAX] | hist[2*NMAX] */
+/* state (L1D): [0] magic [1] pos [2] current IR [3] IR valid (1) or not (0) [4] smoothed gain
+ *              [5..8] filters: HPF z1 z2, LPF z1 z2 ([9..12] unused)
+ * work (SDRAM): h[NMAX] | hist[2*NMAX] */
 typedef struct { unsigned int mag, pos, ir, ok; float g, z[8]; } estado_t;
 
 static float fir(const float *restrict h, const float *restrict x, int n)
@@ -71,7 +71,7 @@ static void zera(float *restrict p, int n)
         p[i] = 0.0f;
 }
 
-/* converte o IR k do banco para float; devolve 1 se o banco e a soma conferem */
+/* converts bank IR k to float; returns 1 if the bank and the sum check out */
 #pragma FUNC_CANNOT_INLINE(carrega_ir)
 static unsigned int carrega_ir(float *restrict h, unsigned int k)
 {
@@ -91,7 +91,7 @@ static unsigned int carrega_ir(float *restrict h, unsigned int k)
         h[i] = (float)ir[i] * esc;
     }
     if (np < NMAX)
-        zera(h + np, NMAX - np);                 /* IR curto: resto do FIR em zero */
+        zera(h + np, NMAX - np);                 /* short IR: rest of the FIR at zero */
     return soma == cabir_banco.soma[k];
 }
 
@@ -135,14 +135,14 @@ void cabir_p24(void)
     hl = w + NMAX;
 
     ir = KNOB(s, 0);
-    if (ir < 0 || ir >= CABIR_NIR_MAX) ir = 0;  /* indice >= n: carrega_ir recusa -> sinal limpo */
+    if (ir < 0 || ir >= CABIR_NIR_MAX) ir = 0;  /* index >= n: carrega_ir refuses -> dry signal */
     hpf = KNOB(s, 1);
     lpf = KNOB(s, 2);
     if (hpf < 0 || hpf > 10) hpf = 0;
     if (lpf < 0 || lpf > 10) lpf = 10;
     alvo = (float)KNOB(s, 3) * 0.01f;
-    cw = cf[0];                                  /* ganho do efeito (rampa do liga/desliga) */
-    cd = cf[1];                                  /* ganho do sinal original */
+    cw = cf[0];                                  /* effect gain (on/off ramp) */
+    cd = cf[1];                                  /* dry signal gain */
 
     if (st->mag != MAGICO || st->ir != (unsigned int)ir) {
         st->ok = carrega_ir(h, (unsigned int)ir);
@@ -155,7 +155,7 @@ void cabir_p24(void)
         st->g = alvo;
         st->mag = MAGICO;
     }
-    if (!st->ok) {                               /* banco ausente/corrompido: sinal limpo */
+    if (!st->ok) {                               /* missing/corrupted bank: dry signal */
         for (i = 0; i < 8; i++) {
             L[i] *= cw + cd;
             R[i] *= cw + cd;
@@ -179,18 +179,18 @@ void cabir_p24(void)
     st->pos = (unsigned int)pos;
 }
 
-/* ---- interface: knob IR desenhado no estilo do seletor de CAB (pontes em ui_stubs.asm) ----
- * Na pagina de knobs, o indice conta registros a partir da entrada do efeito:
- * 0 = OnOff, 1 = descritor, 2.. = knobs. CAB dos amps = 9; IR do CabIR = 2.
- * O CabIR desenha os 3 nomes do proprio banco, do mesmo jeito que 0xC000EB58
- * desenha os do CAB: texto 0xC000BBA0(ctx, s, y + 17, x + 8*linha). */
+/* ---- UI: IR knob drawn in the style of the CAB selector (trampolines in ui_stubs.asm) ----
+ * On the knob page, the index counts records from the effect's entry:
+ * 0 = OnOff, 1 = descriptor, 2.. = knobs. Amps' CAB = 9; CabIR's IR = 2.
+ * CabIR draws the 3 names from its own bank, the same way 0xC000EB58
+ * draws the CAB's: text 0xC000BBA0(ctx, s, y + 17, x + 8*line). */
 #define ID_CABIR     9
 #define IDX_IR       2
 #define EH_AMP       ((int (*)(int))0xC00419CCu)
 #define DESENHA_CAB  ((void (*)(void *, int, int, int))0xC000EB58u)
 #define TEXTO        ((void (*)(void *, const char *, int, int))0xC000BBA0u)
 
-/* interface fora do laco de audio: vai para a secao nova (.cabir_ui), nao para a area do Bomber */
+/* UI outside the audio loop: goes into the new section (.cabir_ui), not into Bomber's area */
 #pragma CODE_SECTION(cabir_cond_c, ".cabir_ui")
 #pragma CODE_SECTION(cabir_desenha_c, ".cabir_ui")
 int cabir_cond_c(int id, int idx)

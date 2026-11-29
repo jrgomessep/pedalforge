@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-g3_extract.py - extrai a imagem de firmware do updater da Zoom G3 (System v2.10)
-e o catalogo de efeitos (descritores de 40 bytes).
+g3_extract.py - extracts the firmware image from the Zoom G3 updater (System v2.10)
+and the effect catalog (40-byte descriptors).
 
-Uso:
+Usage:
     pip install pefile
-    python3 g3_extract.py Zoom_G3v2_G3X_System_v2_10_Updater.exe saida/
+    python3 g3_extract.py Zoom_G3v2_G3X_System_v2_10_Updater.exe output/
 
-Gera em saida/:
-    bin_resource.bin          recurso BIN bruto (tabela de boot TIPA)
-    secNN_<addr>.bin          cada secao carregavel (endereco de destino no nome)
-    manifest.json             secoes, ponto de entrada, hashes
-    effects.json              116 descritores de efeito com parametros
-    ui_order.json             ordem dos efeitos (array de ponteiros OnOff)
+Writes to output/:
+    bin_resource.bin          raw BIN resource (TIPA boot table)
+    secNN_<addr>.bin          each loadable section (destination address in the name)
+    manifest.json             sections, entry point, hashes
+    effects.json              116 effect descriptors with parameters
+    ui_order.json             effect order (array of OnOff pointers)
 
-Tudo aqui e ANALISE ESTATICA. Os significados dos campos marcados como
-"hipotese" na documentacao do projeto ainda nao foram confirmados.
+Everything here is STATIC ANALYSIS. The meanings of fields marked as
+"hypothesis" in the project docs have not been confirmed yet.
 """
 import hashlib
 import json
@@ -27,7 +27,7 @@ from pathlib import Path
 import pefile
 
 
-# ---------------------------------------------------------------- 1) recurso BIN
+# ---------------------------------------------------------------- 1) BIN resource
 def extract_bin(exe_path: Path) -> bytes:
     pe = pefile.PE(str(exe_path))
     for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
@@ -37,11 +37,11 @@ def extract_bin(exe_path: Path) -> bytes:
     raise SystemExit("recurso BIN nao encontrado")
 
 
-# ------------------------------------------------------------ 2) tabela de boot
+# ------------------------------------------------------------ 2) boot table
 def parse_tipa(blob: bytes):
-    """Cabecalho 'TIPA' (0x48 bytes) + registros: [tipo]['YSX'] ...
-       tipo 1: [addr u32][size u32][payload]   (secao carregavel)
-       tipo 6: [entry u32]                     (ponto de entrada)"""
+    """'TIPA' header (0x48 bytes) + records: [type]['YSX'] ...
+       type 1: [addr u32][size u32][payload]   (loadable section)
+       type 6: [entry u32]                     (entry point)"""
     assert blob[:4] == b"TIPA", "cabecalho TIPA ausente"
     pos, sections, entry = 0x48, [], None
     while pos < len(blob):
@@ -61,7 +61,7 @@ def parse_tipa(blob: bytes):
     return sections, entry
 
 
-# ------------------------------------------------------- 3) catalogo de efeitos
+# ------------------------------------------------------- 3) effect catalog
 def ptr_ok(p):
     return 0xC0000000 <= p < 0xC0130000 or 0x11800000 <= p < 0x11820000
 
@@ -87,11 +87,11 @@ def mem(secs, addr, n):
 
 
 def find_headers(secs):
-    """Cabecalho de efeito (HIPOTESE de layout, registro de 40 bytes):
-       @0  nome ASCII (ate 10 bytes, resto zero)
-       @10 u16 (=116 em todos)   @14 u16 (0/1)
-       @20 ptr (tabela de parametros/UI?)   @24 ptr (codigo de processamento?)
-       @32 float (custo de DSP?)"""
+    """Effect header (layout HYPOTHESIS, 40-byte record):
+       @0  ASCII name (up to 10 bytes, rest zero)
+       @10 u16 (=116 in all)   @14 u16 (0/1)
+       @20 ptr (parameter/UI table?)   @24 ptr (processing code?)
+       @32 float (DSP cost?)"""
     hdrs = []
     for a, d in secs:
         for off in range(0, len(d) - 40, 8):
@@ -106,14 +106,14 @@ def find_headers(secs):
                                  u10=struct.unpack_from("<H", r, 10)[0],
                                  u14=struct.unpack_from("<H", r, 14)[0]))
     hdrs.sort(key=lambda h: h["addr"])
-    # descarta falsos positivos isolados (cluster de 116 em 0xC0089800..)
+    # drop isolated false positives (cluster of 116 at 0xC0089800..)
     main = [h for h in hdrs if h["u10"] == 116]
     return main
 
 
 def read_params(secs, hdr):
-    """Parametros: registros de 40 bytes seguintes ate 'OnOff'.
-       @10 u16 maximo, @12 u16 padrao (HIPOTESE)."""
+    """Parameters: the following 40-byte records up to 'OnOff'.
+       @10 u16 max, @12 u16 default (HYPOTHESIS)."""
     out, k = [], 1
     while k <= 20:
         r = mem(secs, hdr["addr"] + 40 * k, 40)
@@ -123,7 +123,7 @@ def read_params(secs, hdr):
         if not n or not re.fullmatch(rb"[ -~]+", n):
             break
         if struct.unpack_from("<I", r, 24)[0] != 0 and struct.unpack_from("<f", r, 32)[0] > 0:
-            break  # proximo cabecalho
+            break  # next header
         out.append(dict(name=n.decode(), max=struct.unpack_from("<H", r, 10)[0],
                         default=struct.unpack_from("<H", r, 12)[0],
                         addr=hdr["addr"] + 40 * k))
@@ -134,7 +134,7 @@ def read_params(secs, hdr):
 
 
 def find_ui_order(secs, hdrs):
-    """Array de ponteiros para o registro 'OnOff' de cada efeito (ordem do menu?)."""
+    """Array of pointers to each effect's 'OnOff' record (menu order?)."""
     onoff = set()
     lo, hi = hdrs[0]["addr"] - 40, hdrs[-1]["addr"] + 0x3000
     for a in range(lo, hi, 8):
@@ -145,7 +145,7 @@ def find_ui_order(secs, hdrs):
     def u32(a):
         return struct.unpack("<I", mem(secs, a, 4))[0]
 
-    # ponto de partida: um ponteiro conhecido (acha o primeiro u32 que aponta p/ OnOff)
+    # starting point: a known pointer (finds the first u32 pointing to an OnOff)
     seed = None
     for a, d in secs:
         for off in range(0, len(d) - 4, 4):
@@ -155,7 +155,7 @@ def find_ui_order(secs, hdrs):
         if seed:
             break
     s = seed
-    # varredura simples: acha a maior sequencia contigua de ponteiros OnOff
+    # simple scan: finds the longest contiguous run of OnOff pointers
     best = (0, 0)
     for a, d in secs:
         run_start, run = None, 0

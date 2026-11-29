@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-build_cabir.py - compila uma rotina C do CabIR com o TI CGT e gera o json de
-alteracoes para o g3_rebuild_image.py (--alteracoes).
+build_cabir.py - compiles a CabIR C routine with TI CGT and generates the
+patch json for g3_rebuild_image.py (--alteracoes).
 
-A rotina e ligada (linker) num endereco fixo dentro do espaco livre da rotina
-de audio do ex-Z-Organ (0xC001DEE0..0xC001ECE0, 3584 B; DIARIO, Fase 1). O
-codigo precisa ser autossuficiente: so a secao .text pode sair do compilador
-(sem .const, .bss, .far, chamadas a RTS). O script recusa qualquer outra secao
-com conteudo.
+The routine is linked at a fixed address inside the free space of the former
+Z-Organ audio routine (0xC001DEE0..0xC001ECE0, 3584 B; DIARIO, Phase 1). The
+code must be self-contained: only the .text section may come out of the compiler
+(no .const, .bss, .far, calls into the RTS). The script rejects any other section
+with contents.
 
-Banco de IRs (--banco a.h,b.h,... --banco-saida banco.bin; DIARIO 29/11): gera
-cabir_banco_gerado.c (struct cabir_banco + cabir_banco_ir, cabir_banco.h) na secao
-.cabir_banco, ligada em BANCO_LO = 0xC0108000 (ate 10.952 B, o maximo da secao AIS
-nova com a margem 0xF3000), e grava o conteudo dela em banco.bin para o
-g3_rebuild_image.py --secao-nova C0108000=banco.bin. Ate 5 IRs de 1024 pontos.
+IR bank (--banco a.h,b.h,... --banco-saida banco.bin; DIARIO 29/11): generates
+cabir_banco_gerado.c (struct cabir_banco + cabir_banco_ir, cabir_banco.h) in the
+.cabir_banco section, linked at BANCO_LO = 0xC0108000 (up to 10,952 B, the maximum
+for the new AIS section with the 0xF3000 margin), and writes its contents to banco.bin
+for g3_rebuild_image.py --secao-nova C0108000=banco.bin. Up to 5 IRs of 1024 taps.
 
-Uso: python cabir/build_cabir.py cabir/cabir_f3.c --simbolo cabir_p24 --saida cabir/f3.json
+Usage: python cabir/build_cabir.py cabir/cabir_f3.c --simbolo cabir_p24 --saida cabir/f3.json
      [--nome CabIR] [--cgt C:/.../ti-cgt-c6000_8.5.0.LTS]
 """
 import argparse
@@ -33,14 +33,14 @@ from g3_map_effects import Mem                              # noqa: E402
 
 SECOES = Path(os.environ.get("G3_SECOES",
                            Path(__file__).resolve().parent.parent / "work" / "secoes_2.10"))
-CODE_LO, CODE_HI = 0xC001DEE0, 0xC001ECE0                   # espaco livre (ex-Z-Organ p24)
-P24_PTR = 0xC008ED30 + 0x18                                  # descritor do ID 2, campo p24
+CODE_LO, CODE_HI = 0xC001DEE0, 0xC001ECE0                   # free space (former Z-Organ p24)
+P24_PTR = 0xC008ED30 + 0x18                                  # descriptor of ID 2, p24 field
 NOME_ADDR = 0xC008ED30
 NOME_ANTIGO = b"Z-Organ\0\0\0"
-# espacos livres de efeitos sacrificados (DIARIO 28/11): (inicio, fim seguro, descritor, nome antigo, nome novo)
-#  - Bomber: 0xC002D380..0xC002D3B8 e tabela lida pela funcao vizinha (0xC002D3CC..), fica fora
-#  - M-Filter: de 0xC0020760 em diante ha funcoes chamadas pela tabela de ponteiros 0xC0098E18
-BANCO_LO, BANCO_TAM = 0xC0108000, 10952                       # secao AIS nova (DIARIO 29/11)
+# free space from sacrificed effects (DIARIO 28/11): (start, safe end, descriptor, old name, new name)
+#  - Bomber: 0xC002D380..0xC002D3B8 is a table read by the neighboring function (0xC002D3CC..), left out
+#  - M-Filter: from 0xC0020760 on there are functions called through the pointer table 0xC0098E18
+BANCO_LO, BANCO_TAM = 0xC0108000, 10952                       # new AIS section (DIARIO 29/11)
 REGIOES = {
     "bomber":  (0xC002CB40, 0xC002D380, 0xC008C9A0, b"Bomber\0\0\0\0", b"Vazio"),
     "mfilter": (0xC001FA60, 0xC0020760, 0xC008AAC0, b"M-Filter\0\0", b"Vazio2"),
@@ -147,7 +147,7 @@ SECTIONS {{ .text: load = 0x{CODE_LO:08X}
     secs = elf_sections(data)
     alloc = [s for s in secs if s["flags"] & 2 and s["size"]]   # SHF_ALLOC
     extra = [s["name"] for s in alloc if s["name"] not in (".text", ".cabir_ir", ".cabir_banco")]
-    extra += [s["name"] for s in alloc if s["type"] == 8]      # SHT_NOBITS: ninguem zera
+    extra += [s["name"] for s in alloc if s["type"] == 8]      # SHT_NOBITS: nobody zeroes it
     if extra:
         sys.exit(f"secoes nao permitidas: {extra} (so .text, .cabir_ir e .cabir_banco; codigo autossuficiente)")
     bsec = [s for s in alloc if s["name"] == ".cabir_banco"]
@@ -171,7 +171,7 @@ SECTIONS {{ .text: load = 0x{CODE_LO:08X}
     fim = max(s["addr"] + s["size"] for s in alloc)
     if fim > CODE_HI:
         sys.exit(f"nao cabe: termina em {fim:#x} (limite {CODE_HI:#x})")
-    code = bytearray((fim - CODE_LO + 31) // 32 * 32)          # lacunas = 0 = NOP
+    code = bytearray((fim - CODE_LO + 31) // 32 * 32)          # gaps = 0 = NOP
     for sec in alloc:
         o = sec["addr"] - CODE_LO
         code[o:o + sec["size"]] = data[sec["off"]:sec["off"] + sec["size"]]
@@ -197,7 +197,7 @@ SECTIONS {{ .text: load = 0x{CODE_LO:08X}
                      desc=f"nome do ID 2 -> {a.nome}"))
 
     import re
-    for spec in a.ir:                                # IRs extras em espacos livres de efeitos sacrificados
+    for spec in a.ir:                                # extra IRs in free space from sacrificed effects
         reg_nome, hdr = spec.split("=", 1)
         if reg_nome not in REGIOES:
             sys.exit(f"regiao desconhecida {reg_nome}; use {list(REGIOES)}")
@@ -219,9 +219,9 @@ SECTIONS {{ .text: load = 0x{CODE_LO:08X}
             sys.exit(f"nome de {reg_nome} nao confere")
         alts.append(dict(addr=hex(desc_addr), antes=nome_antigo.hex(), depois=nome_novo.ljust(10, b"\0").hex(),
                          desc=f"nome {nome_antigo.rstrip(bytes(1)).decode()} -> {nome_novo.decode()}"))
-    if a.ui_cab:                                     # knob IR desenhado como seletor de CAB (DIARIO 28/11)
+    if a.ui_cab:                                     # IR knob drawn as a CAB selector (DIARIO 28/11)
         def callp(addr, alvo, velho):
-            pce1 = addr & ~31                            # CALLP: alvo = PCE1 + cst21*4 (bits 27..7)
+            pce1 = addr & ~31                            # CALLP: target = PCE1 + cst21*4 (bits 27..7)
             cst = ((alvo - pce1) >> 2) & 0x1FFFFF
             return (velho & ~(0x1FFFFF << 7)) | (cst << 7)
         for addr, sym, alvo_velho in ((0xC004F610, "cabir_cond", 0xC00419CC), (0xC004F684, "cabir_desenha", 0xC000EB58)):
@@ -239,7 +239,7 @@ SECTIONS {{ .text: load = 0x{CODE_LO:08X}
         alts.append(dict(addr="0xc004f624", antes=velho.hex(), depois=bytes.fromhex("5aa30400").hex(),
                          desc="UI: CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0 (a condicao ja vem de cabir_cond)"))
 
-    for spec in a.tabela_texto:                      # tabelas de texto de formatadores de knob
+    for spec in a.tabela_texto:                      # text tables of knob formatters
         addr_s, syms = spec.split("=", 1)
         addr = int(addr_s, 16)
         syms = syms.split(",")

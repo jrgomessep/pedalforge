@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-g3_cab_response.py - resposta em frequencia dos 23 gabinetes (CAB) dos amps.
+g3_cab_response.py - frequency response of the amps' 23 cabinets (CAB).
 
-Le a tabela de ponteiros 0xC00BA498 (iniciada pelo .cinit) e os blocos de
-55 floats na secao 9. Calcula so a cascata dos biquads (indices 13..47).
-O caminho com atrasos (indices 5..12) e a mistura (48..49) NAO entram:
-o papel deles ainda nao foi confirmado na rotina de audio.
+Reads the pointer table at 0xC00BA498 (initialized by .cinit) and the blocks of
+55 floats in section 9. Computes only the biquad cascade (indices 13..47).
+The delay path (indices 5..12) and the mix (48..49) are NOT included:
+their role in the audio routine has not been confirmed yet.
 
-Convencao testada: y = b0 x + b1 x1 + b2 x2 + a1 y1 + a2 y2 (a1, a2 com o
-sinal de realimentacao ja aplicado, como no bloco). O script confere a
-estabilidade (raio dos polos < 1) e avisa se falhar.
+Convention tested: y = b0 x + b1 x1 + b2 x2 + a1 y1 + a2 y2 (a1, a2 with the
+feedback sign already applied, as in the block). The script checks
+stability (pole radius < 1) and warns if it fails.
 
-Uso (precisa de numpy e matplotlib):
-    python g3_cab_response.py <pasta_secoes> <pasta_saida> [--fs 44100]
+Usage (needs numpy and matplotlib):
+    python g3_cab_response.py <sections_dir> <output_dir> [--fs 44100]
 """
 import argparse
 import csv
@@ -25,7 +25,7 @@ from g3_map_effects import Mem
 
 CAB_TABLE = 0xC00BA498
 N_CABS = 23
-BIQUADS = [(13 + 5 * k) for k in range(7)]   # inicio de cada biquad
+BIQUADS = [(13 + 5 * k) for k in range(7)]   # start of each biquad
 
 
 def cinit_read(mem, addr, n):

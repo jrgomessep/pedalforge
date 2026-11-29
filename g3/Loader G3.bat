@@ -1,6 +1,6 @@
 @echo off
-rem Loader de IRs da Zoom G3: monta o CabIR com os seus IRs e gera/envia o firmware.
-rem Na primeira vez cria o ambiente Python do projeto (..\.venv) e instala as dependencias.
+rem Zoom G3 IR loader: builds CabIR with your IRs and builds/sends the firmware.
+rem On first run it creates the project's Python environment (..\.venv) and installs the dependencies.
 setlocal
 set "RAIZ=%~dp0.."
 set "PY=%RAIZ%\.venv\Scripts\python.exe"
@@ -14,11 +14,11 @@ if not exist "%PY%" (
   "%PY%" -m pip install --disable-pip-version-check -q -r "%RAIZ%\requirements.txt" || goto erro
 )
 if "%G3_DEBUG%"=="1" goto debug
-rem pythonw: abre so a janela, sem console (erros aparecem numa caixa de mensagem)
+rem pythonw: opens only the window, no console (errors show up in a message box)
 start "" "%RAIZ%\.venv\Scripts\pythonw.exe" "%~dp0g3_loader.py" %*
 exit /b 0
 :debug
-rem modo debug (Loader G3 - debug.bat): console aberto com o registro e os erros completos
+rem debug mode (Loader G3 - debug.bat): console open with the full log and errors
 echo Loader G3 em modo debug: o registro e os erros aparecem nesta janela.
 echo.
 "%PY%" -X faulthandler "%~dp0g3_loader.py" %*

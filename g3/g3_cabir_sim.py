@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-g3_cabir_sim.py - simula, para um ou mais IRs, como ficaria cada forma de
-gabinete na G3 e compara com o IR completo (so resposta em frequencia).
+g3_cabir_sim.py - simulates, for one or more IRs, how each cabinet approach
+would sound on the G3 and compares it with the full IR (frequency response only).
 
-Variantes:
-  CAB atual   : bloco de 6 biquads ja ajustado (json do g3_cab_fit.py)
-  Hibrido 32  : os mesmos 6 biquads + FIR de 32 pontos com o "resto"
-                (IR / biquads, levado ao tempo, 32 primeiras amostras,
-                janela meia-Hann no fim) - ideia do CabIR da MultiStomp
-  FIR N       : o proprio IR cortado em N pontos (janela meia-Hann no fim)
+Variants:
+  Current CAB : block of 6 biquads already fitted (json from g3_cab_fit.py)
+  Hybrid 32   : the same 6 biquads + a 32-tap FIR with the "remainder"
+                (IR / biquads, back to the time domain, first 32 samples,
+                half-Hann window at the end) - the MultiStomp CabIR idea
+  FIR N       : the IR itself truncated to N taps (half-Hann window at the end)
 
-Tudo a 44,1 kHz. Nivel igualado pela media 200 Hz..3 kHz.
-Erro = RMS (dB) contra o IR completo a 1/48 de oitava, por faixa.
+All at 44.1 kHz. Level matched by the 200 Hz..3 kHz average.
+Error = RMS (dB) against the full IR at 1/48 octave, per band.
 
-Uso: python g3_cabir_sim.py --ir irs/a.wav=analises/a.json [--ir ...] --png saida.png
+Usage: python g3_cabir_sim.py --ir irs/a.wav=analises/a.json [--ir ...] --png saida.png
 """
 import argparse
 import json
@@ -77,9 +77,9 @@ def main():
         blk = json.loads(Path(js).read_text())["bloco"]
         Hir = np.fft.rfft(x, NFFT)
         Hb = biquad_H(blk, flin)
-        # Hibrido (FIR curto + biquads) foi testado em 28/11 com 32 taps cortados e com 32 taps por
-        # minimos quadrados sobre os biquads fixos: nao melhorou (Orange piorou). Exigiria ajuste
-        # conjunto; fora desta simulacao. Ver DIARIO.
+        # Hybrid (short FIR + biquads) was tested on 28/11 with 32 truncated taps and with 32
+        # least-squares taps over the fixed biquads: no improvement (Orange got worse). It would need
+        # a joint fit; outside this simulation. See DIARIO.
         variants = {
             "CAB atual (6 biquads)": Hb,
             "FIR 128 taps (2,9 ms)": np.fft.rfft(fade(x, 128), NFFT),

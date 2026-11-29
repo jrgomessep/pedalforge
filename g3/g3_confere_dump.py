@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-g3_confere_dump.py - confere um dump da flash (CH341A) depois de uma gravacao.
+g3_confere_dump.py - checks a flash dump (CH341A) after flashing.
 
-    python g3_confere_dump.py <dump.bin> <bin_resource_mod.bin> [<dump_referencia.bin>]
+    python g3_confere_dump.py <dump.bin> <bin_resource_mod.bin> [<reference_dump.bin>]
 
-Confere:
-  - tamanho 1 MB;
-  - flash[0x25000 : 0x25000+len] == o .bin gravado;
-  - o que ha entre o fim da imagem e 0xF4000 (FF ou restos);
-  - com dump de referencia: carregador (0x0..0x25000) identico e area de presets
-    (0xF4000..fim) identica ou nao (os presets mudam se o usuario salvar patches).
+Checks:
+  - size is 1 MB;
+  - flash[0x25000 : 0x25000+len] == the flashed .bin;
+  - what lies between the end of the image and 0xF4000 (FF or leftovers);
+  - with a reference dump: bootloader (0x0..0x25000) identical, and preset area
+    (0xF4000..end) identical or not (presets change if the user saves patches).
 """
 import hashlib
 import sys

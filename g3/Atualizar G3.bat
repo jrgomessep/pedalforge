@@ -1,4 +1,4 @@
 @echo off
-rem Lancador unico de atualizacao da Zoom G3: escolhe o firmware (.bin) e abre o updater da Zoom com ele.
+rem Zoom G3 update launcher: pick the firmware (.bin) and open the Zoom updater with it.
 py "%~dp0g3_atualizar.py" %*
 if errorlevel 1 pause

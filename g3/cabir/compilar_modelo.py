@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 """
-compilar_modelo.py - compila o CabIR uma vez e grava o modelo usado pelo loader
-(cabir/cabir_modelo.json). So quem mexe no codigo C precisa rodar isto (precisa do
-TI C6000 CGT); quem usa o loader nao precisa de compilador.
+compilar_modelo.py - compiles CabIR once and writes the model used by the loader
+(cabir/cabir_modelo.json). Only people changing the C code need to run this (it needs
+TI C6000 CGT); loader users don't need a compiler.
 
-Layout do modelo (o que muda de uma montagem para outra fica no FIM):
-  .text            area da rotina de audio do Bomber (0xC002CB40..0xC002D380)
-  secao nova em 0xC0108000, nesta ordem:
-    .cabir_ui      interface (desenho dos nomes)
-    .cabir_ir      filtros HPF/LPF
-    .cabir_banco   cabecalho do banco (CABIR_NIR_MAX entradas) + nomes [NIR_MAX][3][12]
-    .cabir_amostras amostras int16 de todos os IRs, em sequencia   <- tamanho variavel
-    arte do display (colocada pelo loader logo depois das amostras; o C nao a usa)
-Como as amostras sao a ultima secao ligada, nenhum endereco usado pelo codigo depende
-dos IRs escolhidos: o loader so preenche cabecalho, nomes e amostras.
+Model layout (whatever changes from one build to the next goes at the END):
+  .text            Bomber's audio routine area (0xC002CB40..0xC002D380)
+  new section at 0xC0108000, in this order:
+    .cabir_ui      UI (name drawing)
+    .cabir_ir      HPF/LPF filters
+    .cabir_banco   bank header (CABIR_NIR_MAX entries) + names [NIR_MAX][3][12]
+    .cabir_amostras int16 samples of all IRs, back to back   <- variable size
+    display art (placed by the loader right after the samples; the C code doesn't use it)
+Since the samples are the last linked section, no address used by the code depends
+on the chosen IRs: the loader only fills in header, names and samples.
 
-Autoteste (sempre roda): compila tambem um banco sintetico (3 IRs aleatorios de
-1024, 512 e 256 pontos) e confere que
-  1. .text, .cabir_ui, .cabir_ir e os simbolos sao identicos aos do modelo;
-  2. a secao montada em Python (montar_secao) e identica byte a byte a compilada.
+Self-test (always runs): also compiles a synthetic bank (3 random IRs of
+1024, 512 and 256 taps) and checks that
+  1. .text, .cabir_ui, .cabir_ir and the symbols are identical to the model's;
+  2. the section assembled in Python (montar_secao) is byte-identical to the compiled one.
 
-Uso: python cabir/compilar_modelo.py [--saida cabir/cabir_modelo.json] [--nir-max 10]
+Usage: python cabir/compilar_modelo.py [--saida cabir/cabir_modelo.json] [--nir-max 10]
 """
 import argparse
 import hashlib
@@ -41,13 +41,13 @@ from build_cabir import elf_sections, symbol                 # noqa: E402
 FONTES = [HERE / "cabir_f14.c", HERE / "ui_stubs.asm"]
 SEC_LO, SEC_TAM = 0xC0108000, 10952
 COD = (0xC002CB40, 0xC002D380)
-MAGICO = 0xCAB1BA53                                           # banco do loader (formato 3)
+MAGICO = 0xCAB1BA53                                           # loader bank (format 3)
 SIMBOLOS = ("cabir_p24", "cabir_cond", "cabir_desenha", "cabir_banco", "cabir_banco_nome",
             "cabir_banco_amostras")
 
 
 def banco_c(nir_max, irs):
-    """C do banco. irs: lista de (amostras int16, escala float32, (L1, L2, L3))."""
+    """Bank C source. irs: list of (int16 samples, float32 scale, (L1, L2, L3))."""
     pad = nir_max - len(irs)
     tams = [len(q) for q, _, _ in irs]
     inis = [sum(tams[:k]) for k in range(len(irs))]
@@ -150,7 +150,7 @@ def main():
     base = compilar(a.cgt, a.nir_max, [], tmp / "modelo")
     modelo = modelo_de(base, a.nir_max)
 
-    rng = np.random.default_rng(7)                          # autoteste com banco sintetico
+    rng = np.random.default_rng(7)                          # self-test with a synthetic bank
     teste = [(rng.integers(-32768, 32767, n).astype(np.int16), e, lin) for n, e, lin in
              ((1024, 1.5e-5, ("IR", "TESTE", "A")), (512, 3.25e-4, ("X", "", "B 2x12")),
               (256, 7.0e-3, ("123456789", "Z", "")))]
@@ -166,7 +166,7 @@ def main():
     if montada != real["secao"]:
         dif = next(i for i in range(min(len(montada), len(real["secao"]))) if montada[i] != real["secao"][i])
         raise SystemExit(f"autoteste: secao montada em Python difere da compilada em +{dif:#x}")
-    if a.saida.exists():                                    # a marca de teste no pedal so vale para o mesmo binario
+    if a.saida.exists():                                    # the tested-on-pedal flag only holds for the same binary
         velho = json.loads(a.saida.read_text(encoding="utf-8"))
         if velho.get("testado_no_pedal") and all(velho.get(k) == modelo[k] for k in
                                                  ("codigo_hex", "prefixo_hex", "simbolos", "nir_max")):

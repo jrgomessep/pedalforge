@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 """
-build_cabir_secao.py - CabIR inteiro na secao AIS nova (Fase 11, DIARIO 29/11).
+build_cabir_secao.py - the whole CabIR in the new AIS section (Phase 11, DIARIO 29/11).
 
-Liga codigo (.text), filtros (.cabir_ir), banco de IRs com nomes e a arte do
-display (.cabir_banco) numa unica regiao em 0xC0108000 (ate 10.952 B: a janela
-de SDRAM sem referencias, com a margem 0xF3000 na flash) e gera:
-  - <secao>.bin  para g3_rebuild_image.py --secao-nova C0108000=<secao>.bin
-  - <saida>.json para g3_rebuild_image.py --alteracoes, que troca a ENTRADA do
-    efeito alvo (padrao: Bomber, ID 9) pela configuracao do CabIR aprovada no
+Links code (.text), filters (.cabir_ir), the IR bank with names and the display
+art (.cabir_banco) into a single region at 0xC0108000 (up to 10,952 B: the SDRAM
+window with no references, with the 0xF3000 margin in flash) and generates:
+  - <secao>.bin  for g3_rebuild_image.py --secao-nova C0108000=<secao>.bin
+  - <saida>.json for g3_rebuild_image.py --alteracoes, which replaces the ENTRY of
+    the target effect (default: Bomber, ID 9) with the CabIR setup approved on
     Z-Organ (F7-F10):
-      * registro OnOff  = copia do OnOff do Z-Organ (mesmo handler);
-      * descritor       = copia do descritor do Z-Organ (init 0xC0048D50 e custo
-                          23,28), com nome "CabIR" e p24 -> cabir_p24;
-      * knobs 1..4      = registros do f10_knobs.json (IR, HPF, LPF, Level-ultimo);
-                          os registros 5..7 do Bomber ficam e sao ignorados;
-      * estrutura de imagem do alvo: posicao das caixas = a do Z-Organ e ponteiro
-        da arte -> cabir_arte (na secao nova);
-      * 3 desvios de interface (iguais ao --ui-cab do build_cabir.py).
-    O codigo e os dados do Bomber e TODO o Z-Organ ficam como no original.
-Cada "antes" e lido das secoes originais do 2.10.
+      * OnOff record    = copy of Z-Organ's OnOff (same handler);
+      * descriptor      = copy of Z-Organ's descriptor (init 0xC0048D50 and cost
+                          23.28), named "CabIR" with p24 -> cabir_p24;
+      * knobs 1..4      = records from f10_knobs.json (IR, HPF, LPF, Level-last);
+                          Bomber's records 5..7 stay and are ignored;
+      * target's image struct: box positions = Z-Organ's, and the art
+        pointer -> cabir_arte (in the new section);
+      * 3 UI detours (same as build_cabir.py --ui-cab).
+    Bomber's code and data and ALL of Z-Organ stay as in the original.
+Each "before" is read from the original 2.10 sections.
 
---codigo-bomber: o .text vai para a area da rotina de audio do Bomber
-(0xC002CB40..0xC002D380, 2.112 B; codigo morto desde a F11 e ja sobrescrito sem
-problema na F8/F9 com o IR Orange), como alteracao no lugar; filtros, banco, nomes
-e arte continuam na secao nova. Libera ~2 KB da secao para IRs (DIARIO 29/11).
+--codigo-bomber: .text goes into Bomber's audio routine area
+(0xC002CB40..0xC002D380, 2,112 B; dead code since F11 and already overwritten
+without trouble in F8/F9 with the Orange IR), as an in-place patch; filters, bank,
+names and art stay in the new section. Frees ~2 KB of the section for IRs (DIARIO 29/11).
 
-Uso:
+Usage:
   python cabir/build_cabir_secao.py cabir/cabir_f11.c --extra cabir/ui_stubs.asm
       --banco "cabir/ir_marshall.h=IR/MARSHALL/G12,cabir/ir_orange.h=IR/ORANGE/V30"
       --arte cabir/arte_cabir.rle --knobs cabir/f10_knobs.json
@@ -53,22 +53,22 @@ SECOES = Path(os.environ.get("G3_SECOES",
 SEC_LO, SEC_TAM = 0xC0108000, 10952
 BANCO_MAGICO = 0xCAB1BA5E
 BANCO2_MAGICO = 0xCAB1BA52                                   # cabir_banco2.h
-ZORGAN_ONOFF = 0xC008ED08                                    # OnOff, descritor (+40), knobs (+80..)
-ZORGAN_IMG = 0xC0067A48                                      # estrutura de imagem do ID 2 (campo ID)
-ALVOS = {   # nome: (ID, OnOff, estrutura de imagem (campo ID), nome antigo, p24 antigo, knobs do alvo)
+ZORGAN_ONOFF = 0xC008ED08                                    # OnOff, descriptor (+40), knobs (+80..)
+ZORGAN_IMG = 0xC0067A48                                      # image struct of ID 2 (ID field)
+ALVOS = {   # name: (ID, OnOff, image struct (ID field), old name, old p24, target's knobs)
     "bomber": (9, 0xC008C978, 0xC0067918, b"Bomber\0\0", 0xC002CB40, 7),
 }
-BOMBER_COD = (0xC002CB40, 0xC002D380)                        # depois disso ha tabela usada pela vizinha
+BOMBER_COD = (0xC002CB40, 0xC002D380)                        # after this there is a table used by the neighbor
 UI = ((0xC004F610, "cabir_cond", 0xC00419CC), (0xC004F684, "cabir_desenha", 0xC000EB58))
 
 
 def alteracoes_entrada(mem, sym, codigo, kn, nome="CabIR", alvo="bomber"):
-    """Alteracoes na imagem original que ligam o CabIR na entrada do efeito alvo.
+    """Patches to the original image that hook CabIR into the target effect's entry.
 
-    mem: firmware 2.10 original (Mem); sym: enderecos de cabir_p24, cabir_cond,
-    cabir_desenha e cabir_arte; codigo: .text na area do Bomber (b"" se nao for o caso);
-    kn: os 4 registros de knobs (formato do f14_knobs.json). Cada "antes" e lido de mem.
-    Usada pelo build_cabir_secao.py e pelo loader (g3_loader_nucleo.py)."""
+    mem: original 2.10 firmware (Mem); sym: addresses of cabir_p24, cabir_cond,
+    cabir_desenha and cabir_arte; codigo: .text in Bomber's area (b"" if not used);
+    kn: the 4 knob records (f14_knobs.json format). Each "before" is read from mem.
+    Used by build_cabir_secao.py and by the loader (g3_loader_nucleo.py)."""
     ID, ONOFF, IMG, NOME_ANT, P24_ANT, NKNOBS = ALVOS[alvo]
     cod = BOMBER_COD
     alts = []
@@ -144,7 +144,7 @@ def main():
     ID, ONOFF, IMG, NOME_ANT, P24_ANT, NKNOBS = ALVOS[a.alvo]
     mem = Mem(SECOES)
 
-    # ---- banco (IRs + nomes) e arte -> C gerado
+    # ---- bank (IRs + names) and art -> generated C
     itens = [x.split("=", 1) for x in a.banco.split(",") if x]
     if not 1 <= len(itens) <= 5 or any(len(i) != 2 for i in itens):
         sys.exit("--banco: de 1 a 5 itens header.h=L1/L2/L3")
@@ -173,7 +173,7 @@ def main():
     arte = arte + bytes(-len(arte) % 4)
     tmp = Path(tempfile.mkdtemp(prefix="cabir11_", dir=os.environ.get("CABIR_TMP")))
     gerado = tmp / "cabir_banco_gerado.c"
-    if a.formato == 2:                               # IRs de tamanhos diferentes (cabir_banco2.h)
+    if a.formato == 2:                               # IRs of different lengths (cabir_banco2.h)
         inis = [sum(tams[:k]) for k in range(len(tams))]
         banco_c = (
             '#include "cabir_banco2.h"\n'
@@ -204,7 +204,7 @@ def main():
         f"const unsigned char cabir_arte[{len(arte)}] = {{ " + ", ".join(map(str, arte)) + " };\n",
         encoding="ascii")
 
-    # ---- compilar e ligar tudo na regiao da secao nova
+    # ---- compile and link everything into the new section's region
     cl6x = a.cgt / "bin" / "cl6x.exe"
     cmd = tmp / "link.cmd"
     if a.codigo_bomber and a.alvo != "bomber":
@@ -245,7 +245,7 @@ SECTIONS {{ .text > {"COD" if cod else "SECAO"}, align(32)
     fim = max(s["addr"] + s["size"] for s in alloc)
     if min(s["addr"] for s in alloc) < SEC_LO or fim > SEC_LO + SEC_TAM:
         sys.exit(f"fora da regiao: termina em {fim:#x}")
-    sec = bytearray((fim - SEC_LO + 3) // 4 * 4)               # lacunas = 0 (NOP no codigo)
+    sec = bytearray((fim - SEC_LO + 3) // 4 * 4)               # gaps = 0 (NOP in code)
     for s in alloc:
         o = s["addr"] - SEC_LO
         sec[o:o + s["size"]] = data[s["off"]:s["off"] + s["size"]]
@@ -264,7 +264,7 @@ SECTIONS {{ .text > {"COD" if cod else "SECAO"}, align(32)
     print(f"  secao {SEC_LO:#x}..{SEC_LO + len(sec):#x} ({len(sec)} B de {SEC_TAM}) -> {a.secao}")
     print("  " + ", ".join(f"{k}={v:#x}" for k, v in sym.items()))
 
-    # ---- alteracoes na imagem original
+    # ---- patches to the original image
     kn = json.loads(a.knobs.read_text(encoding="utf-8"))
     alts = alteracoes_entrada(mem, sym, codigo, kn, nome=a.nome, alvo=a.alvo)
     a.saida.write_text(json.dumps(alts, indent=1), encoding="utf-8")

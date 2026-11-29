@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
 """
-g3_atualizar.py - lancador unico de atualizacao da Zoom G3 (2.10).
+g3_atualizar.py - Zoom G3 (2.10) update launcher.
 
-Escolha um firmware (.bin = stream AIS, como o bin_resource_mod.bin que o
-g3_rebuild_image.py gera) em qualquer pasta. O lancador:
-  1. confere o updater ORIGINAL da Zoom (SHA-256 conhecido);
-  2. valida o firmware: stream AIS que fecha exatamente no fim, comeca com o
-     magico "TIPA" e cabe na flash com margem: 0x25000 + tamanho <= 0xF3000 (o setor
-     0xF3000-0xF3FFF fica sempre livre antes dos presets em 0xF4000; --sem-margem
-     libera ate 0xF4000);
-  3. monta uma copia temporaria do updater com esse firmware no recurso "BIN"
-     (no mesmo lugar se couber; senao acrescentado no fim da secao .rsrc, que e
-     a ultima do exe) e recalcula o checksum do PE;
-  4. abre essa copia. A transferencia continua sendo feita pelo codigo da Zoom
-     (o pedal pede os pedacos; o updater manda com CRC32 calculado na hora).
+Pick a firmware (.bin = AIS stream, like the bin_resource_mod.bin that
+g3_rebuild_image.py generates) from any folder. The launcher:
+  1. checks the ORIGINAL Zoom updater (known SHA-256);
+  2. validates the firmware: an AIS stream that closes exactly at the end, starts
+     with the "TIPA" magic and fits in flash with a margin: 0x25000 + size <= 0xF3000
+     (the 0xF3000-0xF3FFF sector is always left free before the presets at 0xF4000;
+     --sem-margem allows up to 0xF4000);
+  3. builds a temporary copy of the updater with that firmware in the "BIN" resource
+     (in place if it fits; otherwise appended to the end of the .rsrc section, which
+     is the last one in the exe) and recomputes the PE checksum;
+  4. opens that copy. The transfer is still done by Zoom's code
+     (the pedal requests the chunks; the updater sends them with CRC32 computed on the fly).
 
-Sem dependencias alem da biblioteca padrao do Python (tkinter para a janela).
+No dependencies beyond the Python standard library (tkinter for the window).
 
-Uso:
-    python g3_atualizar.py                    # janela para escolher o .bin
-    python g3_atualizar.py firmware.bin       # direto
-    python g3_atualizar.py firmware.bin --so-montar saida.exe   # so monta, nao abre
-    python g3_atualizar.py firmware.bin --sem-margem            # aceita ate 0xF4000 (NAO recomendado)
+Usage:
+    python g3_atualizar.py                    # window to pick the .bin
+    python g3_atualizar.py firmware.bin       # direct
+    python g3_atualizar.py firmware.bin --so-montar output.exe  # build only, don't open
+    python g3_atualizar.py firmware.bin --sem-margem            # accept up to 0xF4000 (NOT recommended)
     python g3_atualizar.py firmware.bin --updater "<Zoom G3v2 G3X System v2.10 Updater.exe>"
-O updater original e procurado em --updater, na variavel G3_UPDATER ou em
-G3_v2.10_Win_E/SYSTEM version 2.00 or later/ ao lado deste script.
-Antes de gravar: pedal com POWER em OFF, segurar os dois PATCH SELECT (v e ^)
-e conectar o USB ("Ready for version update!").
+The original updater is looked up in --updater, in the G3_UPDATER variable or in
+G3_v2.10_Win_E/SYSTEM version 2.00 or later/ next to this script.
+Before flashing: pedal with POWER OFF, hold both PATCH SELECT (v and ^)
+and plug in USB ("Ready for version update!").
 """
 import hashlib
 import json
@@ -41,15 +41,15 @@ HERE = Path(__file__).resolve().parent
 UPDATER = HERE / "G3_v2.10_Win_E" / "SYSTEM version 2.00 or later" / "Zoom G3v2 G3X System v2.10 Updater.exe"
 UPDATER_SHA = "b78706aff25de25ee101c372bd669f288e394816191389d35b555c6defda04eb"
 BIN_ORIGINAL_SHA = "1f6da8f8d7fead8f9f32062b283e3e482e1f6afb278106c8764b9ec2b54839e3"
-FLASH_IMAGEM = 0x25000            # onde o carregador grava a imagem
-FLASH_PRESETS = 0xF4000           # inicio dos presets de fabrica: a imagem nao pode encostar
-FLASH_MARGEM = 0xF3000            # limite padrao: deixa o setor de 4 KB antes dos presets livre
-LIMITE = FLASH_MARGEM             # trocado por FLASH_PRESETS com --sem-margem
+FLASH_IMAGEM = 0x25000            # where the bootloader writes the image
+FLASH_PRESETS = 0xF4000           # start of the factory presets: the image must not touch it
+FLASH_MARGEM = 0xF3000            # default limit: keeps the 4 KB sector before the presets free
+LIMITE = FLASH_MARGEM             # replaced by FLASH_PRESETS with --sem-margem
 
 
-# ---------------------------------------------------------------- validacao do firmware
+# ---------------------------------------------------------------- firmware validation
 def valida_ais(b):
-    """Confere o stream AIS de ponta a ponta. Devolve lista de (endereco, tamanho) das SectionLoad."""
+    """Checks the AIS stream end to end. Returns a list of (address, size) of the SectionLoads."""
     if len(b) < 8 or struct.unpack_from("<I", b, 0)[0] != 0x41504954:
         raise ValueError("nao comeca com o magico AIS 'TIPA'")
     p, secs = 4, []
@@ -82,7 +82,7 @@ def valida_ais(b):
     return secs
 
 
-# ---------------------------------------------------------------- PE (sem dependencias)
+# ---------------------------------------------------------------- PE (no dependencies)
 def _pe(exe):
     pe = struct.unpack_from("<I", exe, 0x3C)[0]
     assert exe[pe:pe + 4] == b"PE\0\0"
@@ -106,7 +106,7 @@ def _rva_off(secs, rva):
 
 
 def _entrada_bin(exe, secs, rsrc_rva):
-    """Endereco (no arquivo) da IMAGE_RESOURCE_DATA_ENTRY do recurso nomeado 'BIN'."""
+    """File offset of the IMAGE_RESOURCE_DATA_ENTRY of the resource named 'BIN'."""
     base = _rva_off(secs, rsrc_rva)
 
     def dir_entries(off):
@@ -141,7 +141,7 @@ def _checksum(exe, pe):
 
 
 def acha_updater(updater=None):
-    """Updater original: o caminho dado, a variavel G3_UPDATER ou a pasta padrao ao lado do script."""
+    """Original updater: the given path, the G3_UPDATER variable or the default folder next to the script."""
     return Path(updater or os.environ.get("G3_UPDATER") or UPDATER)
 
 
@@ -153,18 +153,18 @@ def monta_updater(firmware, updater=None):
     if hashlib.sha256(exe).hexdigest() != UPDATER_SHA:
         raise ValueError(f"o updater original nao confere (SHA-256): {updater}")
     pe, opt, secs = _pe(exe)
-    rsrc_rva, rsrc_size = struct.unpack_from("<II", exe, opt + 96 + 8 * 2)   # DataDirectory[2] = recursos
+    rsrc_rva, rsrc_size = struct.unpack_from("<II", exe, opt + 96 + 8 * 2)   # DataDirectory[2] = resources
     de = _entrada_bin(exe, secs, rsrc_rva)
     rva, size = struct.unpack_from("<II", exe, de)
     off = _rva_off(secs, rva)
     if hashlib.sha256(exe[off:off + size]).hexdigest() != BIN_ORIGINAL_SHA:
         raise ValueError("o recurso BIN do updater nao e o 2.10 esperado")
-    if len(firmware) <= size:                                 # cabe no lugar
+    if len(firmware) <= size:                                 # fits in place
         exe[off:off + len(firmware)] = firmware
         exe[off + len(firmware):off + size] = bytes(size - len(firmware))
         struct.pack_into("<I", exe, de + 4, len(firmware))
         modo = "no lugar"
-    else:                                                     # acrescenta no fim da .rsrc (ultima secao)
+    else:                                                     # append to the end of .rsrc (last section)
         last = secs[-1]
         if last["nome"] != ".rsrc":
             raise ValueError("a .rsrc nao e a ultima secao; nao sei aumentar o recurso")
@@ -199,7 +199,7 @@ def confere_montagem(exe, firmware):
     assert struct.unpack_from("<I", exe, pe + 88)[0] == _checksum(exe, pe), "checksum do PE"
 
 
-# ---------------------------------------------------------------- fluxo
+# ---------------------------------------------------------------- flow
 def resumo(fw_path, firmware, secs):
     sha = hashlib.sha256(firmware).hexdigest()
     linhas = [f"Firmware: {fw_path}",
@@ -231,7 +231,7 @@ def prepara(fw_path, updater=None):
 
 
 def abre_updater(firmware, exe):
-    """Grava a copia montada do updater numa pasta temporaria e a abre."""
+    """Writes the built updater copy to a temporary folder and opens it."""
     destino = Path(tempfile.gettempdir()) / f"G3_updater_{hashlib.sha256(firmware).hexdigest()[:8]}.exe"
     destino.write_bytes(exe)
     subprocess.Popen([str(destino)], cwd=str(destino.parent))

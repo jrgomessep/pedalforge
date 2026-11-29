@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-g3_loader.py - loader de IRs da Zoom G3 (firmware 2.10), com janela.
+g3_loader.py - windowed IR loader for the Zoom G3 (firmware 2.10).
 
-  - escolha o updater oficial 2.10 (baixado do site da Zoom);
-  - CabIR: adicione IRs (.wav de qualquer pasta), defina ordem, nome de 3 linhas,
-    pontos (256/512/768/1024), canal, normalizacao e corte do silencio inicial;
-    o medidor mostra quanto da secao nova cada IR ocupa e quanto sobra;
-  - IR no lugar de um CAB (opcional): ajusta o IR aos biquads de um dos 22 CABs dos
-    amps; nao ocupa espaco, mas e uma aproximacao (a curva aparece na tela);
-  - gere o .bin e mande para a pedaleira (abre o updater da Zoom com ele).
+  - pick the official 2.10 updater (downloaded from Zoom's website);
+  - CabIR: add IRs (.wav from any folder), set order, 3-line name,
+    taps (256/512/768/1024), channel, normalization and leading-silence trim;
+    the meter shows how much of the new section each IR takes and how much is left;
+  - IR in place of a CAB (optional): fits the IR to the biquads of one of the amps'
+    22 CABs; takes no space, but it is an approximation (the curve is shown on screen);
+  - build the .bin and send it to the pedal (opens the Zoom updater with it).
 
-Nada e gravado sem confirmacao. Antes da primeira gravacao, faca o backup da flash
+Nothing is flashed without confirmation. Before the first flash, back up the flash chip
 (docs/hardware/backup-flash.md).
 
-Uso: python g3_loader.py [projeto.json]
+Usage: python g3_loader.py [projeto.json]
 """
 import json
 import os
@@ -29,11 +29,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 
-DEBUG = os.environ.get("G3_DEBUG") == "1"       # "Loader G3 - debug.bat": registro e erros tambem no console
+DEBUG = os.environ.get("G3_DEBUG") == "1"       # "Loader G3 - debug.bat": log and errors also on the console
 
 
 def erro_fatal(titulo, exc):
-    """Sem console (pythonw), mostra o erro numa janela e grava em g3_loader_erro.txt."""
+    """Without a console (pythonw), shows the error in a window and writes it to g3_loader_erro.txt."""
     import traceback
     txt = "".join(traceback.format_exception(exc))
     if DEBUG:
@@ -64,7 +64,7 @@ CORES_IR = ["#2a78d6", "#e8743b", "#19a979", "#d64e8f", "#8f6bd6",
             "#c9a227", "#1fa3b8", "#b5523b", "#5c8f2e", "#6b7a99"]
 COR_FIXO, COR_ARTE, COR_LIVRE, COR_ESTOURO = "#9aa0a6", "#6b6f75", "#ffffff", "#d93025"
 TITULO = "stompsmith - loader de IRs da Zoom G3 (2.10)"
-MOSTRAR_CABS = os.environ.get("G3_LOADER_CABS") == "1"   # fase 2: IR no lugar de um CAB (em teste)
+MOSTRAR_CABS = os.environ.get("G3_LOADER_CABS") == "1"   # phase 2: IR in place of a CAB (under test)
 
 
 def carrega_config():
@@ -86,7 +86,7 @@ def fmt_b(n):
     return f"{n:,}".replace(",", ".") + " B"
 
 
-# ---------------------------------------------------------------- grafico simples (Canvas)
+# ---------------------------------------------------------------- simple plot (Canvas)
 class Grafico(tk.Canvas):
     def __init__(self, master, **kw):
         super().__init__(master, background="white", highlightthickness=1,
@@ -95,7 +95,7 @@ class Grafico(tk.Canvas):
         self.bind("<Configure>", lambda e: self.redesenha())
 
     def mostra(self, grade, series, aviso=""):
-        """series: [(valores dB, cor, rotulo)]"""
+        """series: [(dB values, color, label)]"""
         self.grade, self.series, self.aviso = list(grade), series, aviso
         self.redesenha()
 
@@ -144,7 +144,7 @@ class Grafico(tk.Canvas):
         self.create_text(x0 + 4, y0 + 2, text="dB", anchor="nw", fill="#666", font=("Segoe UI", 8))
 
 
-# ---------------------------------------------------------------- janela
+# ---------------------------------------------------------------- window
 class Loader(tk.Tk):
     def __init__(self, projeto_inicial=None):
         super().__init__()
@@ -155,8 +155,8 @@ class Loader(tk.Tk):
         self.modelo = nucleo.Modelo.carregar()
         self.fw = None
         self.projeto = nucleo.Projeto()
-        self.cache = {}                     # chave do IR -> resultado de processa()
-        self.ajustes = {}                   # n_cab -> resultado de ajusta_cab()
+        self.cache = {}                     # IR key -> processa() result
+        self.ajustes = {}                   # n_cab -> ajusta_cab() result
         self.fila = queue.Queue()
         self.ocupado = False
         self.sujo = False
@@ -174,7 +174,7 @@ class Loader(tk.Tk):
         self._atualiza_tudo()
         self.protocol("WM_DELETE_WINDOW", self._fechar)
 
-    # ------------------------------------------------------------ montagem
+    # ------------------------------------------------------------ layout
     def _monta(self):
         st = ttk.Style(self)
         if "vista" in st.theme_names():
@@ -352,7 +352,7 @@ class Loader(tk.Tk):
         dir_.rowconfigure(7, weight=1)
         return f
 
-    # ------------------------------------------------------------ registro / tarefas
+    # ------------------------------------------------------------ log / tasks
     def escreve(self, txt):
         if DEBUG:
             print(txt, flush=True)
@@ -374,7 +374,7 @@ class Loader(tk.Tk):
         self.after(100, self._bombeia_fila)
 
     def _tarefa(self, func, ao_terminar, descricao):
-        """Roda func() numa thread; ao_terminar(resultado, erro) volta na thread da janela."""
+        """Runs func() in a thread; ao_terminar(result, error) comes back on the window thread."""
         if self.ocupado:
             messagebox.showinfo(TITULO, "Espere a tarefa atual terminar.")
             return
@@ -666,7 +666,7 @@ class Loader(tk.Tk):
         else:
             self.graf_cab.mostra([], [], "sem troca neste CAB" if not troca else "clique em 'Ajustar agora'")
 
-    # ------------------------------------------------------------ atualizacao
+    # ------------------------------------------------------------ refresh
     def _mudou(self, manter_selecao=False):
         self.sujo = True
         self._atualiza_tudo(manter_selecao)
@@ -759,7 +759,7 @@ class Loader(tk.Tk):
         self.btn_enviar.configure(state="normal" if (pode or (self.ultimo_bin and not self.sujo))
                                   and not self.ocupado else "disabled")
 
-    # ------------------------------------------------------------ projeto
+    # ------------------------------------------------------------ project
     def _salva_projeto(self):
         p = filedialog.asksaveasfilename(title="Salvar projeto", defaultextension=".json",
                                          filetypes=[("Projeto do loader", "*.json")],
@@ -794,7 +794,7 @@ class Loader(tk.Tk):
         if pr.irs:
             self._seleciona_indice(0)
 
-    # ------------------------------------------------------------ gerar / enviar
+    # ------------------------------------------------------------ build / send
     def _confere_antes(self):
         for k, ir in enumerate(self.projeto.irs):
             erro = nucleo.valida_linhas(ir.linhas)

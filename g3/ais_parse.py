@@ -1,7 +1,7 @@
 import struct,sys,collections
 d=open(sys.argv[1],'rb').read()
 u=lambda o:struct.unpack_from('<I',d,o)[0]
-# Opcodes AIS (DE MEMORIA, TI SPRAB04 / AISgen)
+# AIS opcodes (FROM MEMORY, TI SPRAB04 / AISgen)
 names={0x58535901:'SectionLoad',0x58535902:'RequestCRC',0x58535903:'EnableCRC',0x58535904:'DisableCRC',
  0x58535905:'Jump',0x58535906:'JumpClose',0x58535907:'Set',0x58535908:'StartOver',0x5853590A:'SectionFill',
  0x5853590B:'Ping',0x5853590D:'FunctionExecute',0x58535963:'SeqReadEnable'}

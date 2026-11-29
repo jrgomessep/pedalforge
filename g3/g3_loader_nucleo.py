@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-g3_loader_nucleo.py - nucleo do loader de IRs da Zoom G3 (2.10), sem interface.
+g3_loader_nucleo.py - headless core of the Zoom G3 (2.10) IR loader.
 
-Usado pela janela (g3_loader.py) e utilizavel por linha de comando:
-  - le o updater oficial 2.10 que a pessoa baixou (confere o SHA-256);
-  - processa cada IR (.wav de qualquer pasta): canal, inicio do som, numero de
-    pontos (256/512/768/1024), normalizacao, quantizacao em int16;
-  - calcula o espaco: a secao nova tem 10.952 B (limite da flash em 0xF3000);
-  - monta a secao do CabIR a partir do modelo pre-compilado (cabir/cabir_modelo.json),
-    sem precisar do compilador da TI;
-  - opcionalmente ajusta IRs aos CABs dos amps (g3_cab_fit, so biquads, 0 B na secao);
-  - gera o .bin com o g3_rebuild_image.py (mesmas checagens de sempre).
+Used by the window (g3_loader.py) and usable from the command line:
+  - reads the official 2.10 updater the user downloaded (checks the SHA-256);
+  - processes each IR (.wav from any folder): channel, sound onset, number of
+    taps (256/512/768/1024), normalization, int16 quantization;
+  - computes the space: the new section has 10,952 B (flash limit at 0xF3000);
+  - builds the CabIR section from the precompiled model (cabir/cabir_modelo.json),
+    without needing TI's compiler;
+  - optionally fits IRs to the amps' CABs (g3_cab_fit, biquads only, 0 B in the section);
+  - generates the .bin with g3_rebuild_image.py (the usual checks).
 
-Uso por linha de comando (projeto salvo pela janela):
-    python g3_loader_nucleo.py projeto.json <updater.exe> <pasta_saida>
+Command-line usage (project saved by the window):
+    python g3_loader_nucleo.py projeto.json <updater.exe> <output_dir>
 """
 import json
 import os
@@ -35,17 +35,17 @@ KNOBS_PADRAO = HERE / "cabir" / "f14_knobs.json"
 PONTOS = (256, 512, 768, 1024)
 CANAIS = ("esquerdo", "direito", "media")
 FS = 44100
-ARTE_ESTIMADA = 456                    # tamanho da arte gerada a partir do 2.10 (conferido ao gerar)
-LINHA_MAX = 9                          # caracteres por linha do nome no display (maximo do banco)
-LIMITES = (9, 5, 9)                    # por linha: a 2a passa de 5-6 e invade o elemento vizinho (pedal, 29/11)
+ARTE_ESTIMADA = 456                    # size of the art generated from 2.10 (checked when generating)
+LINHA_MAX = 9                          # characters per name line on the display (bank maximum)
+LIMITES = (9, 5, 9)                    # per line: the 2nd one past 5-6 spills into the neighboring element (pedal, 29/11)
 EXE_SHA = "b78706aff25de25ee101c372bd669f288e394816191389d35b555c6defda04eb"
 BIN_SHA = "1f6da8f8d7fead8f9f32062b283e3e482e1f6afb278106c8764b9ec2b54839e3"
-CAB_NAMES = 0xC00D47D8                 # 3 ponteiros de texto por CAB (g3_rebuild_image.py)
-N_CABS = 22                            # CABs 0..21 (o 22 e o neutro)
-GRADE = np.geomspace(40, 16000, 200)   # grade das curvas para a janela
+CAB_NAMES = 0xC00D47D8                 # 3 text pointers per CAB (g3_rebuild_image.py)
+N_CABS = 22                            # CABs 0..21 (22 is the neutral one)
+GRADE = np.geomspace(40, 16000, 200)   # curve grid for the window
 
 
-# ---------------------------------------------------------------- modelo pre-compilado
+# ---------------------------------------------------------------- precompiled model
 class Modelo:
     def __init__(self, d):
         self.d = d
@@ -67,8 +67,8 @@ class Modelo:
         return cls(json.loads(Path(caminho).read_text(encoding="utf-8")))
 
     def montar_secao(self, irs, arte):
-        """irs: lista de (q int16, escala, (L1, L2, L3)). Devolve os bytes da secao nova
-        (sem a arte se arte == b""). A arte vai logo depois das amostras, alinhada em 4."""
+        """irs: list of (q int16, scale, (L1, L2, L3)). Returns the new section's bytes
+        (without the art if arte == b""). The art goes right after the samples, 4-aligned."""
         n = len(irs)
         if n > self.nir_max:
             raise ValueError(f"no maximo {self.nir_max} IRs")
@@ -101,7 +101,7 @@ class Modelo:
         return self.sec_lo + o + (-o % 4)
 
     def espaco(self, pontos, arte=ARTE_ESTIMADA):
-        """Ocupacao da secao nova para uma lista de numeros de pontos."""
+        """New section usage for a list of tap counts."""
         fixo = len(self.prefixo)
         amostras = 2 * sum(pontos)
         alinh = -(fixo + amostras) % 4
@@ -149,8 +149,8 @@ def valida_linhas(linhas):
 
 
 def nome_sugerido(caminho):
-    """3 linhas a partir das 3 primeiras palavras do nome do arquivo, cortadas nos LIMITES.
-    Ex.: 'Orange 4x12 V30 shure57 cn.wav' -> ORANGE / 4x12 / V30."""
+    """3 lines from the first 3 words of the file name, truncated to LIMITES.
+    E.g. 'Orange 4x12 V30 shure57 cn.wav' -> ORANGE / 4x12 / V30."""
     import re
     pal = [p for p in Path(caminho).stem.replace("_", " ").replace("-", " ").split() if p]
     lin = []
@@ -162,7 +162,7 @@ def nome_sugerido(caminho):
 
 
 def ler_wav(caminho):
-    """(fs, canais, matriz float [amostras, canais])."""
+    """(fs, channels, float matrix [samples, channels])."""
     try:
         import soundfile as sf
         x, fs = sf.read(str(caminho), dtype="float64", always_2d=True)
@@ -178,7 +178,7 @@ def ler_wav(caminho):
 
 
 def _sinal(ir):
-    """Sinal do IR a 44,1 kHz, com canal e inicio aplicados."""
+    """IR signal at 44.1 kHz, with channel and onset applied."""
     from math import gcd
     fs, ch, x = ler_wav(ir.caminho)
     if ir.canal == "direito" and ch > 1:
@@ -187,7 +187,7 @@ def _sinal(ir):
         s = x.mean(axis=1)
     else:
         s = x[:, 0]
-    if ir.cortar_inicio:                                        # mesmo criterio do g3_ir_survey.load
+    if ir.cortar_inicio:                                        # same criterion as g3_ir_survey.load
         pk = np.max(np.abs(s)) or 1
         on = int(np.argmax(np.abs(s) > pk * 0.01))
         s = s[max(0, on - 8):]
@@ -203,15 +203,15 @@ def _curva(h):
     f = np.fft.rfftfreq(n, 1 / FS)
     p = np.abs(np.fft.rfft(h, n)) ** 2
     out = np.empty(len(GRADE))
-    for i, g in enumerate(GRADE):                               # 1/6 de oitava
+    for i, g in enumerate(GRADE):                               # 1/6 octave
         m = (f[1:] >= g * 2 ** (-1 / 12)) & (f[1:] <= g * 2 ** (1 / 12))
         out[i] = 10 * np.log10(np.mean(p[1:][m]) + 1e-20) if m.any() else np.nan
     return out
 
 
 def processa(ir):
-    """Converte um IR. Devolve dict com q (int16), esc, erro_q_db, cauda_pct, duracao_ms, fs,
-    canais e as curvas (dB na GRADE) do IR inteiro e do IR cortado."""
+    """Converts an IR. Returns a dict with q (int16), esc, erro_q_db, cauda_pct, duracao_ms, fs,
+    canais and the curves (dB on GRADE) of the full IR and the truncated IR."""
     from make_ir_header import converte
     ir.valida()
     fs, ch, s = _sinal(ir)
@@ -220,7 +220,7 @@ def processa(ir):
     tot = float(np.sum(e)) or 1.0
     cauda = 100.0 * float(np.sum(e[ir.pontos:])) / tot
     h = q.astype(np.float64) * esc
-    # o IR inteiro na mesma escala do cortado (mesmo ganho da normalizacao)
+    # the full IR on the same scale as the truncated one (same normalization gain)
     m = min(len(s), ir.pontos)
     k = float(np.dot(h[:m], s[:m]) / (np.dot(s[:m], s[:m]) or 1))
     return dict(q=q, esc=float(np.float32(esc)), erro_q_db=float(err), cauda_pct=cauda,
@@ -230,7 +230,7 @@ def processa(ir):
 
 # ---------------------------------------------------------------- firmware
 class Firmware:
-    """Updater oficial 2.10 lido e conferido."""
+    """Official 2.10 updater, read and checked."""
 
     def __init__(self, caminho):
         import hashlib
@@ -267,7 +267,7 @@ class Firmware:
         return r[:r.index(0)].decode("ascii", "replace")
 
     def nomes_cabs(self):
-        """[(L1, L2, L3)] dos CABs 0..21 como aparecem no display."""
+        """[(L1, L2, L3)] of CABs 0..21 as they appear on the display."""
         return [tuple(self._cstr(self.mem.u32(CAB_NAMES + k * 12 + 4 * j)) for j in range(3))
                 for k in range(N_CABS)]
 
@@ -278,7 +278,7 @@ class Firmware:
         return self._cabs
 
     def textos_secao9(self):
-        """Textos (completos) que ja existem na secao 9: os unicos aceitos nos rotulos de CAB."""
+        """(Whole) texts that already exist in section 9: the only ones accepted in CAB labels."""
         s9 = next(d for i, _, d in self.mem.secs if i == 9)
         out, ini = set(), 0
         for k, b in enumerate(s9):
@@ -294,16 +294,16 @@ class Firmware:
         return (t.encode("ascii", "replace") + b"\0") in s9
 
 
-# ---------------------------------------------------------------- IR no lugar de um CAB
+# ---------------------------------------------------------------- IR in place of a CAB
 @dataclass
 class TrocaCab:
     caminho: str
     canal: str = "esquerdo"
-    rotulo: list = None                # None = manter o rotulo original do CAB
+    rotulo: list = None                # None = keep the CAB's original label
 
 
 def ajusta_cab(fw, troca, n_cab):
-    """Ajusta o IR aos biquads de um CAB (g3_cab_fit). Devolve o bloco e as curvas."""
+    """Fits the IR to a CAB's biquads (g3_cab_fit). Returns the block and the curves."""
     import g3_cab_fit as cf
     from g3_cab_response import response
     ir = IR(troca.caminho, pontos=1024, canal=troca.canal, cortar_inicio=True)
@@ -329,7 +329,7 @@ def ajusta_cab(fw, troca, n_cab):
                 curva_original=response(cabs[n_cab], cf.GRID, FS)[0].tolist())
 
 
-# ---------------------------------------------------------------- projeto
+# ---------------------------------------------------------------- project
 @dataclass
 class Projeto:
     irs: list = field(default_factory=list)                     # [IR]
@@ -356,20 +356,20 @@ class Projeto:
 
 
 def knobs_para(n_irs, caminho=KNOBS_PADRAO):
-    """Registros de knobs do CabIR com o maximo do knob IR = n_irs - 1 (campo +0x0A)."""
+    """CabIR knob records with the IR knob maximum = n_irs - 1 (field +0x0A)."""
     kn = json.loads(Path(caminho).read_text(encoding="utf-8"))
     r = bytearray(bytes.fromhex(kn[0]["depois"]))
     if r[:3] != b"IR\0":
         raise ValueError("o 1o registro de knobs nao e o IR")
     struct.pack_into("<H", r, 0x0A, n_irs - 1)
-    struct.pack_into("<H", r, 0x0C, 0)                          # padrao = IR 0
+    struct.pack_into("<H", r, 0x0C, 0)                          # default = IR 0
     kn[0]["depois"] = r.hex()
     return kn
 
 
 def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
-    """Gera <saida>/bin_resource_mod.bin. ajustes: {n_cab: resultado de ajusta_cab} ja calculados
-    (os que faltarem sao calculados aqui). Devolve o caminho do .bin."""
+    """Generates <saida>/bin_resource_mod.bin. ajustes: {n_cab: ajusta_cab result} already computed
+    (missing ones are computed here). Returns the path of the .bin."""
     from build_cabir_secao import alteracoes_entrada
     modelo = modelo or Modelo.carregar()
     saida = Path(saida).resolve()

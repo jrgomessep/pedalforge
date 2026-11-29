@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-g3_ir_survey.py - avalia uma pasta de IRs: quanto de cada um cabe num CAB da G3
-(6 biquads ajustados por g3_cab_fit.fit) e quanto se perde.
+g3_ir_survey.py - evaluates a folder of IRs: how much of each fits in a G3 CAB
+(6 biquads fitted by g3_cab_fit.fit) and how much is lost.
 
-Metricas por IR:
-  fs, canais, duracao, t-60dB (tempo ate a energia restante cair 60 dB);
-  erro_cab   : RMS (dB) entre a curva suavizada a 1/6 de oitava e o ajuste
-               (o que o g3_cab_fit ja reporta);
-  detalhe    : RMS (dB) entre a curva FINA (1/48 de oitava) e o ajuste,
-               80 Hz..8 kHz -> detalhe que o CAB nao alcanca (picos/vales estreitos);
-  cauda12    : % da energia depois de 12 ms contados do inicio do som (o que um FIR de ~512 pontos a 44,1 kHz perderia);
-  vale_max   : maior vale estreito (dB abaixo da curva suavizada), 80 Hz..8 kHz.
+Metrics per IR:
+  fs, channels, duration, t-60dB (time until the remaining energy drops 60 dB);
+  erro_cab   : RMS (dB) between the 1/6-octave smoothed curve and the fit
+               (what g3_cab_fit already reports);
+  detalhe    : RMS (dB) between the FINE curve (1/48 octave) and the fit,
+               80 Hz..8 kHz -> detail the CAB can't reach (narrow peaks/notches);
+  cauda12    : % of the energy after 12 ms from the sound onset (what a ~512-tap FIR at 44.1 kHz would lose);
+  vale_max   : deepest narrow notch (dB below the smoothed curve), 80 Hz..8 kHz.
 
-Uso: python g3_ir_survey.py <pasta_irs> [--csv saida.csv] [--png pasta_png] [--top 3]
+Usage: python g3_ir_survey.py <irs_dir> [--csv output.csv] [--png png_dir] [--top 3]
 """
 import argparse
 import csv
@@ -29,7 +29,7 @@ MID = (FINE >= 80) & (FINE <= 8000)
 
 def load(path):
     try:
-        import soundfile as sf                       # le 24 bits e arquivos truncados
+        import soundfile as sf                       # reads 24-bit and truncated files
         x, fs = sf.read(str(path), dtype="float64", always_2d=True)
     except Exception:                                # noqa: BLE001
         fs, x = wavfile.read(path)
@@ -39,7 +39,7 @@ def load(path):
     ch = x.shape[1]
     x = x[:, 0]
     pk = np.max(np.abs(x)) or 1
-    on = int(np.argmax(np.abs(x) > pk * 0.01))      # inicio do som (-40 dB do pico)
+    on = int(np.argmax(np.abs(x) > pk * 0.01))      # sound onset (-40 dB from peak)
     return fs, ch, x[max(0, on - 8):]
 
 

@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-g3_measure.py - mede a resposta do CAB da G3 com sweep exponencial (Farina).
+g3_measure.py - measures the G3 CAB response with an exponential sweep (Farina).
 
-1) Gerar o sweep:
+1) Generate the sweep:
     python g3_measure.py gerar testes/sweep_44k1.wav
-   (44,1 kHz, mono, 24 bits, -12 dBFS, 20 Hz..20 kHz, 10 s,
-    com 1 s de silencio antes e 3 s depois)
+   (44.1 kHz, mono, 24 bits, -12 dBFS, 20 Hz..20 kHz, 10 s,
+    with 1 s of silence before and 3 s after)
 
-2) Tocar o sweep pela G3 e gravar a saida duas vezes, mesmo amp e ajustes:
-    CAB 22 (neutro) e CAB alvo (ex.: 15).
+2) Play the sweep through the G3 and record the output twice, same amp and settings:
+    CAB 22 (neutral) and the target CAB (e.g. 15).
 
-3) Analisar:
+3) Analyze:
     python g3_measure.py analisar <secoes> testes/rec_cab22.wav testes/rec_cab15.wav --cab 15 --png testes/cab15_medido.png
 
-   A resposta medida e |H_cab| / |H_cab22|: o amp, os conversores e a interface
-   se cancelam (desde que o amp esteja no regime linear: Gain no minimo).
-   O grafico compara com a previsao dos biquads a 44,1 kHz e a 48 kHz.
+   The measured response is |H_cab| / |H_cab22|: the amp, the converters and the
+   interface cancel out (as long as the amp is in its linear range: Gain at minimum).
+   The plot compares it with the biquad prediction at 44.1 kHz and 48 kHz.
 """
 import argparse
 import sys
@@ -34,10 +34,10 @@ def sweep(fs=FS):
     t = np.arange(int(T * fs)) / fs
     L = T / np.log(F2 / F1)
     x = np.sin(2 * np.pi * F1 * L * (np.exp(t / L) - 1))
-    n = int(0.05 * fs)                                   # fades de 50 ms
+    n = int(0.05 * fs)                                   # 50 ms fades
     w = np.ones_like(x); w[:n] = np.hanning(2 * n)[:n]; w[-n:] = np.hanning(2 * n)[n:]
     x *= w
-    inv = x[::-1] * np.exp(-t / L)                       # filtro inverso
+    inv = x[::-1] * np.exp(-t / L)                       # inverse filter
     return x, inv
 
 
@@ -46,7 +46,7 @@ def gerar(path):
     x = 10 ** (-12 / 20) * x
     y = np.concatenate([np.zeros(int(PRE * FS)), x, np.zeros(int(POST * FS))])
     path.parent.mkdir(parents=True, exist_ok=True)
-    # 24 bits em int32 (scipy grava PCM de 32 bits); suficiente para o teste
+    # 24 bits in int32 (scipy writes 32-bit PCM); good enough for the test
     wavfile.write(path, FS, (y * (2**31 - 1)).astype(np.int32))
     print(f"sweep: {path} ({len(y)/FS:.1f} s, {FS} Hz, -12 dBFS)")
 
@@ -54,7 +54,7 @@ def gerar(path):
 def ler(path):
     fs, x = wavfile.read(path)
     if x.ndim > 1:
-        x = x[:, np.argmax(np.max(np.abs(x), axis=0))]   # canal com sinal
+        x = x[:, np.argmax(np.max(np.abs(x), axis=0))]   # channel with signal
     x = x.astype(np.float64)
     if np.issubdtype(np.asarray(x).dtype, np.integer):
         pass
@@ -68,7 +68,7 @@ def resposta(rec, freqs):
     _, inv = sweep()
     h = fftconvolve(rec, inv)
     k = int(np.argmax(np.abs(h)))
-    seg = h[max(0, k - 256): k + int(0.2 * FS)]          # 200 ms: descarta harmonicos (vem antes)
+    seg = h[max(0, k - 256): k + int(0.2 * FS)]          # 200 ms: drops harmonics (they come earlier)
     win = np.ones(len(seg)); m = int(0.05 * FS); win[-m:] = np.hanning(2 * m)[m:]
     H = np.fft.rfft(seg * win, 1 << 16)
     f = np.fft.rfftfreq(1 << 16, 1 / FS)
