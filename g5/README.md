@@ -34,6 +34,18 @@ python g5_cab_image.py "<Zoom G5 System v1.20 Updater.exe>" <output_dir> --cab 1
 
 Back up the flash before the first flash.
 
+### Flashing (Zoom's update mode, from the official G5 guide)
+
+1. Close Edit&Share (the update fails if it is open).
+2. G5 with the AC adapter, POWER OFF, USB connected to the PC.
+3. Hold **foot switches 1 and 2** and turn the POWER on: the display shows "Ready for version update!". (This differs from the G3, where you hold both PATCH SELECT buttons and plug in USB.)
+4. Open the updater (the modified `.exe`). MIDI IN and MIDI OUT must show **"ZOOM G3 Series"**. Click Execute and don't unplug USB.
+5. When the display shows "Complete!", turn the POWER off. If it fails, try again on a USB 2.0 port.
+
+- The G5 identifies itself as "ZOOM G3 Series", so the updater may not tell the two pedals apart: **never open a G3 updater or image with a G5 connected, or the reverse.**
+- Check the SYSTEM version first (G5 manual, page 23). This image is SYSTEM 1.20 and assumes the pedal is on SYSTEM 1.10 or later; below 1.10, Zoom requires the PRESET update too, which replaces the presets.
+- Zoom ships presets in a separate updater, so the SYSTEM update should not rewrite them (as on the G3). Back up the patches and the flash anyway.
+
 ## Português
 
 **Estado:** análise estática do firmware 1.20 feita (ainda sem o pedal). Nada foi gravado numa G5.
@@ -65,3 +77,15 @@ python g5_cab_image.py "<Zoom G5 System v1.20 Updater.exe>" <pasta_saida> --cab 
 ```
 
 Faça o backup da flash antes da primeira gravação.
+
+### Gravar (modo de atualização da Zoom, pelo guia oficial da G5)
+
+1. Feche o Edit&Share (a atualização falha se ele estiver aberto).
+2. G5 com a fonte ligada, POWER em OFF, USB conectado ao PC.
+3. Segure os **pedais 1 e 2** e ligue o POWER: o display mostra "Ready for version update!". (É diferente da G3, em que se seguram os dois PATCH SELECT e se conecta o USB.)
+4. Abra o updater (o `.exe` modificado). MIDI IN e MIDI OUT devem mostrar **"ZOOM G3 Series"**. Clique em Execute e não desconecte o USB.
+5. Quando o display mostrar "Complete!", desligue o POWER. Se falhar, tente de novo numa porta USB 2.0.
+
+- A G5 se identifica como "ZOOM G3 Series", então o updater talvez não diferencie as duas pedaleiras: **nunca abra um updater ou imagem da G3 com uma G5 conectada, nem o contrário.**
+- Confira antes a versão SYSTEM (manual da G5, página 23). Esta imagem é o SYSTEM 1.20 e supõe o pedal no SYSTEM 1.10 ou mais; abaixo de 1.10, a Zoom exige também a atualização de PRESET, que substitui os presets.
+- A Zoom distribui os presets num updater separado, então a atualização de SYSTEM não deve regravá-los (como na G3). Mesmo assim, faça o backup dos patches e da flash.
