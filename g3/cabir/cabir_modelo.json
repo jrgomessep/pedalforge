@@ -40,9 +40,9 @@
   ]
  },
  "fontes_sha256": {
-  "cabir_f14.c": "9c3e063efa2c08b466808630baa01c186133022bc7cdaf415bffbec6cc88a801",
-  "ui_stubs.asm": "63d660ed6f7df3d3f1d17e65116617e0d51cefae4ffeeb0abc0386cd5d902172",
-  "cabir_banco2.h": "bec354c99baffa5ef33f481ec70762a0f486cb27bf1f020b553fc99bad9959e4",
+  "cabir_f14.c": "a4db32bd09a72d7044ad9a7d8b5b2f1c63a254ee3353507adf6491c3a7706ae0",
+  "ui_stubs.asm": "5080d4aa80442b506c7a29de5b197c7f71ab4f71aa2cb20fba08d96321440349",
+  "cabir_banco2.h": "11502cfc216420a88e99ae4518f0f1d149e01b4cde44fa46a2780089805ec168",
   "filtros.h": "526273056c909ee131efa495d84208b8bd8aa7539fc7baa029e37ecee0389533"
  }
 }

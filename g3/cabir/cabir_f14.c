@@ -28,14 +28,35 @@
 #include "filtros.h"
 
 #define NMAX        1024
+/* Firmware addresses. The defaults are the G3 (2.10) ones; another firmware passes its own
+ * with -D (g5/cabir_g5.py does this for the G5 1.20). */
+#ifndef FW_SLOT_ATUAL
+#define FW_SLOT_ATUAL 0xC00D7DD8u   /* current slot (B14 + 0x2DC) */
+#endif
+#ifndef FW_KNOBS
+#define FW_KNOBS      0xC00C3728u   /* raw knobs: + slot*44 + 4*k */
+#endif
+#ifndef FW_COEF
+#define FW_COEF       0xC00C87F0u   /* per-slot pointers: + 4*slot */
+#endif
+#ifndef FW_ESTADO
+#define FW_ESTADO     0xC00C8808u   /* + 4*slot */
+#endif
+#ifndef FW_TRABALHO
+#define FW_TRABALHO   0xC00C8820u   /* + 12*slot */
+#endif
+#ifndef FW_BUF_L
+#define FW_BUF_L      0x11F00140u   /* in-place float audio, L then R (+0x20) */
+#endif
+
 #define MAGICO      0xCAB1F70Eu
-#define SLOT_ATUAL  (*(volatile unsigned int *)0xC00D7DD8u)
-#define KNOB(s, k)  (*(volatile int *)(0xC00C3728u + (s) * 44u + 4u * (k)))
-#define COEF(s)     (*(volatile float **)(0xC00C87F0u + 4u * (s)))
-#define ESTADO(s)   (*(unsigned int **)(0xC00C8808u + 4u * (s)))
-#define TRABALHO(s) (*(float **)(0xC00C8820u + 12u * (s)))
-#define BUF_L       ((float *)0x11F00140u)
-#define BUF_R       ((float *)0x11F00160u)
+#define SLOT_ATUAL  (*(volatile unsigned int *)FW_SLOT_ATUAL)
+#define KNOB(s, k)  (*(volatile int *)(FW_KNOBS + (s) * 44u + 4u * (k)))
+#define COEF(s)     (*(volatile float **)(FW_COEF + 4u * (s)))
+#define ESTADO(s)   (*(unsigned int **)(FW_ESTADO + 4u * (s)))
+#define TRABALHO(s) (*(float **)(FW_TRABALHO + 12u * (s)))
+#define BUF_L       ((float *)FW_BUF_L)
+#define BUF_R       ((float *)(FW_BUF_L + 0x20u))
 
 /* state (L1D): [0] magic [1] pos [2] current IR [3] IR valid (1) or not (0) [4] smoothed gain
  *              [5..8] filters: HPF z1 z2, LPF z1 z2 ([9..12] unused)
@@ -186,9 +207,18 @@ void cabir_p24(void)
  * draws the CAB's: text 0xC000BBA0(ctx, s, y + 17, x + 8*line). */
 #define ID_CABIR     9
 #define IDX_IR       2
-#define EH_AMP       ((int (*)(int))0xC00419CCu)
-#define DESENHA_CAB  ((void (*)(void *, int, int, int))0xC000EB58u)
-#define TEXTO        ((void (*)(void *, const char *, int, int))0xC000BBA0u)
+#ifndef FW_EH_AMP
+#define FW_EH_AMP       0xC00419CCu
+#endif
+#ifndef FW_DESENHA_CAB
+#define FW_DESENHA_CAB  0xC000EB58u
+#endif
+#ifndef FW_TEXTO
+#define FW_TEXTO        0xC000BBA0u
+#endif
+#define EH_AMP       ((int (*)(int))FW_EH_AMP)
+#define DESENHA_CAB  ((void (*)(void *, int, int, int))FW_DESENHA_CAB)
+#define TEXTO        ((void (*)(void *, const char *, int, int))FW_TEXTO)
 
 /* UI outside the audio loop: goes into the new section (.cabir_ui), not into Bomber's area */
 #pragma CODE_SECTION(cabir_cond_c, ".cabir_ui")
