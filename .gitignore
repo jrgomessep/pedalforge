@@ -1,0 +1,43 @@
+# --- Material da Zoom: nunca versionar ---
+# updaters, firmware, seções extraídas e imagens geradas
+*.exe
+*.zip
+*.bin
+*.ais
+work/
+g3/work/
+g5/work/
+saida*/
+**/secoes_*/
+
+# dumps da flash (CH341A)
+*.dump
+Dump*/
+dumps/
+
+# --- IRs de terceiros e o que é gerado a partir deles ---
+*.wav
+irs/
+**/cabir/ir_*.h
+
+# --- Saídas geradas pelos scripts ---
+**/cabir/arte_cabir.rle
+**/cabir/f[0-9]*_cabir.json
+**/cabir/f[0-9]*_secao.bin
+**/cabir/*_banco.bin
+analises/
+**/analises/
+relatorio.json
+
+# --- Python / ambiente ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# --- Sistema / editor ---
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

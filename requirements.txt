@@ -1,0 +1,6 @@
+numpy
+scipy
+matplotlib
+pefile
+pillow
+soundfile
