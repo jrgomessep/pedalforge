@@ -222,8 +222,12 @@ class Loader(tk.Tk):
         ttk.Button(base, text="Salvar projeto...", command=self._salva_projeto).pack(side="left", padx=6)
         self.btn_enviar = ttk.Button(base, text="Enviar para a pedaleira...", command=self._enviar)
         self.btn_enviar.pack(side="right")
-        self.btn_gerar = ttk.Button(base, text="Gerar .bin...", command=self._gerar)
+        self.btn_gerar = ttk.Button(base, text="Gerar .bin", command=self._gerar)
         self.btn_gerar.pack(side="right", padx=6)
+        ttk.Button(base, text="Trocar pasta...", command=self._troca_saida).pack(side="right")
+        self.lbl_saida = ttk.Label(base, text="", foreground="#555")
+        self.lbl_saida.pack(side="right", padx=(10, 6))
+        self._mostra_saida()
         self.progresso = ttk.Progressbar(base, mode="indeterminate", length=160)
         self.progresso.pack(side="right", padx=10)
 
@@ -805,16 +809,49 @@ class Loader(tk.Tk):
                 return False
         return True
 
-    def _gerar(self, depois=None):
-        if not self._confere_antes():
-            return
+    def _saida_valida(self, pasta):
+        """None if the folder can be used for the output, otherwise the reason."""
+        if not pasta:
+            return "nenhuma pasta escolhida"
+        p = Path(pasta).resolve()
+        if p == nucleo.HERE.parent or nucleo.HERE.parent in p.parents:
+            return "a pasta fica dentro do projeto stompsmith"
+        if p.exists() and not p.is_dir():
+            return "o caminho não é uma pasta"
+        return None
+
+    def _mostra_saida(self):
+        pasta = self.cfg.get("saida")
+        if pasta and not self._saida_valida(pasta):
+            txt = pasta if len(pasta) <= 45 else "…" + pasta[-44:]
+            self.lbl_saida.configure(text=f"Salvar em: {txt}")
+        else:
+            self.lbl_saida.configure(text="Salvar em: (escolha ao gerar)")
+
+    def _troca_saida(self):
+        """Asks for the output folder; returns it (and saves it) or None if cancelled/invalid."""
         ini = self.cfg.get("saida") or str(Path.home() / "Documents")
         pasta = filedialog.askdirectory(title="Pasta onde salvar o .bin (fora da pasta do stompsmith)",
                                         initialdir=ini, mustexist=False)
         if not pasta:
-            return
+            return None
+        erro = self._saida_valida(pasta)
+        if erro:
+            messagebox.showerror(TITULO, f"Escolha outra pasta: {erro}.")
+            return None
         self.cfg["saida"] = pasta
         salva_config(self.cfg)
+        self._mostra_saida()
+        return pasta
+
+    def _gerar(self, depois=None):
+        if not self._confere_antes():
+            return
+        pasta = self.cfg.get("saida")
+        if self._saida_valida(pasta):
+            pasta = self._troca_saida()
+            if not pasta:
+                return
         fw, projeto, modelo, ajustes = self.fw, self.projeto, self.modelo, dict(self.ajustes)
 
         def fim(r, e):
