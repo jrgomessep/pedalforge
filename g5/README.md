@@ -19,8 +19,16 @@ The G5 is very close to the G3: the same updater program, the same firmware form
 | Per-slot pointers | COEF `0xC00C87F0`, STATE `0xC00C8808`, WORK `0xC00C8820` (6 slots) | COEF `0xC0113998`, STATE `0xC01139C0`, WORK `0xC01139E8` (10 slots) |
 | Raw knobs | `0xC00C3728` + slot·44 | `0xC010BC50` + slot·44 |
 | New-section RAM window | `0xC0108000` (used) | candidate `0xC0190000..0xC0198000` (no references found) |
+| Bomber audio area (CabIR code) | `0xC002CB40..0xC002D380` (2,112 B) | `0xC0037380..0xC0037C20` (2,208 B; no jumps into it from outside) |
+| Effect entries (OnOff) | Z-Organ `0xC008ED08`, Bomber `0xC008C978` | Z-Organ `0xC00C42C0`, Bomber `0xC00C06F0` |
+| UI: "is amp?" / draw CAB name / draw text | `0xC00419CC` / `0xC000EB58` / `0xC000BBA0` | `0xC005C014` / `0xC000E560` / `0xC000BA00` |
+| UI: knob page patch points (CALLP, CMPEQ 9, CALLP) | `0xC004F610` / `0xC004F624` / `0xC004F684` | `0xC006AC90` / `0xC006ACA4` / `0xC006AD04` (same stack frame: ID at `B15[8]`, index at `B15[9]`, so `ui_stubs.asm` works unchanged) |
 
 The Z-Organ audio routine and its knob handlers are instruction-for-instruction identical to the G3's apart from these addresses.
+
+The CabIR knob records follow the same recipe as on the G3 (IR = Z-Organ's "Upper" renamed, HPF, LPF with default 10, Level last); in the 48-byte records the fields move from `+0x0A/+0x0C/+0x0E/+0x14/+0x24` to `+12/+16/+20/+28/+44`.
+
+The display art and the knob-box layout are different on the G5: the G3 image structs (117, with `0x40800001`) do not exist there. The first G5 CabIR can keep Bomber's picture; finding the G5 equivalent is left for later.
 
 Still unknown: the G5 flash chip and its map (where the image goes, the limit before the presets). The image is bigger than the G3's, so the flash is probably bigger than 1 MB.
 
@@ -63,8 +71,16 @@ A G5 é muito parecida com a G3: o mesmo programa de atualização, o mesmo form
 | Ponteiros por slot | COEF `0xC00C87F0`, ESTADO `0xC00C8808`, TRABALHO `0xC00C8820` (6 slots) | COEF `0xC0113998`, ESTADO `0xC01139C0`, TRABALHO `0xC01139E8` (10 slots) |
 | Knobs crus | `0xC00C3728` + slot·44 | `0xC010BC50` + slot·44 |
 | Janela de RAM da seção nova | `0xC0108000` (em uso) | candidata `0xC0190000..0xC0198000` (nenhuma referência encontrada) |
+| Área de áudio do Bomber (código do CabIR) | `0xC002CB40..0xC002D380` (2.112 B) | `0xC0037380..0xC0037C20` (2.208 B; nenhum salto de fora para dentro) |
+| Entradas dos efeitos (OnOff) | Z-Organ `0xC008ED08`, Bomber `0xC008C978` | Z-Organ `0xC00C42C0`, Bomber `0xC00C06F0` |
+| Interface: "é amp?" / desenha nome de CAB / desenha texto | `0xC00419CC` / `0xC000EB58` / `0xC000BBA0` | `0xC005C014` / `0xC000E560` / `0xC000BA00` |
+| Interface: pontos de desvio da página de knobs (CALLP, CMPEQ 9, CALLP) | `0xC004F610` / `0xC004F624` / `0xC004F684` | `0xC006AC90` / `0xC006ACA4` / `0xC006AD04` (mesmo quadro de pilha: ID em `B15[8]`, índice em `B15[9]`, então o `ui_stubs.asm` serve sem mudança) |
 
 A rotina de áudio do Z-Organ e os handlers dos knobs dele são idênticos aos da G3, instrução por instrução, tirando esses endereços.
+
+Os registros de knob do CabIR seguem a mesma receita da G3 (IR = "Upper" do Z-Organ renomeado, HPF, LPF com padrão 10, Level por último); nos registros de 48 bytes os campos passam de `+0x0A/+0x0C/+0x0E/+0x14/+0x24` para `+12/+16/+20/+28/+44`.
+
+A arte do display e a posição das caixas dos knobs são diferentes na G5: as estruturas de imagem da G3 (117, com `0x40800001`) não existem lá. O primeiro CabIR da G5 pode manter o desenho do Bomber; achar o equivalente da G5 fica para depois.
 
 Ainda não se sabe: o chip de flash da G5 e o mapa dela (onde a imagem é gravada, o limite antes dos presets). A imagem é maior que a da G3, então a flash provavelmente tem mais de 1 MB.
 
