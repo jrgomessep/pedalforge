@@ -34,14 +34,16 @@ The display art and the knob-box layout are different on the G5: the G3 image st
 
 `cabir_g5.py` compiles the G3's CabIR source (`g3/cabir/cabir_f14.c`, whose addresses are `FW_*` macros) with the G5 addresses and writes `cabir_modelo_g5.json`, in the same format as the G3 model. The audio code (1,792 B) fits in Bomber's area with 416 B to spare, and the self-test passes. Compared with the G3 build, the only differences are the address constants (checked in the disassembly). The new-section size limit (10,952 B, the G3 value) is provisional until the G5 flash map is known.
 
+`g5_imagem.py --cabir projeto.json` puts CabIR in place of Bomber with the IRs of a G3 loader project: the audio code in Bomber's area, Bomber's entry set up like Z-Organ (OnOff, descriptor, the 4 knobs IR/HPF/LPF/Level) and the 3 UI patches, the same as on the G3 minus the display art. The image grows (new AIS section at `0xC0190000`), so a flashable updater is only written with `--inicio-flash` and `--fim-flash` (the image is zero-padded to end exactly there, as the G3 needed); without them only the `.bin` and the report are written. Those two values come from the first flash dump.
+
 Still unknown: the G5 flash chip and its map (where the image goes, the limit before the presets). The image is bigger than the G3's, so the flash is probably bigger than 1 MB.
 
 ### First test: IR in place of a CAB (data only)
 
-`g5_cab_image.py` builds an image with replaced CAB blocks and, optionally, labels made of texts that already exist in the firmware. The image keeps the original size and no code changes, so it does not depend on the flash layout. Blocks fitted for the G3 (`g3/g3_cab_fit.py` or the loader) work unchanged.
+`g5_imagem.py` builds an image with replaced CAB blocks and, optionally, labels made of texts that already exist in the firmware. The image keeps the original size and no code changes, so it does not depend on the flash layout. Blocks fitted for the G3 (`g3/g3_cab_fit.py` or the loader) work unchanged.
 
 ```sh
-python g5_cab_image.py "<Zoom G5 System v1.20 Updater.exe>" <output_dir> --cab 15=cab.json [--rotulo 15=L1/L2/L3]
+python g5_imagem.py "<Zoom G5 System v1.20 Updater.exe>" <output_dir> --cab 15=cab.json [--rotulo 15=L1/L2/L3]
 ```
 
 Back up the flash before the first flash.
@@ -90,14 +92,16 @@ A arte do display e a posição das caixas dos knobs são diferentes na G5: as e
 
 O `cabir_g5.py` compila o código do CabIR da G3 (`g3/cabir/cabir_f14.c`, cujos endereços são macros `FW_*`) com os endereços da G5 e grava o `cabir_modelo_g5.json`, no mesmo formato do modelo da G3. O código de áudio (1.792 B) cabe na área do Bomber com 416 B de folga, e o autoteste passa. Comparado com a compilação da G3, as únicas diferenças são as constantes de endereço (conferidas no disassembly). O limite de tamanho da seção nova (10.952 B, o valor da G3) é provisório até conhecermos o mapa da flash da G5.
 
+O `g5_imagem.py --cabir projeto.json` coloca o CabIR no lugar do Bomber com os IRs de um projeto do loader da G3: o código de áudio na área do Bomber, a entrada do Bomber configurada como a do Z-Organ (OnOff, descritor, os 4 knobs IR/HPF/LPF/Level) e os 3 desvios de interface, como na G3, menos a arte do display. A imagem cresce (seção AIS nova em `0xC0190000`), então o updater pronto para gravar só é gerado com `--inicio-flash` e `--fim-flash` (a imagem é completada com zeros para terminar exatamente ali, como a G3 exigia); sem eles, saem só o `.bin` e o relatório. Esses dois valores vêm do primeiro dump da flash.
+
 Ainda não se sabe: o chip de flash da G5 e o mapa dela (onde a imagem é gravada, o limite antes dos presets). A imagem é maior que a da G3, então a flash provavelmente tem mais de 1 MB.
 
 ### Primeiro teste: IR no lugar de um CAB (só dados)
 
-O `g5_cab_image.py` monta uma imagem com blocos de CAB trocados e, se quiser, rótulos feitos de textos que já existem no firmware. A imagem fica do mesmo tamanho da original e nenhum código muda, então ela não depende do mapa da flash. Blocos ajustados para a G3 (`g3/g3_cab_fit.py` ou o loader) servem sem mudança.
+O `g5_imagem.py` monta uma imagem com blocos de CAB trocados e, se quiser, rótulos feitos de textos que já existem no firmware. A imagem fica do mesmo tamanho da original e nenhum código muda, então ela não depende do mapa da flash. Blocos ajustados para a G3 (`g3/g3_cab_fit.py` ou o loader) servem sem mudança.
 
 ```sh
-python g5_cab_image.py "<Zoom G5 System v1.20 Updater.exe>" <pasta_saida> --cab 15=cab.json [--rotulo 15=L1/L2/L3]
+python g5_imagem.py "<Zoom G5 System v1.20 Updater.exe>" <pasta_saida> --cab 15=cab.json [--rotulo 15=L1/L2/L3]
 ```
 
 Faça o backup da flash antes da primeira gravação.
