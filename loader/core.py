@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-#!/usr/bin/env python3
 """
 core.py - headless core of the Zoom G3/G5 IR loader.
 
