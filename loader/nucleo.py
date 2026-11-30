@@ -43,7 +43,7 @@ KNOBS_PADRAO = RAIZ / "g3" / "cabir" / "f14_knobs.json"         # G3 knob record
 PONTOS = (256, 512, 768, 1024)
 CANAIS = ("esquerdo", "direito", "media")
 FS = 44100
-ARTE_ESTIMADA = 456                    # size of the art generated from G3 2.10 (checked when generating)
+ARTE_ESTIMADA = 396                    # size of the art generated from G3 2.10 (checked when generating)
 LINHA_MAX = 9                          # characters per name line on the display (bank maximum)
 LIMITES = (9, 5, 9)                    # per line: the 2nd one past 5-6 spills into the neighboring element (pedal, 29/11)
 N_CABS = 22                            # CABs 0..21 (22 is the neutral one)
@@ -235,7 +235,8 @@ def processa(ir):
 
 # ---------------------------------------------------------------- firmware
 def arte_estimada(pedal):
-    """Display art size before the updater is read (only the G3 gets art)."""
+    """Display art size in the new section before the updater is read (G3 only; the G5's
+    art goes over Bomber's)."""
     return ARTE_ESTIMADA if pedal.arte else 0
 
 
@@ -274,11 +275,12 @@ class Firmware:
         return self._modelo
 
     def arte(self):
-        """CabIR display art (G3); b"" on the G5, which keeps Bomber's picture."""
+        """CabIR display art that goes in the new section (G3); b"" on the G5, where
+        g5_imagem.py writes it over Bomber's art instead."""
         if self._arte is None:
             if self.pedal.arte:
                 from make_art import gera_arte
-                self._arte = gera_arte(self.mem)[0]
+                self._arte = gera_arte(self.mem, self.pedal.arte_zorgan)[0]
             else:
                 self._arte = b""
         return self._arte

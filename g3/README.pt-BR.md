@@ -69,7 +69,7 @@ python g3_rebuild_image.py "<updater.exe>" saida_f14 \
 
 O máximo do knob IR é o campo `+0x0A` do registro "IR" em `cabir/f14_knobs.json`, e tem de ser igual ao número de IRs menos 1.
 
-Com os mesmos 5 IRs da versão gravada, esses passos reproduzem a imagem byte a byte (SHA-256 `6b42b946…44c6`).
+Com os mesmos 5 IRs da versão gravada, esses passos reproduziam a imagem byte a byte (SHA-256 `6b42b946…44c6`) enquanto a arte ainda tinha os dois alto-falantes e o footswitch; a arte atual (só "CabIR" no painel, 396 B) muda apenas os bytes da arte.
 
 ## Gravar
 

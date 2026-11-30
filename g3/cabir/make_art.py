@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-make_art.py - CabIR art for the G3 display (128x64, 1 bit), made from
-the former Z-Organ art (Zoom RLE at 0xC0081C80; pointer at 0xC0067A50,
-image struct with the knob boxes at x=31/54/77, y=11; DIARIO 28/11).
+make_art.py - CabIR display art (128x64, 1 bit), made from the Z-Organ art
+(Zoom RLE; G3 2.10 at 0xC0081C80, G5 1.20 at 0xC00AFD00, whose art also draws the
+knobs; image struct with the knob boxes at x=31/54/77, y=11; DIARIO 28/11).
 
 - labels on the black strip: "IR  HPF  LPF" (3x5 font from ZoomMultistompZDL, MIT)
-- white panel: "CabIR" (5x7 scaled 2x) + 2 speakers and the footswitch
+- white panel: "CabIR" (5x7 scaled 2x), nothing below it
 
 Outputs: cabir/arte_cabir.rle (Zoom RLE), analises/arte_cabir.png (6x preview)
 Usage: python cabir/make_art.py
@@ -25,7 +25,7 @@ from g3_map_effects import Mem                                         # noqa: E
 
 SECOES = Path(os.environ.get("G3_SECOES",
                            Path(__file__).resolve().parent.parent / "work" / "secoes_2.10"))
-ARTE_ZORGAN = 0xC0081C80
+ARTE_ZORGAN = 0xC0081C80                      # G3 2.10 (the G5 1.20 has it at 0xC00AFD00)
 
 F35 = {  # 3x5 (same as ZoomMultistompZDL's Canvas)
     "I": ["111", "010", "010", "010", "111"], "R": ["110", "101", "110", "101", "101"],
@@ -56,17 +56,9 @@ def largura(s, fonte, esc=1, esp=1):
     return sum(len(fonte[c][0]) * esc for c in s) + esp * esc * (len(s) - 1)
 
 
-def circulo(p, cx, cy, r, cor, cheio=False):
-    for y in range(cy - r - 1, cy + r + 2):
-        for x in range(cx - r - 1, cx + r + 2):
-            d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
-            if (d <= r + 0.5) if cheio else (abs(d - r) < 0.6):
-                p[y, x] = cor
-
-
-def gera_arte(m):
-    """CabIR art from the Z-Organ art in firmware m (Mem). Returns (rle, pixels)."""
-    raw, _ = decode(m.raw(ARTE_ZORGAN, 800))
+def gera_arte(m, origem=ARTE_ZORGAN):
+    """CabIR art from the Z-Organ art at origem in firmware m (Mem). Returns (rle, pixels)."""
+    raw, _ = decode(m.raw(origem, 1200))
     p = raw_to_pixels(raw).copy()                 # 1 = ink (black)
 
     # black strip: erase "UPPER LOWER DRY" and write the labels centered in the boxes
@@ -81,11 +73,6 @@ def gera_arte(m):
         p[54:62, x] = p[54:62, 46]
     w = largura("CabIR", F57, esc=2)
     texto(p, "CabIR", 64 - w // 2, 31, F57, 1, esc=2)
-    for cx in (42, 86):                           # speakers
-        circulo(p, cx, 51, 5, 1)
-        circulo(p, cx, 51, 2, 1, cheio=True)
-    circulo(p, 64, 51, 5, 1)                      # footswitch
-    circulo(p, 64, 51, 3, 1, cheio=True)
 
     rle = encode(pixels_to_raw(p))
     raw2, _ = decode(rle)

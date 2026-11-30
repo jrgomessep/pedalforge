@@ -69,7 +69,7 @@ python g3_rebuild_image.py "<updater.exe>" saida_f14 \
 
 The IR knob maximum is the `+0x0A` field of the "IR" record in `cabir/f14_knobs.json`, and it must equal the number of IRs minus 1.
 
-With the same 5 IRs as the flashed version, these steps reproduce the image byte for byte (SHA-256 `6b42b946…44c6`).
+With the same 5 IRs as the flashed version, these steps reproduced the image byte for byte (SHA-256 `6b42b946…44c6`) while the art still had the two speakers and the footswitch; the current art (only "CabIR" in the panel, 396 B) changes only the art bytes.
 
 ## Flashing
 

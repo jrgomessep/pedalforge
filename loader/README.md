@@ -16,7 +16,7 @@ There is one loader for both pedals. It recognizes the pedal from the official u
 | CabIR | in place of **Bomber**, knobs IR/HPF/LPF/Level | the same |
 | New section | 10,952 B (flash limit `0xF3000`) | 30,068 B (the free RAM window; image ends at flash `0x136000`) |
 | IRs of 1024 taps | 4 (+1 of 512) | **14** |
-| Display | its own CabIR art | keeps Bomber's picture; IR names show on the knob |
+| Display | CabIR art (in the new section) | CabIR art with the knobs (over Bomber's art, costs no section space); IR names show on the knob |
 | Update mode | POWER OFF, hold both PATCH SELECT (▼ ▲), plug in USB | POWER OFF, USB connected, hold foot switches **1 and 2**, POWER on |
 
 Both have been flashed and **tested on a real pedal** (G3 and G5, 2026-11-29).

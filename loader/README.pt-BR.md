@@ -16,7 +16,7 @@ A janela está em português e em inglês: escolha em **Idioma**, no canto de ci
 | CabIR | no lugar do **Bomber**, knobs IR/HPF/LPF/Level | igual |
 | Seção nova | 10.952 B (limite da flash `0xF3000`) | 30.068 B (a janela de RAM livre; a imagem termina na flash em `0x136000`) |
 | IRs de 1024 pontos | 4 (+1 de 512) | **14** |
-| Display | arte própria do CabIR | mantém o desenho do Bomber; os nomes dos IRs aparecem no knob |
+| Display | arte do CabIR (na seção nova) | arte do CabIR com os knobs (por cima da arte do Bomber, sem ocupar a seção); os nomes dos IRs aparecem no knob |
 | Modo de atualização | POWER em OFF, segurar os dois PATCH SELECT (▼ ▲), conectar o USB | POWER em OFF, USB conectado, segurar os pedais **1 e 2**, ligar o POWER |
 
 As duas foram gravadas e **testadas num pedal real** (G3 e G5, 29/11/2026).

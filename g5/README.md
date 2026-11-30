@@ -4,7 +4,7 @@
 
 ## English
 
-**Status:** static analysis of firmware 1.20 done and a 2 MB flash backup taken. Phase 1 (CAB 15 = Marshall G12 fit, same-size image) flashed and working on the pedal (29/11/2026). Phase 2 (image grown to flash `0x136000`, zeros only) flashed and working. Phase 3 (CabIR with 2 IRs in place of Bomber) flashed and working. Phase 4 (CabIR with a full bank of 14 IRs of 1024 points) flashed and working; the IR names show correctly on the G5 display.
+**Status:** static analysis of firmware 1.20 done and a 2 MB flash backup taken. Phase 1 (CAB 15 = Marshall G12 fit, same-size image) flashed and working on the pedal (29/11/2026). Phase 2 (image grown to flash `0x136000`, zeros only) flashed and working. Phase 3 (CabIR with 2 IRs in place of Bomber) flashed and working. Phase 4 (CabIR with a full bank of 14 IRs of 1024 points) flashed and working; the IR names show correctly on the G5 display. CabIR's own display art (over Bomber's) flashed and showing correctly.
 
 The G5 is very close to the G3: the same updater program, the same firmware format (an AIS stream in the updater's "BIN" resource, 1,088,128 B) and the same DSP memory map. The code was recompiled, so the addresses change.
 
@@ -32,7 +32,7 @@ The Z-Organ audio routine and its knob handlers are instruction-for-instruction 
 
 The CabIR knob records follow the same recipe as on the G3 (IR = Z-Organ's "Upper" renamed, HPF, LPF with default 10, Level last); in the 48-byte records the fields move from `+0x0A/+0x0C/+0x0E/+0x14/+0x24` to `+12/+16/+20/+28/+44`.
 
-The display art and the knob-box layout are different on the G5: the G3 image structs (117, with `0x40800001`) do not exist there. The first G5 CabIR can keep Bomber's picture; finding the G5 equivalent is left for later.
+The display art works as on the G3, with the image struct's fields widened to 32 bits: 151 structs of 212 B (`ID, 1, 0, 128, 64, art, x, y, number of boxes, (knob, x, y, font)…`; the G3 packs `1, 128, 64` into `0x40800001`). Z-Organ's struct is at `0xC008887C` and its art at `0xC00AFD00` (the G5 art also draws the knobs); Bomber's struct is at `0xC00886D4` and its art at `0xC00B91E8` (536 B slot, a single reference). CabIR's art is made from Z-Organ's by `g3/cabir/make_art.py` (532 B) and written over Bomber's, so it costs the new section nothing; Bomber's struct gets Z-Organ's knob boxes, as on the G3.
 
 ### Flash map (2 MB dump)
 
@@ -56,7 +56,7 @@ A grown image is zero-padded to end at **`0x136000`**, a 4 KB sector start (on t
 
 `cabir_g5.py` compiles the G3's CabIR source (`g3/cabir/cabir_f14.c`, whose addresses are `FW_*` macros) with the G5 addresses and writes `cabir_modelo_g5.json`, in the same format as the G3 model. The audio code (1,792 B) fits in Bomber's area with 416 B to spare, and the self-test passes. Compared with the G3 build, the only differences are the address constants (checked in the disassembly). The new section is 30,068 B: room for **14 IRs of 1024 points** (the G3 fits 5).
 
-`g5_imagem.py --cabir projeto.json` puts CabIR in place of Bomber with the IRs of a G3 loader project: the audio code in Bomber's area, Bomber's entry set up like Z-Organ (OnOff, descriptor, the 4 knobs IR/HPF/LPF/Level) and the 3 UI patches, the same as on the G3 minus the display art. The image grows (new AIS section at `0xC0190000`) and ends at flash `0x136000` (`--fim-flash` changes it).
+`g5_imagem.py --cabir projeto.json` puts CabIR in place of Bomber with the IRs of a G3 loader project: the audio code in Bomber's area, Bomber's entry set up like Z-Organ (OnOff, descriptor, the 4 knobs IR/HPF/LPF/Level) and the 3 UI patches, the same as on the G3; the display art goes over Bomber's (`--sem-arte` keeps Bomber's picture). The image grows (new AIS section at `0xC0190000`) and ends at flash `0x136000` (`--fim-flash` changes it).
 
 `g5_imagem.py --secao-zeros` builds the growth test: the same new section, all zeros, with no CabIR. It proves that a bigger image flashes on the G5 before any new code runs.
 
@@ -84,7 +84,7 @@ Back up the flash before the first flash.
 
 ## Português
 
-**Estado:** análise estática do firmware 1.20 feita e backup de 2 MB da flash tirado. Fase 1 (CAB 15 = ajuste do Marshall G12, imagem do mesmo tamanho) gravada e funcionando no pedal (29/11/2026). Fase 2 (imagem aumentada até `0x136000` na flash, só zeros) gravada e funcionando. Fase 3 (CabIR com 2 IRs no lugar do Bomber) gravada e funcionando. Fase 4 (CabIR com o banco cheio, 14 IRs de 1024 pontos) gravada e funcionando; os nomes dos IRs aparecem certos no display da G5.
+**Estado:** análise estática do firmware 1.20 feita e backup de 2 MB da flash tirado. Fase 1 (CAB 15 = ajuste do Marshall G12, imagem do mesmo tamanho) gravada e funcionando no pedal (29/11/2026). Fase 2 (imagem aumentada até `0x136000` na flash, só zeros) gravada e funcionando. Fase 3 (CabIR com 2 IRs no lugar do Bomber) gravada e funcionando. Fase 4 (CabIR com o banco cheio, 14 IRs de 1024 pontos) gravada e funcionando; os nomes dos IRs aparecem certos no display da G5. A arte própria do CabIR (por cima da do Bomber) foi gravada e aparece certa.
 
 A G5 é muito parecida com a G3: o mesmo programa de atualização, o mesmo formato de firmware (stream AIS no recurso "BIN" do updater, 1.088.128 B) e o mesmo mapa de memória do DSP. O código foi recompilado, então os endereços mudam.
 
@@ -112,7 +112,7 @@ A rotina de áudio do Z-Organ e os handlers dos knobs dele são idênticos aos d
 
 Os registros de knob do CabIR seguem a mesma receita da G3 (IR = "Upper" do Z-Organ renomeado, HPF, LPF com padrão 10, Level por último); nos registros de 48 bytes os campos passam de `+0x0A/+0x0C/+0x0E/+0x14/+0x24` para `+12/+16/+20/+28/+44`.
 
-A arte do display e a posição das caixas dos knobs são diferentes na G5: as estruturas de imagem da G3 (117, com `0x40800001`) não existem lá. O primeiro CabIR da G5 pode manter o desenho do Bomber; achar o equivalente da G5 fica para depois.
+A arte do display funciona como na G3, com os campos da estrutura de imagem alargados para 32 bits: 151 estruturas de 212 B (`ID, 1, 0, 128, 64, arte, x, y, número de caixas, (knob, x, y, fonte)…`; a G3 junta `1, 128, 64` em `0x40800001`). A estrutura do Z-Organ fica em `0xC008887C` e a arte em `0xC00AFD00` (na G5 a arte também desenha os knobs); a do Bomber fica em `0xC00886D4` e a arte em `0xC00B91E8` (espaço de 536 B, uma única referência). A arte do CabIR é feita a partir da do Z-Organ pelo `g3/cabir/make_art.py` (532 B) e gravada por cima da do Bomber, então não ocupa a seção nova; a estrutura do Bomber recebe as caixas dos knobs do Z-Organ, como na G3.
 
 ### Mapa da flash (dump de 2 MB)
 
@@ -136,7 +136,7 @@ O `g5_confere_dump.py <dump> <bin_resource_mod.bin> [<backup>]` confere um dump 
 
 O `cabir_g5.py` compila o código do CabIR da G3 (`g3/cabir/cabir_f14.c`, cujos endereços são macros `FW_*`) com os endereços da G5 e grava o `cabir_modelo_g5.json`, no mesmo formato do modelo da G3. O código de áudio (1.792 B) cabe na área do Bomber com 416 B de folga, e o autoteste passa. Comparado com a compilação da G3, as únicas diferenças são as constantes de endereço (conferidas no disassembly). A seção nova tem 30.068 B: cabem **14 IRs de 1024 pontos** (na G3 cabem 5).
 
-O `g5_imagem.py --cabir projeto.json` coloca o CabIR no lugar do Bomber com os IRs de um projeto do loader da G3: o código de áudio na área do Bomber, a entrada do Bomber configurada como a do Z-Organ (OnOff, descritor, os 4 knobs IR/HPF/LPF/Level) e os 3 desvios de interface, como na G3, menos a arte do display. A imagem cresce (seção AIS nova em `0xC0190000`) e termina na flash em `0x136000` (o `--fim-flash` muda isso).
+O `g5_imagem.py --cabir projeto.json` coloca o CabIR no lugar do Bomber com os IRs de um projeto do loader da G3: o código de áudio na área do Bomber, a entrada do Bomber configurada como a do Z-Organ (OnOff, descritor, os 4 knobs IR/HPF/LPF/Level) e os 3 desvios de interface, como na G3; a arte do display vai por cima da do Bomber (`--sem-arte` mantém o desenho do Bomber). A imagem cresce (seção AIS nova em `0xC0190000`) e termina na flash em `0x136000` (o `--fim-flash` muda isso).
 
 O `g5_imagem.py --secao-zeros` monta o teste de crescimento: a mesma seção nova, só com zeros, sem CabIR. Ele prova que uma imagem maior grava na G5 antes de rodar qualquer código novo.
 

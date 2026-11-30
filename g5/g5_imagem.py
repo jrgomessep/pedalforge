@@ -10,8 +10,10 @@ Two kinds of change, alone or together:
   --cabir projeto.json                     CabIR in place of Bomber (ID 9), with the IRs of
       a G3 loader project (only its "irs" list is used). Uses the precompiled
       g5/cabir_modelo_g5.json: audio code in Bomber's area, a new AIS section at
-      0xC0190000 with the UI code, filters, IR bank and names. The display keeps Bomber's
-      picture (the G3 art/image struct has no counterpart on the G5 yet).
+      0xC0190000 with the UI code, filters, IR bank and names. The display art is made
+      from Z-Organ's (g3/cabir/make_art.py) and written over Bomber's art (it fits, so it
+      costs the section nothing); Bomber's image struct gets Z-Organ's knob boxes, as on
+      the G3. --sem-arte keeps Bomber's picture.
 
   --secao-zeros                            growth test without CabIR: the same new
       section, all zeros (loaded into free RAM nobody reads). Proves that an image bigger
@@ -49,6 +51,7 @@ import atualizar as up                         # noqa: E402  (PE helpers)
 import nucleo                                  # noqa: E402  (IR processing, Modelo, Projeto)
 import pedais                                  # noqa: E402
 from g3_map_effects import Mem                 # noqa: E402
+from make_art import gera_arte                 # noqa: E402
 
 G5 = pedais.G5
 EXE_SHA, BIN_SHA = G5.exe_sha, G5.bin_sha
@@ -64,6 +67,9 @@ FLASH_IMAGEM = G5.flash_imagem                 # 0x25000: where the bootloader w
 FLASH_FIM = G5.flash_fim                       # 0x136000: default end of a grown image (4 KB sector start)
 FLASH_LIMITE = G5.flash_limite                 # 0x1CF000: keeps 4 KB free before the presets at 0x1D0000
 UI = ((0xC006AC90, "cabir_cond", 0xC005C014), (0xC006AD04, "cabir_desenha", 0xC000E560))
+IMG_TAM = 212                                  # image struct: ID, 1, 0, 128, 64, art, x, y, n boxes, (knob, x, y, font)...
+IMG_ZORGAN, IMG_ALVO = 0xC008887C, 0xC00886D4  # the G3 layout with each field widened to 32 bits
+ARTE_ALVO, ARTE_ALVO_TAM = 0xC00B91E8, 536     # Bomber's art (529 B RLE + zeros; Bomber's OnOff record follows)
 UI_CMPEQ = (0xC006ACA4, bytes.fromhex("5a2a0100"), bytes.fromhex("5aa30400"))   # CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0
 MODELO = G5.modelo
 AIS_SECTION_LOAD, AIS_JUMP_CLOSE = 0x58535901, 0x58535906
@@ -112,6 +118,7 @@ def main():
     ap.add_argument("--rotulo", action="append", default=[], help="N=L1/L2/L3")
     ap.add_argument("--cabir", type=Path, help="projeto do loader (.json) com os IRs do CabIR")
     ap.add_argument("--nome", default="CabIR")
+    ap.add_argument("--sem-arte", action="store_true", help="CabIR mantem o desenho do Bomber")
     ap.add_argument("--secao-zeros", action="store_true",
                     help="teste de crescimento: secao nova so com zeros, sem CabIR")
     ap.add_argument("--fim-flash", type=lambda s: int(s, 0), default=FLASH_FIM,
@@ -247,6 +254,24 @@ def main():
             novo = (velho & ~(0x1FFFFF << 7)) | ((((sym[s] - (addr & ~31)) >> 2) & 0x1FFFFF) << 7)
             patch(addr, struct.pack("<I", novo), f"UI: CALLP {velho_alvo:#x} -> {s}")
         patch(UI_CMPEQ[0], UI_CMPEQ[2], "UI: CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0", old=UI_CMPEQ[1])
+        if not a.sem_arte:
+            zi, ai = mem.raw(IMG_ZORGAN, IMG_TAM), mem.raw(IMG_ALVO, IMG_TAM)
+            cab = struct.pack("<4I", 1, 0, 128, 64)
+            if (struct.unpack_from("<I", zi, 0)[0] != ID_ZORGAN or struct.unpack_from("<I", ai, 0)[0] != ID_ALVO
+                    or zi[4:20] != cab or ai[4:20] != cab or struct.unpack_from("<I", ai, 20)[0] != ARTE_ALVO
+                    or struct.unpack_from("<I", zi, 20)[0] != G5.arte_zorgan):
+                sys.exit("estruturas de imagem do Z-Organ/Bomber nao conferem")
+            if struct.unpack_from("<I", zi, 32)[0] != 3 or struct.unpack_from("<I", ai, 32)[0] != 3:
+                sys.exit("estrutura de imagem com numero de caixas diferente de 3")
+            if sum(d.count(struct.pack("<I", ARTE_ALVO)) for _, _, d in mem.secs) != 1:
+                sys.exit("a arte do Bomber tem outras referencias")
+            arte, _ = gera_arte(mem, G5.arte_zorgan)
+            if len(arte) > ARTE_ALVO_TAM or mem.raw(ARTE_ALVO + ARTE_ALVO_TAM, 6) != b"OnOff\0":
+                sys.exit(f"arte do CabIR com {len(arte)} B nao cabe no lugar da do Bomber ({ARTE_ALVO_TAM} B)")
+            patch(ARTE_ALVO, arte, f"arte do CabIR ({len(arte)} B) no lugar da do Bomber")
+            ni = bytearray(zi[4:])
+            struct.pack_into("<I", ni, 16, ARTE_ALVO)
+            patch(IMG_ALVO + 4, bytes(ni), "Bomber: estrutura de imagem = a do Z-Organ (caixas), arte -> a do CabIR")
 
     mod = bytes(mod)
     m2 = Mem.from_ais(mod)

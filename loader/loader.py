@@ -4,7 +4,7 @@ loader.py - windowed IR loader for the Zoom G3 (firmware 2.10) and G5 (firmware 
 
   - pick the official updater (downloaded from Zoom's website); the pedal is recognized
     from it (pedais.py) and everything else follows: CabIR model and IR limit (G3: 5 IRs
-    of 1024 points with display art; G5: 14, keeping Bomber's picture), CAB names,
+    of 1024 points; G5: 14), CAB names,
     flash map and the update-mode instructions;
   - CabIR: add IRs (.wav from any folder), set order, 3-line name,
     taps (256/512/768/1024), channel, normalization and leading-silence trim;

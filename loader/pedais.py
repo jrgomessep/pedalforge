@@ -3,11 +3,11 @@
 pedais.py - the pedals the loader supports, recognized by the official updater's SHA-256.
 
 Each profile holds what differs between the pedals: the precompiled CabIR model, the
-firmware addresses the loader reads (CAB blocks and labels), whether CabIR gets its own
-display art, the flash map, the script that builds the image and how to enter update mode.
+firmware addresses the loader reads (CAB blocks and labels), where CabIR's display art
+comes from and where it goes, the flash map, the script that builds the image and how to enter update mode.
 
-    G3 (G3v2/G3X System 2.10): CabIR up to 5 IRs, own display art; image up to 0xF3000.
-    G5 (System 1.20): CabIR up to 14 IRs, keeps Bomber's picture; image ends at 0x136000.
+    G3 (G3v2/G3X System 2.10): CabIR up to 5 IRs, its art in the new section; image up to 0xF3000.
+    G5 (System 1.20): CabIR up to 14 IRs, its art over Bomber's; image ends at 0x136000.
 
 The G5 shows up as "ZOOM G3 Series" in the updater, so the updater cannot tell the two
 pedals apart: the loader always says which pedal the image is for.
@@ -33,7 +33,9 @@ class Pedal:
     cab_blocos: int            # .cinit source: 23 pointers to the CAB blocks (55 floats)
     cab_nomes: int             # .cinit source: 3 text pointers per CAB
     secao_textos: int          # AIS section with the CAB texts (labels may only use these)
-    arte: bool                 # CabIR gets its own display art (G3 only)
+    arte_zorgan: int           # Z-Organ's display art (Zoom RLE), the base of CabIR's
+    arte: bool                 # CabIR's art goes in the new section (G3); on the G5 g5_imagem.py
+                               # writes it over Bomber's art and costs the section nothing
     flash_imagem: int          # where the bootloader writes the image
     flash_fim: int             # a grown image is zero-padded to end exactly here
     flash_limite: int          # an image never goes past this (free sector before the presets)
@@ -60,7 +62,7 @@ G3 = Pedal(
     exe_sha="b78706aff25de25ee101c372bd669f288e394816191389d35b555c6defda04eb",
     bin_sha="1f6da8f8d7fead8f9f32062b283e3e482e1f6afb278106c8764b9ec2b54839e3",
     modelo=RAIZ / "g3" / "cabir" / "cabir_modelo.json",
-    cab_blocos=0xC00CF2A8, cab_nomes=0xC00D47D8, secao_textos=9, arte=True,
+    cab_blocos=0xC00CF2A8, cab_nomes=0xC00D47D8, secao_textos=9, arte_zorgan=0xC0081C80, arte=True,
     flash_imagem=0x25000, flash_fim=0xF3000, flash_limite=0xF3000, flash_presets=0xF4000,
     montador=RAIZ / "g3" / "g3_rebuild_image.py")
 
@@ -69,7 +71,7 @@ G5 = Pedal(
     exe_sha="bd43552be26a226d3fa4c3a906de5ef102b013538645d258688dd4862e48f791",
     bin_sha="c5b1b2c77b12bfbe9a8e2ec2ad698d964bcebf26f19fd804fff7fb0318503162",
     modelo=RAIZ / "g5" / "cabir_modelo_g5.json",
-    cab_blocos=0xC011B740, cab_nomes=0xC0121948, secao_textos=7, arte=False,
+    cab_blocos=0xC011B740, cab_nomes=0xC0121948, secao_textos=7, arte_zorgan=0xC00AFD00, arte=False,
     flash_imagem=0x25000, flash_fim=0x136000, flash_limite=0x1CF000, flash_presets=0x1D0000,
     montador=RAIZ / "g5" / "g5_imagem.py")
 
