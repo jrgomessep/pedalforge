@@ -68,7 +68,7 @@ A grown image is zero-padded to end at **`0x136000`**, a 4 KB sector start (on t
 python g5_imagem.py "<Zoom G5 System v1.20 Updater.exe>" <output_dir> --cab 15=cab.json [--rotulo 15=L1/L2/L3]
 ```
 
-Back up the flash before the first flash.
+Back up the flash before the first flash: [`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.md) (CN5 wiring, with photos).
 
 ### Analysis tools
 
@@ -162,7 +162,7 @@ O `g5_imagem.py` monta uma imagem com blocos de CAB trocados e, se quiser, rótu
 python g5_imagem.py "<Zoom G5 System v1.20 Updater.exe>" <pasta_saida> --cab 15=cab.json [--rotulo 15=L1/L2/L3]
 ```
 
-Faça o backup da flash antes da primeira gravação.
+Faça o backup da flash antes da primeira gravação: [`docs/hardware/backup-flash.pt-BR.md`](docs/hardware/backup-flash.pt-BR.md) (ligação pelo CN5, com fotos).
 
 ### Ferramentas de análise
 

@@ -44,6 +44,16 @@ No CH341A, os fios entram no soquete ZIF na área "25xx", nas **4 últimas posi�
 
 ![Ordem das cores no soquete](g3-ch341a-ordem-fios.jpg)
 
+### Teste os pontos antes de qualquer leitura
+
+Antes de ligar o programador, e de novo antes de cada leitura, confira com o multímetro:
+
+- a **continuidade** de cada ponto de solda com o pino certo do chip;
+- que **nenhum fio está em curto** com o vizinho nem com o GND (exceto o pino 4, que é o próprio GND);
+- no soquete do CH341A sem chip, que **todos os pinos estão em ~3,3 V**, nunca 5 V.
+
+Um fio trocado ou um curto pode danificar a flash ou o programador, e uma leitura com mau contato gera um dump errado sem avisar.
+
 ### Dois cuidados que fizeram diferença
 
 1. **Pino 3 (WP#): tire o fio marrom do soquete.** Na placa do pedal, o WP# está ligado ao GND de fábrica. Em muitos CH341A, os pinos 3 e 7 do soquete vão direto ao VCC, e aí esse fio faria um curto do 3,3 V com o GND. Ele não é necessário para leitura.

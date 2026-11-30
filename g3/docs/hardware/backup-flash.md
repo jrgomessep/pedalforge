@@ -44,6 +44,16 @@ On the CH341A, the wires go into the ZIF socket in the "25xx" area, in the **las
 
 ![Color order in the socket](g3-ch341a-ordem-fios.jpg)
 
+### Test the points before any read
+
+Before connecting the programmer, and again before each read, check with the multimeter:
+
+- the **continuity** of each solder point with the right chip pin;
+- that **no wire is shorted** to its neighbour or to GND (except pin 4, which is GND itself);
+- on the CH341A socket with no chip, that **every pin reads ~3.3 V**, never 5 V.
+
+A swapped wire or a short can damage the flash or the programmer, and a read with a bad contact produces a wrong dump without any warning.
+
 ### Two precautions that made the difference
 
 1. **Pin 3 (WP#): take the brown wire out of the socket.** On the pedal board, WP# is tied to GND from the factory. On many CH341As, socket pins 3 and 7 go straight to VCC, so that wire would short 3.3 V to GND. It isn't needed for reading.

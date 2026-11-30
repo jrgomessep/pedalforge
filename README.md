@@ -24,7 +24,7 @@ You need a Windows PC, a USB cable for the pedal, and some cabinet IRs in `.wav`
 3. **Zoom's official updater:** download it from Zoom's website and keep the `.exe` anywhere on the PC:
    - G3: `Zoom G3v2 G3X System v2.10 Updater.exe`
    - G5: `Zoom G5 System v1.20 Updater.exe`
-4. **Back up the flash** before your first flash ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/README.md)).
+4. **Back up the flash** before your first flash ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/docs/hardware/backup-flash.md)).
 
 There is nothing else to install. The first time you open `Loader Zoom.bat`, it creates the project's Python environment (`.venv`) and installs the dependencies (`requirements.txt`). This needs internet and takes a minute or two.
 
@@ -95,7 +95,7 @@ Você precisa de um PC com Windows, um cabo USB para a pedaleira e alguns IRs de
 3. **Updater oficial da Zoom:** baixe no site da Zoom e guarde o `.exe` em qualquer lugar do PC:
    - G3: `Zoom G3v2 G3X System v2.10 Updater.exe`
    - G5: `Zoom G5 System v1.20 Updater.exe`
-4. **Faça o backup da flash** antes da primeira gravação ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/README.md#português)).
+4. **Faça o backup da flash** antes da primeira gravação ([G3](g3/docs/hardware/backup-flash.pt-BR.md), [G5](g5/docs/hardware/backup-flash.pt-BR.md)).
 
 Não há mais nada para instalar. Na primeira vez que você abre o `Loader Zoom.bat`, ele cria o ambiente Python do projeto (`.venv`) e instala as dependências (`requirements.txt`). Isso precisa de internet e leva um ou dois minutos.
 
