@@ -15,6 +15,40 @@
 
 **The easy way:** `Loader Zoom.bat` opens a window that builds CabIR with your own IRs and sends it to the pedal. It recognizes the G3 or the G5 from the official updater you point it to. See [`loader/`](loader/README.md).
 
+### Installation
+
+You need a Windows PC, a USB cable for the pedal, and some cabinet IRs in `.wav` format.
+
+1. **Python 3.12 or newer:** install it from [python.org](https://www.python.org/downloads/windows/) with the default options (they include the `py` launcher and Tkinter, which the window uses).
+2. **This project:** download it as a ZIP (Code → Download ZIP) and extract it to a folder, or clone it with `git clone`. Avoid folders that need administrator rights, like `C:\Program Files`.
+3. **Zoom's official updater:** download it from Zoom's website and keep the `.exe` anywhere on the PC:
+   - G3: `Zoom G3v2 G3X System v2.10 Updater.exe`
+   - G5: `Zoom G5 System v1.20 Updater.exe`
+4. **Back up the flash** before your first flash ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/README.md)).
+
+There is nothing else to install. The first time you open `Loader Zoom.bat`, it creates the project's Python environment (`.venv`) and installs the dependencies (`requirements.txt`). This needs internet and takes a minute or two.
+
+### Usage
+
+1. Double-click **`Loader Zoom.bat`**. If the window doesn't open, run `Loader Zoom - debug.bat`: it opens the same window with a console that shows the error.
+2. Pick the language at the top right (**Language**), if you want.
+3. Point it to the official updater. The loader checks it, recognizes whether it's the G3 or the G5 and remembers the path.
+4. **Add IRs...** and choose your `.wav` files. For each IR, adjust:
+   - the order (= position on the CabIR **IR** knob), with **▲ Up** / **▼ Down**;
+   - the 3-line name shown on the display (up to 6, 5 and 6 characters, no accents);
+   - the taps (1024 sounds most like the original IR; 512 or 256 take less space), the channel, volume matching and trimming of the leading silence.
+   The meter shows how much space is left: the G3 takes 4 IRs of 1024 taps (+1 of 512), the G5 takes 14.
+5. Optional, **IR in place of a CAB** tab: replaces one of the amps' 22 cabinets with an approximation of an IR.
+6. **Build .bin**: the first time, choose a folder outside the project for the output files.
+7. **Send to the pedal**: put the pedal in update mode and click **Execute** in Zoom's updater that opens:
+   - G3: with the power off, hold both PATCH SELECT (▼ ▲) and plug in the USB cable;
+   - G5: with the power off and USB connected, hold foot switches **1 and 2** and turn the power on.
+
+   Zoom's updater shows the G5 as "ZOOM G3 Series", so check which pedal is connected before clicking Execute.
+8. On the pedal, the **CabIR** effect takes Bomber's place. The **IR** knob picks the IR, and the other knobs are HPF, LPF and Level.
+
+To go back to the original firmware, run Zoom's official updater with the pedal in update mode (if that fails, see [`recuperacao/`](recuperacao/README.md)). **Save project** keeps the IR list for next time. More details in [`loader/`](loader/README.md).
+
 ### What is (and is not) here
 
 - **Included:** analysis scripts, the CabIR source code and the tools that build a modified image **from the official updater you download yourself**.
@@ -44,6 +78,40 @@ Ferramentas **não oficiais** para estudar e modificar o firmware de pedaleiras 
 | **G5** (firmware 1.20) | Funcionando: o mesmo **CabIR** no lugar do Bomber, com até **14 IRs**, e IRs no lugar de CABs. Gravado e testado num pedal real. Ver [`g5/`](g5/README.md#português). |
 
 **O jeito fácil:** o `Loader Zoom.bat` abre uma janela que monta o CabIR com os seus IRs e envia para a pedaleira. Ele reconhece a G3 ou a G5 pelo updater oficial que você indica. Ver [`loader/`](loader/README.pt-BR.md).
+
+### Instalação
+
+Você precisa de um PC com Windows, um cabo USB para a pedaleira e alguns IRs de gabinete em `.wav`.
+
+1. **Python 3.12 ou mais novo:** instale pelo [python.org](https://www.python.org/downloads/windows/) com as opções padrão (elas incluem o `py` e o Tkinter, que a janela usa).
+2. **Este projeto:** baixe como ZIP (Code → Download ZIP) e extraia numa pasta, ou clone com `git clone`. Evite pastas que pedem administrador, como `C:\Program Files`.
+3. **Updater oficial da Zoom:** baixe no site da Zoom e guarde o `.exe` em qualquer lugar do PC:
+   - G3: `Zoom G3v2 G3X System v2.10 Updater.exe`
+   - G5: `Zoom G5 System v1.20 Updater.exe`
+4. **Faça o backup da flash** antes da primeira gravação ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/README.md#português)).
+
+Não há mais nada para instalar. Na primeira vez que você abre o `Loader Zoom.bat`, ele cria o ambiente Python do projeto (`.venv`) e instala as dependências (`requirements.txt`). Isso precisa de internet e leva um ou dois minutos.
+
+### Uso
+
+1. Dê dois cliques em **`Loader Zoom.bat`**. Se a janela não abrir, rode o `Loader Zoom - debug.bat`: ele abre a mesma janela com um console que mostra o erro.
+2. Se quiser, escolha o idioma no canto superior direito (**Idioma**).
+3. Indique o updater oficial. O loader confere o arquivo, reconhece se é a G3 ou a G5 e lembra o caminho.
+4. Clique em **Adicionar IRs...** e escolha os seus `.wav`. Para cada IR, ajuste:
+   - a ordem (= posição no knob **IR** do CabIR), com **▲ Subir** / **▼ Descer**;
+   - o nome de 3 linhas que aparece no display (até 6, 5 e 6 caracteres, sem acentos);
+   - os pontos (1024 fica mais parecido com o IR original; 512 ou 256 ocupam menos), o canal, a igualação de volume e o corte do silêncio inicial.
+   O medidor mostra quanto espaço sobra: a G3 cabe 4 IRs de 1024 pontos (+1 de 512) e a G5 cabe 14.
+5. Opcional, aba **IR no lugar de um CAB**: troca um dos 22 gabinetes dos amps por uma aproximação de um IR.
+6. **Gerar .bin**: na primeira vez, escolha uma pasta fora do projeto para os arquivos gerados.
+7. **Enviar para a pedaleira**: coloque a pedaleira em modo de atualização e clique em **Execute** no updater da Zoom que abrir:
+   - G3: com ela desligada, segure os dois PATCH SELECT (▼ ▲) e ligue o cabo USB;
+   - G5: com ela desligada e o USB conectado, segure os footswitches **1 e 2** e ligue.
+
+   O updater da Zoom mostra a G5 como "ZOOM G3 Series", então confira qual pedaleira está conectada antes de clicar em Execute.
+8. Na pedaleira, o efeito **CabIR** fica no lugar do Bomber. O knob **IR** escolhe o IR, e os outros knobs são HPF, LPF e Level.
+
+Para voltar ao firmware original, rode o updater oficial da Zoom com a pedaleira em modo de atualização (se não der certo, veja [`recuperacao/`](recuperacao/README.pt-BR.md)). **Salvar projeto** guarda a lista de IRs para a próxima vez. Mais detalhes em [`loader/`](loader/README.pt-BR.md).
 
 ### O que este repositório tem (e o que não tem)
 
