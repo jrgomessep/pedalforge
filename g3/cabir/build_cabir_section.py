@@ -25,11 +25,15 @@ Each "before" is read from the original 2.10 sections.
 without trouble in F8/F9 with the Orange IR), as an in-place patch; filters, bank,
 names and art stay in the new section. Frees ~2 KB of the section for IRs (work diary 29/11).
 
+IR bank: format 2 (cabir_bank2.h), IRs of 512 or 1024 taps in one sample table.
+The older format 1 (1024 taps only) belonged to the F11-F13 sources, which are not
+in this repository, so it was removed; --format 2 is still accepted.
+
 Usage:
-  python cabir/build_cabir_section.py cabir/cabir_f11.c --extra cabir/ui_stubs.asm
-      --bank "cabir/ir_marshall.h=IR/MARSHALL/G12,cabir/ir_orange.h=IR/ORANGE/V30"
-      --art cabir/cabir_art.rle --knobs cabir/f10_knobs.json
-      --output cabir/f11_cabir.json --section cabir/f11_secao.bin
+  python cabir/build_cabir_section.py cabir/cabir_f14.c --extra cabir/ui_stubs.asm
+      --bank "cabir/ir_a.h=IR/NAME/LINE3,cabir/ir_b.h=IR/NAME/LINE3"
+      --art cabir/cabir_art.rle --knobs cabir/f14_knobs.json --bomber-code
+      --output cabir/f14_cabir.json --section cabir/f14_section.bin
 """
 import argparse
 import json
@@ -51,7 +55,6 @@ import zoom_rle                                              # noqa: E402
 SECTIONS = Path(os.environ.get("G3_SECTIONS") or os.environ.get("G3_SECOES",
                            Path(__file__).resolve().parent.parent / "work" / "sections_2.10"))
 SEC_LO, SEC_SIZE = 0xC0108000, 10952
-BANK_MAGIC = 0xCAB1BA5E
 BANK2_MAGIC = 0xCAB1BA52                                   # cabir_bank2.h
 ZORGAN_ONOFF = 0xC008ED08                                    # OnOff, descriptor (+40), knobs (+80..)
 ZORGAN_IMG = 0xC0067A48                                      # image struct of ID 2 (ID field)
@@ -133,8 +136,8 @@ def main():
     ap.add_argument("--knobs", type=Path, required=True, help="f10_knobs.json (4 Z-Organ records)")
     ap.add_argument("--target", default="bomber", choices=list(TARGETS))
     ap.add_argument("--name", default="CabIR")
-    ap.add_argument("--format", type=int, choices=(1, 2), default=1,
-                    help="1: cabir_bank.h (1024 taps only, F11-F13); 2: cabir_bank2.h (512 or 1024 taps)")
+    ap.add_argument("--format", type=int, choices=(2,), default=2,
+                    help="bank format: only 2 (cabir_bank2.h, 512 or 1024 taps); kept for old command lines")
     ap.add_argument("--bomber-code", action="store_true", help=".text in Bomber's code area")
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--section", type=Path, required=True)
@@ -153,7 +156,7 @@ def main():
         txt = Path(hdr).read_text(encoding="ascii")
         vals = [int(v) for v in re.findall(r"-?\d+", txt.split("{", 1)[1].split("}", 1)[0])]
         scl = re.search(r"#define\s+\w+_(?:SCALE|ESCALA)\s+([-+0-9.eE]+)f", txt)
-        valid = (1024,) if a.format == 1 else (512, 1024)
+        valid = (512, 1024)
         if len(vals) not in valid or not scl or not all(-32768 <= v < 32768 for v in vals):
             sys.exit(f"{hdr}: needs {valid} int16 samples and the #define ..._SCALE")
         sizes.append(len(vals))
@@ -169,33 +172,23 @@ def main():
     art = a.art.read_bytes()
     raw, used = zoom_rle.decode(art)
     if len(raw) != 1024 or used > len(art):
-        sys.exit("arte RLE invalida")
+        sys.exit("invalid RLE art")
     art = art + bytes(-len(art) % 4)
-    tmp = Path(tempfile.mkdtemp(prefix="cabir11_", dir=os.environ.get("CABIR_TMP")))
+    tmp = Path(tempfile.mkdtemp(prefix="cabir_section_", dir=os.environ.get("CABIR_TMP")))
     generated = tmp / "cabir_bank_generated.c"
-    if a.format == 2:                               # IRs of different lengths (cabir_bank2.h)
-        starts = [sum(sizes[:k]) for k in range(len(sizes))]
-        bank_c = (
-            '#include "cabir_bank2.h"\n'
-            '#pragma DATA_SECTION(cabir_bank, ".cabir_bank")\n#pragma DATA_ALIGN(cabir_bank, 8)\n'
-            f"const cabir_bank_t cabir_bank = {{ CABIR_BANK_MAGIC, {len(items)}u,\n"
-            f"    {{ {', '.join(scales + ['0.0f'] * pad)} }},\n"
-            f"    {{ {', '.join(map(str, sums + [0] * pad))} }},\n"
-            f"    {{ {', '.join(f'{x}u' for x in starts + [0] * pad)} }},\n"
-            f"    {{ {', '.join(f'{x}u' for x in sizes + [0] * pad)} }} }};\n"
-            '#pragma DATA_SECTION(cabir_bank_samples, ".cabir_bank")\n'
-            '#pragma DATA_ALIGN(cabir_bank_samples, 8)\n'
-            f"const short cabir_bank_samples[{sum(sizes)}] = {{\n"
-            + ",\n".join(x.strip()[1:-1] for x in irs) + "\n};\n")
-    else:
-        bank_c = (
-            '#include "cabir_bank.h"\n'
-            '#pragma DATA_SECTION(cabir_bank, ".cabir_bank")\n#pragma DATA_ALIGN(cabir_bank, 8)\n'
-            f"const cabir_bank_t cabir_bank = {{ CABIR_BANK_MAGIC, {len(items)}u,\n"
-            f"    {{ {', '.join(scales + ['0.0f'] * pad)} }},\n"
-            f"    {{ {', '.join(map(str, sums + [0] * pad))} }} }};\n"
-            '#pragma DATA_SECTION(cabir_bank_ir, ".cabir_bank")\n#pragma DATA_ALIGN(cabir_bank_ir, 8)\n'
-            f"const short cabir_bank_ir[{len(items)}][CABIR_N] = {{\n" + ",\n".join(irs) + "\n};\n")
+    starts = [sum(sizes[:k]) for k in range(len(sizes))]     # IRs of different lengths (cabir_bank2.h)
+    bank_c = (
+        '#include "cabir_bank2.h"\n'
+        '#pragma DATA_SECTION(cabir_bank, ".cabir_bank")\n#pragma DATA_ALIGN(cabir_bank, 8)\n'
+        f"const cabir_bank_t cabir_bank = {{ CABIR_BANK_MAGIC, {len(items)}u,\n"
+        f"    {{ {', '.join(scales + ['0.0f'] * pad)} }},\n"
+        f"    {{ {', '.join(map(str, sums + [0] * pad))} }},\n"
+        f"    {{ {', '.join(f'{x}u' for x in starts + [0] * pad)} }},\n"
+        f"    {{ {', '.join(f'{x}u' for x in sizes + [0] * pad)} }} }};\n"
+        '#pragma DATA_SECTION(cabir_bank_samples, ".cabir_bank")\n'
+        '#pragma DATA_ALIGN(cabir_bank_samples, 8)\n'
+        f"const short cabir_bank_samples[{sum(sizes)}] = {{\n"
+        + ",\n".join(x.strip()[1:-1] for x in irs) + "\n};\n")
     generated.write_text(
         bank_c +
         '#pragma DATA_SECTION(cabir_bank_name, ".cabir_bank")\n'
@@ -250,16 +243,14 @@ SECTIONS {{ .text > {"BOMBER" if cod else "NEWSEC"}, align(32)
         o = s["addr"] - SEC_LO
         sec[o:o + s["size"]] = data[s["off"]:s["off"] + s["size"]]
         print(f"  {s['name']:12s} {s['addr']:#x} {s['size']} B")
-    table = "cabir_bank_samples" if a.format == 2 else "cabir_bank_ir"
     sym = {n: symbol(data, secs, n) for n in ("cabir_p24", "cabir_cond", "cabir_draw", "cabir_bank",
-                                               table, "cabir_bank_name", "cabir_art")}
+                                               "cabir_bank_samples", "cabir_bank_name", "cabir_art")}
     def em(addr, n):
         return bytes(sec[addr - SEC_LO:addr - SEC_LO + n])
-    if struct.unpack("<II", em(sym["cabir_bank"], 8)) != (BANK_MAGIC if a.format == 1 else BANK2_MAGIC,
-                                                           len(items)):
+    if struct.unpack("<II", em(sym["cabir_bank"], 8)) != (BANK2_MAGIC, len(items)):
         sys.exit("bank read back wrong")
     if em(sym["cabir_art"], len(art)) != art:
-        sys.exit("arte relida errada")
+        sys.exit("art read back wrong")
     a.section.write_bytes(bytes(sec))
     print(f"  section {SEC_LO:#x}..{SEC_LO + len(sec):#x} ({len(sec)} B of {SEC_SIZE}) -> {a.section}")
     print("  " + ", ".join(f"{k}={v:#x}" for k, v in sym.items()))
