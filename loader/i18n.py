@@ -40,7 +40,7 @@ EN = {
     "Loader Zoom - erro ao abrir": "Zoom Loader - error on startup",
     "Loader Zoom - erro": "Zoom Loader - error",
     "{erro}\n\nDetalhes em {arquivo}": "{erro}\n\nDetails in {arquivo}",
-    "pedalforge - loader de IRs Zoom G3/G5": "pedalforge - Zoom G3/G5 IR loader",
+    "PedalForge - loader de IRs Zoom G3/G5": "PedalForge - Zoom G3/G5 IR loader",
     # --- top bar
     "Updater oficial (G3 2.10 ou G5 1.20):": "Official updater (G3 2.10 or G5 1.20):",
     "Procurar...": "Browse...",
@@ -183,9 +183,9 @@ EN = {
      "Check them and save the project to keep the new names."),
     # --- build / send
     "nenhuma pasta escolhida": "no folder chosen",
-    "a pasta fica dentro do projeto pedalforge": "the folder is inside the pedalforge project",
+    "a pasta fica dentro do projeto PedalForge": "the folder is inside the PedalForge project",
     "o caminho não é uma pasta": "the path is not a folder",
-    "Pasta onde salvar o .bin (fora da pasta do pedalforge)": "Folder to save the .bin in (outside the pedalforge folder)",
+    "Pasta onde salvar o .bin (fora da pasta do PedalForge)": "Folder to save the .bin in (outside the PedalForge folder)",
     "Escolha outra pasta: {erro}.": "Choose another folder: {erro}.",
     "ERRO: {erro}": "ERROR: {erro}",
     "A imagem não foi gerada:\n{erro}": "The image was not built:\n{erro}",
@@ -245,8 +245,8 @@ EN = {
         "the firmware inside the updater is not the expected {versao}",
     "ajuste instavel (raio {raio:.5f}); tente outro IR": "unstable fit (radius {raio:.5f}); try another IR",
     "arquivo de projeto desconhecido": "unknown project file",
-    "escolha uma pasta de saida fora da pasta do projeto pedalforge":
-        "choose an output folder outside the pedalforge project folder",
+    "escolha uma pasta de saida fora da pasta do projeto PedalForge":
+        "choose an output folder outside the PedalForge project folder",
     "nada a fazer: adicione IRs ao CabIR ou troque algum CAB": "nothing to do: add IRs to CabIR or swap a CAB",
     "no maximo {n} IRs no CabIR": "at most {n} IRs in CabIR",
     "IR {k}: {arquivo} -> {pontos} pontos, '{nome}', cauda cortada {cauda:.2f}%":

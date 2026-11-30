@@ -1,4 +1,4 @@
-# pedalforge
+# PedalForge
 
 [English](#english) · [Português](#português)
 

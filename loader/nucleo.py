@@ -448,7 +448,7 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
     modelo = modelo or fw.modelo()
     saida = Path(saida).resolve()
     if RAIZ == saida or RAIZ in saida.parents:
-        raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto pedalforge"))
+        raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto PedalForge"))
     if not projeto.irs and not projeto.cabs:
         raise ValueError(t("nada a fazer: adicione IRs ao CabIR ou troque algum CAB"))
     if len(projeto.irs) > modelo.nir_max:

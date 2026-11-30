@@ -101,7 +101,7 @@ def tema_sistema():
             return "claro" if winreg.QueryValueEx(k, "AppsUseLightTheme")[0] else "escuro"
     except OSError:
         return "claro"
-TITULO = "pedalforge - loader de IRs Zoom G3/G5"
+TITULO = "PedalForge - loader de IRs Zoom G3/G5"
 
 
 def carrega_config():
@@ -194,7 +194,7 @@ class Loader(tk.Tk):
         self.tema = self.cfg.get("tema") if self.cfg.get("tema") in TEMA_NOMES else "sistema"
         COR.clear()
         COR.update(TEMAS[tema_sistema() if self.tema == "sistema" else self.tema])
-        TITULO = t("pedalforge - loader de IRs Zoom G3/G5")
+        TITULO = t("PedalForge - loader de IRs Zoom G3/G5")
         self.title(TITULO)
         self.geometry(estado["geometria"] if estado else "1180x800")
         self.minsize(1000, 700)
@@ -1026,7 +1026,7 @@ class Loader(tk.Tk):
             return t("nenhuma pasta escolhida")
         p = Path(pasta).resolve()
         if p == nucleo.HERE.parent or nucleo.HERE.parent in p.parents:
-            return t("a pasta fica dentro do projeto pedalforge")
+            return t("a pasta fica dentro do projeto PedalForge")
         if p.exists() and not p.is_dir():
             return t("o caminho não é uma pasta")
         return None
@@ -1042,7 +1042,7 @@ class Loader(tk.Tk):
     def _troca_saida(self):
         """Asks for the output folder; returns it (and saves it) or None if cancelled/invalid."""
         ini = self.cfg.get("saida") or str(Path.home() / "Documents")
-        pasta = filedialog.askdirectory(title=t("Pasta onde salvar o .bin (fora da pasta do pedalforge)"),
+        pasta = filedialog.askdirectory(title=t("Pasta onde salvar o .bin (fora da pasta do PedalForge)"),
                                         initialdir=ini, mustexist=False)
         if not pasta:
             return None

@@ -3,7 +3,7 @@
 > **Sobre este arquivo.** É o diário de trabalho do port do CabIR para a Zoom G3, escrito sessão a sessão entre 27 e 29/11/2026, durante a análise com o Claude Code. Fica aqui como registro de como cada coisa foi descoberta: o que foi verificado, o que era hipótese e por que cada decisão foi tomada.
 >
 > - É histórico: o estado atual do projeto está nos READMEs. Comandos, nomes de arquivo e scripts citados podem ter mudado ou não existir mais.
-> - O projeto se chamava **stompsmith** nessa época; hoje é **pedalforge**.
+> - O projeto se chamava **stompsmith** nessa época; hoje é **PedalForge**.
 > - Caminhos do PC original foram trocados por marcadores: `<pasta de trabalho>`, `<trabalho>` (seções extraídas), `<saidas>` (imagens geradas) e `<dumps>`.
 > - Firmware, dumps e imagens citados nunca fizeram parte deste repositório.
 
