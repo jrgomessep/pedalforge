@@ -74,7 +74,32 @@ CONFIG = PASTA_CONFIG / "loader.json"
 CONFIG_ANTIGA = PASTA_CONFIG / "g3_loader.json"                  # before the G3/G5 loader: read once
 CORES_IR = ["#2a78d6", "#e8743b", "#19a979", "#d64e8f", "#8f6bd6",
             "#c9a227", "#1fa3b8", "#b5523b", "#5c8f2e", "#6b7a99"]
-COR_FIXO, COR_ARTE, COR_LIVRE, COR_ESTOURO = "#9aa0a6", "#6b6f75", "#ffffff", "#d93025"
+COR_FIXO, COR_ARTE, COR_ESTOURO = "#9aa0a6", "#6b6f75", "#d93025"
+# interface colors per theme; COR holds the active one (chosen in Loader.__init__)
+TEMAS = {
+    "claro": dict(fundo=None, painel="#ffffff", texto="#202124", legenda="#333333", texto2="#555555",
+                  texto3="#444444", dica="#666666", vazio="#777777", borda="#c8c8c8", grade="#eeeeee",
+                  eixo="#bbbbbb", log="#fafafa", aviso_bg="#fff4ce", aviso_fg="#5c4400", ok="#137333",
+                  erro="#c5221f", marca="#555555"),
+    "escuro": dict(fundo="#202124", painel="#2b2c30", texto="#e8eaed", legenda="#dadce0", texto2="#a8abb0",
+                   texto3="#bdc1c6", dica="#9aa0a6", vazio="#8a8d91", borda="#4a4c50", grade="#3a3c40",
+                   eixo="#5f6368", log="#1b1c1f", aviso_bg="#3d3420", aviso_fg="#f6d78b", ok="#81c995",
+                   erro="#f28b82", marca="#bdc1c6", botao="#3a3c40", botao_ativo="#4a4c52",
+                   desab="#6f7378", selecao="#2f5f9e"),
+}
+TEMA_NOMES = ("sistema", "claro", "escuro")
+COR = dict(TEMAS["claro"])
+
+
+def tema_sistema():
+    """'escuro' if Windows apps use the dark theme, otherwise 'claro'."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+            return "claro" if winreg.QueryValueEx(k, "AppsUseLightTheme")[0] else "escuro"
+    except OSError:
+        return "claro"
 TITULO = "stompsmith - loader de IRs Zoom G3/G5"
 
 
@@ -102,8 +127,8 @@ def fmt_b(n):
 # ---------------------------------------------------------------- simple plot (Canvas)
 class Grafico(tk.Canvas):
     def __init__(self, master, **kw):
-        super().__init__(master, background="white", highlightthickness=1,
-                         highlightbackground="#c8c8c8", **kw)
+        super().__init__(master, background=COR["painel"], highlightthickness=1,
+                         highlightbackground=COR["borda"], **kw)
         self.series = []
         self.bind("<Configure>", lambda e: self.redesenha())
 
@@ -120,7 +145,7 @@ class Grafico(tk.Canvas):
             return
         if not self.series:
             self.create_text(w / 2, h / 2, text=getattr(self, "aviso", "") or t("selecione um item"),
-                             fill="#777")
+                             fill=COR["vazio"])
             return
         x0, x1, y0, y1 = 42, w - 10, 10, h - 24
         vals = [v for s, _, _ in self.series for v in s if v == v]
@@ -136,13 +161,13 @@ class Grafico(tk.Canvas):
 
         for f in (50, 100, 200, 500, 1000, 2000, 5000, 10000):
             if self.grade[0] <= f <= self.grade[-1]:
-                self.create_line(X(f), y0, X(f), y1, fill="#eee")
+                self.create_line(X(f), y0, X(f), y1, fill=COR["grade"])
                 self.create_text(X(f), y1 + 10, text=f"{f // 1000}k" if f >= 1000 else str(f),
-                                 fill="#666", font=("Segoe UI", 8))
+                                 fill=COR["dica"], font=("Segoe UI", 8))
         for d in range(int(bot), int(top) + 1, 12):
-            self.create_line(x0, Y(d), x1, Y(d), fill="#eee")
-            self.create_text(x0 - 4, Y(d), text=f"{d}", anchor="e", fill="#666", font=("Segoe UI", 8))
-        self.create_rectangle(x0, y0, x1, y1, outline="#bbb")
+            self.create_line(x0, Y(d), x1, Y(d), fill=COR["grade"])
+            self.create_text(x0 - 4, Y(d), text=f"{d}", anchor="e", fill=COR["dica"], font=("Segoe UI", 8))
+        self.create_rectangle(x0, y0, x1, y1, outline=COR["eixo"])
         ly = y0 + 8
         for s, cor, rot in self.series:
             pts = []
@@ -152,9 +177,9 @@ class Grafico(tk.Canvas):
             if len(pts) >= 4:
                 self.create_line(*pts, fill=cor, width=2)
             self.create_line(x1 - 150, ly, x1 - 132, ly, fill=cor, width=2)
-            self.create_text(x1 - 128, ly, text=rot, anchor="w", fill="#333", font=("Segoe UI", 8))
+            self.create_text(x1 - 128, ly, text=rot, anchor="w", fill=COR["legenda"], font=("Segoe UI", 8))
             ly += 14
-        self.create_text(x0 + 4, y0 + 2, text="dB", anchor="nw", fill="#666", font=("Segoe UI", 8))
+        self.create_text(x0 + 4, y0 + 2, text="dB", anchor="nw", fill=COR["dica"], font=("Segoe UI", 8))
 
 
 # ---------------------------------------------------------------- window
@@ -165,6 +190,9 @@ class Loader(tk.Tk):
         super().__init__()
         self.cfg = carrega_config()
         i18n.define(self.cfg.get("idioma") or i18n.idioma_sistema())
+        self.tema = self.cfg.get("tema") if self.cfg.get("tema") in TEMA_NOMES else "sistema"
+        COR.clear()
+        COR.update(TEMAS[tema_sistema() if self.tema == "sistema" else self.tema])
         TITULO = t("stompsmith - loader de IRs Zoom G3/G5")
         self.title(TITULO)
         self.geometry(estado["geometria"] if estado else "1180x800")
@@ -214,6 +242,21 @@ class Loader(tk.Tk):
             self.var_idioma.set(i18n.IDIOMAS[i18n.LANG])
             return
         self.cfg["idioma"] = novo
+        self._reabre()
+
+    def _troca_tema(self):
+        novo = TEMA_NOMES[[t(n.capitalize()) for n in TEMA_NOMES].index(self.var_tema.get())]
+        if novo == self.tema:
+            return
+        if self.ocupado:
+            messagebox.showinfo(TITULO, t("Espere a tarefa atual terminar."))
+            self.var_tema.set(t(self.tema.capitalize()))
+            return
+        self.cfg["tema"] = novo
+        self._reabre()
+
+    def _reabre(self):
+        """Rebuilds the window (new language or theme), keeping the project and the log."""
         salva_config(self.cfg)
         self.reabrir = dict(projeto=self.projeto, cache=self.cache, ajustes=self.ajustes, sujo=self.sujo,
                             ultimo_bin=self.ultimo_bin, fw=self.fw, sel_ir=self.sel_ir,
@@ -221,14 +264,76 @@ class Loader(tk.Tk):
                             log=self.log.get("1.0", "end-1c").splitlines())
         self.destroy()
 
+    def _estilo_escuro(self, st):
+        """Dark theme: 'clam' recolored (the Windows 'vista' theme ignores colors)."""
+        c = COR
+        st.theme_use("clam")
+        self.configure(background=c["fundo"])
+        st.configure(".", background=c["fundo"], foreground=c["texto"], fieldbackground=c["painel"],
+                     bordercolor=c["borda"], darkcolor=c["fundo"], lightcolor=c["fundo"], troughcolor=c["painel"],
+                     selectbackground=c["selecao"], selectforeground="#ffffff", insertcolor=c["texto"],
+                     focuscolor=c["borda"], arrowcolor=c["texto"])
+        st.map(".", foreground=[("disabled", c["desab"])])
+        st.configure("TButton", background=c["botao"], lightcolor=c["botao"], darkcolor=c["botao"], padding=(6, 1))
+        st.map("TButton", background=[("disabled", c["fundo"]), ("pressed", c["selecao"]),
+                                      ("active", c["botao_ativo"])],
+               lightcolor=[("active", c["botao_ativo"])], darkcolor=[("active", c["botao_ativo"])])
+        for w in ("TEntry", "TCombobox"):
+            st.configure(w, fieldbackground=c["painel"], foreground=c["texto"], background=c["botao"],
+                         lightcolor=c["painel"], darkcolor=c["painel"])
+            st.map(w, fieldbackground=[("readonly", c["painel"]), ("disabled", c["fundo"])],
+                   foreground=[("disabled", c["desab"])], selectbackground=[("readonly", c["painel"])],
+                   selectforeground=[("readonly", c["texto"])], background=[("active", c["botao_ativo"])])
+        self.option_add("*TCombobox*Listbox.background", c["painel"])
+        self.option_add("*TCombobox*Listbox.foreground", c["texto"])
+        self.option_add("*TCombobox*Listbox.selectBackground", c["selecao"])
+        self.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
+        st.configure("Treeview", background=c["painel"], fieldbackground=c["painel"], foreground=c["texto"],
+                     lightcolor=c["borda"], darkcolor=c["borda"])
+        st.map("Treeview", background=[("selected", c["selecao"])], foreground=[("selected", "#ffffff")])
+        st.configure("Treeview.Heading", background=c["botao"], foreground=c["texto"], lightcolor=c["botao"],
+                     darkcolor=c["botao"], bordercolor=c["borda"])
+        st.map("Treeview.Heading", background=[("active", c["botao_ativo"])])
+        st.configure("TNotebook", background=c["fundo"], bordercolor=c["borda"], lightcolor=c["fundo"],
+                     darkcolor=c["fundo"])
+        st.configure("TNotebook.Tab", background=c["botao"], foreground=c["texto2"], lightcolor=c["botao"],
+                     bordercolor=c["borda"], padding=(10, 2))
+        st.map("TNotebook.Tab", background=[("selected", c["fundo"]), ("active", c["botao_ativo"])],
+               foreground=[("selected", c["texto"])], lightcolor=[("selected", c["fundo"])])
+        st.configure("TLabelframe", background=c["fundo"], bordercolor=c["borda"], lightcolor=c["fundo"],
+                     darkcolor=c["fundo"])
+        st.configure("TLabelframe.Label", background=c["fundo"], foreground=c["texto"])
+        st.configure("TCheckbutton", indicatorbackground=c["painel"], indicatorforeground=c["texto"])
+        st.map("TCheckbutton", background=[("active", c["fundo"])],
+               indicatorbackground=[("selected", c["selecao"]), ("active", c["botao_ativo"])])
+        st.configure("TProgressbar", background=c["selecao"], troughcolor=c["painel"], lightcolor=c["selecao"],
+                     darkcolor=c["selecao"], bordercolor=c["borda"])
+        st.configure("Vertical.TScrollbar", background=c["botao"], troughcolor=c["fundo"], arrowcolor=c["texto"])
+        self._barra_titulo_escura()
+
+    def _barra_titulo_escura(self):
+        """Dark Windows title bar (Windows 10 2004+ / 11); ignored elsewhere."""
+        try:
+            import ctypes
+            self.update_idletasks()                              # creates the window before it is shown
+            hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+            v = ctypes.c_int(1)
+            for attr in (20, 19):                                # DWMWA_USE_IMMERSIVE_DARK_MODE (new, old)
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v)) == 0:
+                    break
+        except Exception:                                        # noqa: BLE001
+            pass
+
     # ------------------------------------------------------------ layout
     def _monta(self):
         st = ttk.Style(self)
-        if "vista" in st.theme_names():
+        if COR["fundo"]:
+            self._estilo_escuro(st)
+        elif "vista" in st.theme_names():
             st.theme_use("vista")
-        st.configure("Aviso.TLabel", background="#fff4ce", foreground="#5c4400", padding=6)
-        st.configure("Ok.TLabel", foreground="#137333")
-        st.configure("Erro.TLabel", foreground="#c5221f")
+        st.configure("Aviso.TLabel", background=COR["aviso_bg"], foreground=COR["aviso_fg"], padding=6)
+        st.configure("Ok.TLabel", foreground=COR["ok"])
+        st.configure("Erro.TLabel", foreground=COR["erro"])
         st.configure("Titulo.TLabel", font=("Segoe UI", 10, "bold"))
 
         topo = ttk.Frame(self, padding=(10, 8, 10, 0))
@@ -246,6 +351,12 @@ class Loader(tk.Tk):
         cb.pack(side="right")
         cb.bind("<<ComboboxSelected>>", lambda e: self._troca_idioma())
         ttk.Label(topo, text=t("Idioma:")).pack(side="right", padx=(12, 4))
+        self.var_tema = tk.StringVar(value=t(self.tema.capitalize()))
+        cb = ttk.Combobox(topo, textvariable=self.var_tema, values=[t(n.capitalize()) for n in TEMA_NOMES],
+                          state="readonly", width=9)
+        cb.pack(side="right")
+        cb.bind("<<ComboboxSelected>>", lambda e: self._troca_tema())
+        ttk.Label(topo, text=t("Tema:")).pack(side="right", padx=(12, 4))
 
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=10, pady=8)
@@ -256,13 +367,13 @@ class Loader(tk.Tk):
 
         mem = ttk.LabelFrame(self, text=t("Memória"), padding=(8, 4))
         mem.pack(fill="x", padx=10)
-        self.barra = tk.Canvas(mem, height=30, background="white", highlightthickness=1,
-                               highlightbackground="#c8c8c8")
+        self.barra = tk.Canvas(mem, height=30, background=COR["painel"], highlightthickness=1,
+                               highlightbackground=COR["borda"])
         self.barra.pack(fill="x")
         self.barra.bind("<Configure>", lambda e: self._desenha_barra())
         self.lbl_mem = ttk.Label(mem, text="")
         self.lbl_mem.pack(anchor="w", pady=(4, 0))
-        self.lbl_mem2 = ttk.Label(mem, text="", foreground="#555")
+        self.lbl_mem2 = ttk.Label(mem, text="", foreground=COR["texto2"])
         self.lbl_mem2.pack(anchor="w")
 
         base = ttk.Frame(self, padding=(10, 6))
@@ -274,7 +385,7 @@ class Loader(tk.Tk):
         self.btn_gerar = ttk.Button(base, text=t("Gerar .bin"), command=self._gerar)
         self.btn_gerar.pack(side="right", padx=6)
         ttk.Button(base, text=t("Trocar pasta..."), command=self._troca_saida).pack(side="right")
-        self.lbl_saida = ttk.Label(base, text="", foreground="#555")
+        self.lbl_saida = ttk.Label(base, text="", foreground=COR["texto2"])
         self.lbl_saida.pack(side="right", padx=(10, 6))
         self._mostra_saida()
         self.progresso = ttk.Progressbar(base, mode="indeterminate", length=160)
@@ -283,7 +394,10 @@ class Loader(tk.Tk):
         logf = ttk.Frame(self, padding=(10, 0, 10, 10))
         logf.pack(fill="x")
         self.log = tk.Text(logf, height=6, wrap="word", font=("Consolas", 9), state="disabled",
-                           background="#fafafa")
+                           background=COR["log"], foreground=COR["texto"], insertbackground=COR["texto"])
+        if COR["fundo"]:
+            self.log.configure(relief="flat", highlightthickness=1, highlightbackground=COR["borda"],
+                               highlightcolor=COR["borda"])
         self.log.pack(fill="x")
 
     def _aba_irs(self, nb):
@@ -321,10 +435,10 @@ class Loader(tk.Tk):
             e = ttk.Entry(dir_, textvariable=self.var_lin[j], width=lim + 2, validate="key", validatecommand=vcmd,
                           font=("Consolas", 10))
             e.grid(row=j, column=1, sticky="w", pady=2)
-            ttk.Label(dir_, text=t("até {n}", n=lim), foreground="#666").grid(row=j, column=2, sticky="w", padx=4)
+            ttk.Label(dir_, text=t("até {n}", n=lim), foreground=COR["dica"]).grid(row=j, column=2, sticky="w", padx=4)
             self.var_lin[j].trace_add("write", lambda *a: self._edita_ir())
         ttk.Label(dir_, text=t("(sem acentos; a linha 2 é curta para não invadir o display)"),
-                  foreground="#666").grid(row=3, column=0, columnspan=3, sticky="w")
+                  foreground=COR["dica"]).grid(row=3, column=0, columnspan=3, sticky="w")
         ttk.Label(dir_, text=t("Pontos:")).grid(row=4, column=0, sticky="w", pady=(8, 2))
         self.var_pontos = tk.StringVar()
         cb = ttk.Combobox(dir_, textvariable=self.var_pontos, values=[str(p) for p in nucleo.PONTOS],
@@ -343,7 +457,7 @@ class Loader(tk.Tk):
                         command=self._edita_ir).grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
         ttk.Checkbutton(dir_, text=t("Cortar silêncio do início"), variable=self.var_corta,
                         command=self._edita_ir).grid(row=7, column=0, columnspan=3, sticky="w")
-        self.lbl_info_ir = ttk.Label(dir_, text="", foreground="#333", justify="left", wraplength=360)
+        self.lbl_info_ir = ttk.Label(dir_, text="", foreground=COR["legenda"], justify="left", wraplength=360)
         self.lbl_info_ir.grid(row=8, column=0, columnspan=3, sticky="w", pady=(8, 4))
         self.graf_ir = Grafico(dir_, width=380, height=230)
         self.graf_ir.grid(row=9, column=0, columnspan=3, sticky="nsew")
@@ -354,7 +468,7 @@ class Loader(tk.Tk):
         f = ttk.Frame(nb, padding=8)
         esq = ttk.Frame(f)
         esq.pack(side="left", fill="both", expand=True)
-        ttk.Label(esq, wraplength=640, foreground="#444", text=t(
+        ttk.Label(esq, wraplength=640, foreground=COR["texto3"], text=t(
             "Troca a resposta de um dos 22 gabinetes (CAB) dos amps por uma aproximação do IR. Não ocupa espaço "
             "na memória, mas o CAB só tem 6 filtros: compare a curva do ajuste com a do IR antes de usar.")
         ).pack(anchor="w", pady=(0, 6))
@@ -384,7 +498,7 @@ class Loader(tk.Tk):
         self.var_manter = tk.BooleanVar(value=True)
         ttk.Checkbutton(dir_, text=t("Manter o rótulo original no display"), variable=self.var_manter,
                         command=self._edita_cab).grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 2))
-        ttk.Label(dir_, foreground="#666", wraplength=360, justify="left", text=t(
+        ttk.Label(dir_, foreground=COR["dica"], wraplength=360, justify="left", text=t(
             "O rótulo do CAB só pode usar textos que já existem no firmware (nomes de efeitos, CABs, etc.).")
         ).grid(row=2, column=0, columnspan=3, sticky="w")
         self.var_rot = [tk.StringVar() for _ in range(3)]
@@ -636,7 +750,7 @@ class Loader(tk.Tk):
             t("Erro de quantização (int16): {erro:.0f} dB", erro=r["erro_q_db"])))
         if erro:
             txt += "\n" + t("Nome: {erro}", erro=erro)
-        self.lbl_info_ir.configure(text=txt, foreground="#c5221f" if erro else "#333")
+        self.lbl_info_ir.configure(text=txt, foreground=COR["erro"] if erro else COR["legenda"])
         self.graf_ir.mostra(nucleo.GRADE, [(r["curva_inteiro"], "#9aa0a6", t("IR inteiro")),
                                            (r["curva_cortado"], CORES_IR[self.sel_ir % len(CORES_IR)],
                                             t("{pontos} pontos (no pedal)", pontos=ir.pontos))])
@@ -736,7 +850,7 @@ class Loader(tk.Tk):
         troca = self.projeto.cabs.get(n)
         aj = self.ajustes.get(n) if troca and nucleo.ajuste_vale(self.ajustes.get(n), troca) else None
         txt = f"CAB {n}: " + " / ".join(t for t in self.fw.nomes_cabs()[n] if t)
-        cor = "#333"
+        cor = COR["legenda"]
         if troca:
             txt += f"\nIR: {Path(troca.caminho).name}"
             if troca.rotulo:
@@ -745,7 +859,7 @@ class Loader(tk.Tk):
                 if erro or faltam:
                     txt += "\n" + t("Rótulo: {erro}", erro=erro or t("não existe no firmware: {textos}",
                                                                         textos=", ".join(faltam)))
-                    cor = "#c5221f"
+                    cor = COR["erro"]
         self.lbl_info_cab.configure(text=txt, foreground=cor)
         if aj:
             self.graf_cab.mostra(aj["grade"], [(aj["curva_original"], "#9aa0a6", t("CAB original")),
@@ -799,17 +913,17 @@ class Loader(tk.Tk):
         if n > self.modelo.nir_max:
             self.lbl_mem.configure(text=t(
                 "A {pedal} aceita no máximo {nmax} IRs no CabIR: remova {k}.", pedal=self.pedal.nome,
-                nmax=self.modelo.nir_max, k=n - self.modelo.nir_max), foreground="#c5221f")
+                nmax=self.modelo.nir_max, k=n - self.modelo.nir_max), foreground=COR["erro"])
         elif esp["livre"] >= 0:
             self.lbl_mem.configure(text=t(
                 "Seção nova: {total} de {limite} usados, {livre} livres  |  IRs: {n} de {nmax}  |  cabe mais: "
                 "{a} de 1024, {b} de 512 ou {c} de 256 pontos", total=fmt_b(esp["total"]), limite=fmt_b(esp["limite"]),
                 livre=fmt_b(esp["livre"]), n=n, nmax=self.modelo.nir_max, a=esp["livre"] // 2048,
-                b=esp["livre"] // 1024, c=esp["livre"] // 512), foreground="#202124")
+                b=esp["livre"] // 1024, c=esp["livre"] // 512), foreground=COR["texto"])
         else:
             self.lbl_mem.configure(text=t(
                 "NÃO CABE: faltam {falta}. Diminua os pontos de algum IR ou remova um IR.",
-                falta=fmt_b(-esp["livre"])), foreground="#c5221f")
+                falta=fmt_b(-esp["livre"])), foreground=COR["erro"])
         self.lbl_mem2.configure(text=t(
             "Fixo do CabIR (interface, filtros, banco e nomes): {fixo}  |  arte do display: {arte}  |  código de "
             "áudio na área do Bomber: {codigo} de {limite}  |  trocas de CAB: {cabs} (0 B)", fixo=fmt_b(esp["fixo"]),
@@ -832,7 +946,7 @@ class Loader(tk.Tk):
         def seg(n, cor, rot=""):
             nonlocal x
             dx = (w - 2) * n / escala
-            c.create_rectangle(x, 2, x + dx, h - 2, fill=cor, outline="white")
+            c.create_rectangle(x, 2, x + dx, h - 2, fill=cor, outline=COR["painel"])
             if rot and dx > 34:
                 c.create_text(x + dx / 2, h / 2, text=rot, fill="white", font=("Segoe UI", 8, "bold"))
             x += dx
@@ -842,9 +956,9 @@ class Loader(tk.Tk):
             seg(b, CORES_IR[k % len(CORES_IR)], f"IR {k}")
         seg(esp["arte"], COR_ARTE, t("arte"))
         if esp["livre"] >= 0:
-            seg(esp["livre"], COR_LIVRE)
+            seg(esp["livre"], COR["painel"])
         lim = 1 + (w - 2) * esp["limite"] / escala
-        c.create_line(lim, 0, lim, h, fill=COR_ESTOURO if esp["livre"] < 0 else "#555", width=2)
+        c.create_line(lim, 0, lim, h, fill=COR_ESTOURO if esp["livre"] < 0 else COR["marca"], width=2)
 
     def _atualiza_botoes(self):
         pode = bool(self.fw) and not self.ocupado and (self.projeto.irs or self.projeto.cabs) \

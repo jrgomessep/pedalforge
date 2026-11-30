@@ -4,7 +4,7 @@
 
 `Loader Zoom.bat` (in the project root, or `python loader/loader.py`) builds **CabIR** with **your** IRs, with no compiler and no command line. On first run it creates the project's Python environment (`.venv`) and installs the dependencies. `Loader Zoom - debug.bat` opens the same loader with a console that shows the full log and errors, useful for troubleshooting.
 
-The window is available in English and Portuguese: pick it in **Language** at the top right (the first time, it follows the Windows language). The button names below are the English ones.
+The window is available in English and Portuguese: pick it in **Language** at the top right (the first time, it follows the Windows language). The button names below are the English ones. Next to it, **Theme** switches between System (follows Windows), Light and Dark.
 
 ## G3 or G5: recognized from the updater
 

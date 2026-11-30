@@ -9,7 +9,8 @@ entries whose {fields} differ from the Portuguese.
 import locale
 
 IDIOMAS = {"pt": "Português", "en": "English"}
-DINAMICOS = ("esquerdo", "direito", "media")      # translated from a variable (channel values stored in projects)
+DINAMICOS = ("esquerdo", "direito", "media",       # translated from a variable (channel values stored in projects)
+             "Sistema", "Claro", "Escuro")       # and theme names (loader.TEMA_NOMES)
 LANG = "pt"
 
 
@@ -44,6 +45,10 @@ EN = {
     "Updater oficial (G3 2.10 ou G5 1.20):": "Official updater (G3 2.10 or G5 1.20):",
     "Procurar...": "Browse...",
     "Idioma:": "Language:",
+    "Tema:": "Theme:",
+    "Sistema": "System",
+    "Claro": "Light",
+    "Escuro": "Dark",
     "✗ não confere": "✗ does not match",
     "✓ {pedal} original conferido": "✓ original {pedal} verified",
     ("Atenção: esta versão do CabIR para a {pedal} (montada pelo loader, até {n} IRs) ainda não foi gravada num "
@@ -171,16 +176,16 @@ EN = {
     "arquivos de IR não encontrados:\n{lista}": "IR files not found:\n{lista}",
     "Não abri o projeto:\n{erro}": "Could not open the project:\n{erro}",
     "projeto aberto: {p}": "project opened: {p}",
-    # --- build / send
-    "nenhuma pasta escolhida": "no folder chosen",
-    "a pasta fica dentro do projeto stompsmith": "the folder is inside the stompsmith project",
-    "o caminho não é uma pasta": "the path is not a folder",
-    "Pasta onde salvar o .bin (fora da pasta do stompsmith)": "Folder to save the .bin in (outside the stompsmith folder)",
     "nome ajustado ({arquivo}): {antes} -> {depois}": "name adjusted ({arquivo}): {antes} -> {depois}",
     ("{n} nome(s) de IR passavam do limite de caracteres e foram encurtados. "
      "Confira e salve o projeto para manter os novos nomes."):
     ("{n} IR name(s) were over the character limit and have been shortened. "
      "Check them and save the project to keep the new names."),
+    # --- build / send
+    "nenhuma pasta escolhida": "no folder chosen",
+    "a pasta fica dentro do projeto stompsmith": "the folder is inside the stompsmith project",
+    "o caminho não é uma pasta": "the path is not a folder",
+    "Pasta onde salvar o .bin (fora da pasta do stompsmith)": "Folder to save the .bin in (outside the stompsmith folder)",
     "Escolha outra pasta: {erro}.": "Choose another folder: {erro}.",
     "ERRO: {erro}": "ERROR: {erro}",
     "A imagem não foi gerada:\n{erro}": "The image was not built:\n{erro}",
