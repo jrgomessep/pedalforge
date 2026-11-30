@@ -741,7 +741,7 @@ class Loader(tk.Tk):
             txt += f"\nIR: {Path(troca.caminho).name}"
             if troca.rotulo:
                 faltam = [t for t in troca.rotulo if not self.fw.texto_existe(t)]
-                erro = nucleo.valida_linhas(troca.rotulo)
+                erro = nucleo.valida_linhas(troca.rotulo, nucleo.LIMITES_ROTULO)
                 if erro or faltam:
                     txt += "\n" + t("Rótulo: {erro}", erro=erro or t("não existe no firmware: {textos}",
                                                                         textos=", ".join(faltam)))

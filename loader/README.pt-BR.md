@@ -26,7 +26,7 @@ As duas foram gravadas e **testadas num pedal real** (G3 e G5, 29/11/2026).
 ## Como usar
 
 1. Aponte o updater oficial (o loader confere o SHA-256, reconhece a pedaleira e lembra o caminho).
-2. Adicione IRs `.wav` de qualquer pasta. Para cada um você define a ordem (= posição no knob IR), o nome de 3 linhas (até 9, 5 e 9 caracteres: na G3, a linha do meio com mais de 5 invade o elemento vizinho no display; o nome sugerido vem das 3 primeiras palavras do arquivo), os pontos (256, 512, 768 ou 1024), o canal, se iguala o volume e se corta o silêncio do início. O gráfico compara o IR inteiro com o que vai para o pedal e mostra quanto da cauda se perde.
+2. Adicione IRs `.wav` de qualquer pasta. Para cada um você define a ordem (= posição no knob IR), o nome de 3 linhas (até 6, 5 e 6 caracteres: na G3, a linha do meio com mais de 5 invade o elemento vizinho no display; o nome sugerido vem das 3 primeiras palavras do arquivo), os pontos (256, 512, 768 ou 1024), o canal, se iguala o volume e se corta o silêncio do início. O gráfico compara o IR inteiro com o que vai para o pedal e mostra quanto da cauda se perde.
 3. O medidor mostra quanto cada IR ocupa na seção nova (IR de 1024 pontos = 2.048 B, de 512 = 1.024 B, de 256 = 512 B) e quanto sobra. Se não couber, ou se houver mais IRs do que a pedaleira aceita, o botão de gerar fica bloqueado.
 4. **Gerar .bin** salva `bin_resource_mod.bin`, `relatorio.json` e `projeto_loader.json` numa pasta fora do projeto. A pasta é escolhida na primeira vez e depois reaproveitada (ela aparece ao lado do botão; **Trocar pasta...** muda). **Enviar para a pedaleira** confere a imagem com a pedaleira e abre o updater da Zoom já com ela.
 

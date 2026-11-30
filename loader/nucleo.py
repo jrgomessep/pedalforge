@@ -45,7 +45,8 @@ CANAIS = ("esquerdo", "direito", "media")
 FS = 44100
 ARTE_ESTIMADA = 396                    # size of the art generated from G3 2.10 (checked when generating)
 LINHA_MAX = 9                          # characters per name line on the display (bank maximum)
-LIMITES = (9, 5, 9)                    # per line: the 2nd one past 5-6 spills into the neighboring element (pedal, 29/11)
+LIMITES = (6, 5, 6)                    # CabIR name, per line (max 6): the 2nd one past 5-6 spills into the neighboring element (pedal, 29/11)
+LIMITES_ROTULO = (9, 5, 9)             # CAB labels: firmware texts that already exist
 N_CABS = 22                            # CABs 0..21 (22 is the neutral one)
 GRADE = np.geomspace(40, 16000, 200)   # curve grid for the window
 
@@ -140,12 +141,12 @@ class IR:
         return Path(self.caminho).name
 
 
-def valida_linhas(linhas):
+def valida_linhas(linhas, limites=LIMITES):
     if len(linhas) != 3:
         return t("o nome precisa de 3 linhas")
     for j, lin in enumerate(linhas):
-        if len(lin) > LIMITES[j]:
-            return t("linha {n} ('{texto}') passa de {lim} caracteres", n=j + 1, texto=lin, lim=LIMITES[j])
+        if len(lin) > limites[j]:
+            return t("linha {n} ('{texto}') passa de {lim} caracteres", n=j + 1, texto=lin, lim=limites[j])
         if not all(32 <= ord(c) < 127 for c in lin) or '"' in lin or "\\" in lin:
             return t("'{texto}': use so letras, numeros e simbolos simples (sem acentos, aspas ou \\)", texto=lin)
     if not any(lin.strip() for lin in linhas):
@@ -463,7 +464,7 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
         args += ["--cab", f"{n}={tmp / f'cab{n}.json'}"]
         log(t("CAB {n}: {arquivo}, erro RMS {rms} dB", n=n, arquivo=Path(troca.caminho).name, rms=aj["erro_rms_db"]))
         if troca.rotulo:
-            erro = valida_linhas(troca.rotulo)
+            erro = valida_linhas(troca.rotulo, LIMITES_ROTULO)
             faltam = [x for x in troca.rotulo if not fw.texto_existe(x)]
             if erro or faltam:
                 raise ValueError(t("rotulo do CAB {n}: {erro}", n=n, erro=erro or t(
