@@ -47,7 +47,7 @@ There is nothing else to install. The first time you open `Loader Zoom.bat`, it 
    Zoom's updater shows the G5 as "ZOOM G3 Series", so check which pedal is connected before clicking Execute.
 8. On the pedal, the **CabIR** effect takes Bomber's place. The **IR** knob picks the IR, and the other knobs are HPF, LPF and Level.
 
-To go back to the original firmware, run Zoom's official updater with the pedal in update mode (if that fails, see [`recuperacao/`](recuperacao/README.md)). **Save project** keeps the IR list for next time. More details in [`loader/`](loader/README.md).
+To go back to the original firmware, run Zoom's official updater with the pedal in update mode (if that fails, see [`recovery/`](recovery/README.md)). **Save project** keeps the IR list for next time. More details in [`loader/`](loader/README.md).
 
 ### Possible future features
 
@@ -63,7 +63,7 @@ Ideas we plan to try. None of them is promised: each one depends on what the fir
 
 ### Warning
 
-Modifying firmware can brick your pedal. Use at your own risk. Before flashing anything, back up the flash chip (e.g. with a CH341A programmer) and make sure you know how to return to the original firmware through update mode. Step by step, including CH341A recovery: [`recuperacao/`](recuperacao/README.md).
+Modifying firmware can brick your pedal. Use at your own risk. Before flashing anything, back up the flash chip (e.g. with a CH341A programmer) and make sure you know how to return to the original firmware through update mode. Step by step, including CH341A recovery: [`recovery/`](recovery/README.md).
 
 "Zoom" is a trademark of Zoom Corporation. This project is not affiliated with, endorsed by or supported by Zoom Corporation.
 
@@ -118,7 +118,7 @@ Não há mais nada para instalar. Na primeira vez que você abre o `Loader Zoom.
    O updater da Zoom mostra a G5 como "ZOOM G3 Series", então confira qual pedaleira está conectada antes de clicar em Execute.
 8. Na pedaleira, o efeito **CabIR** fica no lugar do Bomber. O knob **IR** escolhe o IR, e os outros knobs são HPF, LPF e Level.
 
-Para voltar ao firmware original, rode o updater oficial da Zoom com a pedaleira em modo de atualização (se não der certo, veja [`recuperacao/`](recuperacao/README.pt-BR.md)). **Salvar projeto** guarda a lista de IRs para a próxima vez. Mais detalhes em [`loader/`](loader/README.pt-BR.md).
+Para voltar ao firmware original, rode o updater oficial da Zoom com a pedaleira em modo de atualização (se não der certo, veja [`recovery/`](recovery/README.pt-BR.md)). **Salvar projeto** guarda a lista de IRs para a próxima vez. Mais detalhes em [`loader/`](loader/README.pt-BR.md).
 
 ### Possíveis recursos futuros
 
@@ -134,7 +134,7 @@ Ideias que pretendemos tentar. Nenhuma delas é garantida: cada uma depende do q
 
 ### Aviso
 
-Modificar firmware pode deixar o pedal inutilizável. Use por sua conta e risco. Antes de qualquer gravação, faça um backup da flash (por exemplo com um programador CH341A) e saiba como voltar ao firmware original pelo modo de atualização. Passo a passo, incluindo a recuperação com CH341A: [`recuperacao/`](recuperacao/README.pt-BR.md).
+Modificar firmware pode deixar o pedal inutilizável. Use por sua conta e risco. Antes de qualquer gravação, faça um backup da flash (por exemplo com um programador CH341A) e saiba como voltar ao firmware original pelo modo de atualização. Passo a passo, incluindo a recuperação com CH341A: [`recovery/`](recovery/README.pt-BR.md).
 
 "Zoom" é marca da Zoom Corporation. Este projeto não tem relação com a Zoom, nem aprovação ou suporte dela.
 

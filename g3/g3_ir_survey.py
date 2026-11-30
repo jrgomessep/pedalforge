@@ -5,12 +5,12 @@ g3_ir_survey.py - evaluates a folder of IRs: how much of each fits in a G3 CAB
 
 Metrics per IR:
   fs, channels, duration, t-60dB (time until the remaining energy drops 60 dB);
-  erro_cab   : RMS (dB) between the 1/6-octave smoothed curve and the fit
+  cab_error  : RMS (dB) between the 1/6-octave smoothed curve and the fit
                (what g3_cab_fit already reports);
-  detalhe    : RMS (dB) between the FINE curve (1/48 octave) and the fit,
+  detail     : RMS (dB) between the FINE curve (1/48 octave) and the fit,
                80 Hz..8 kHz -> detail the CAB can't reach (narrow peaks/notches);
-  cauda12    : % of the energy after 12 ms from the sound onset (what a ~512-tap FIR at 44.1 kHz would lose);
-  vale_max   : deepest narrow notch (dB below the smoothed curve), 80 Hz..8 kHz.
+  tail12     : % of the energy after 12 ms from the sound onset (what a ~512-tap FIR at 44.1 kHz would lose);
+  max_notch  : deepest narrow notch (dB below the smoothed curve), 80 Hz..8 kHz.
 
 Usage: python g3_ir_survey.py <irs_dir> [--csv output.csv] [--png png_dir] [--top 3]
 """
@@ -68,18 +68,18 @@ def decay(x, fs):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("pasta", type=Path)
+    ap.add_argument("folder", type=Path)
     ap.add_argument("--csv", type=Path)
     ap.add_argument("--png", type=Path)
     ap.add_argument("--top", type=int, default=3)
     a = ap.parse_args()
 
     rows, keep = [], {}
-    for p in sorted(a.pasta.glob("*.wav")):
+    for p in sorted(a.folder.glob("*.wav")):
         try:
             fs, ch, x = load(p)
         except Exception as e:                       # noqa: BLE001
-            print(f"{p.name}: nao lido ({e})")
+            print(f"{p.name}: not read ({e})")
             continue
         t6, f48, f6 = curves(x, fs)
         off = np.mean(t6[BAND])
@@ -87,20 +87,20 @@ def main():
         secs, rms, _ = fit(t6, restarts=6)
         fit_fine = cascade_db(secs, 0.0, FINE)
         det = float(np.sqrt(np.mean((f48 - fit_fine)[MID] ** 2)))
-        vale = float(np.max((f6 - f48)[MID]))
+        notch = float(np.max((f6 - f48)[MID]))
         t60, tail = decay(x, fs)
-        r = dict(ir=p.name, fs=fs, canais=ch, ms=round(1000 * len(x) / fs, 1), t60_ms=round(t60, 1),
-                 erro_cab=round(rms, 2), detalhe=round(det, 2), vale_max=round(vale, 1),
-                 cauda12=round(tail, 2))
+        r = dict(ir=p.name, fs=fs, channels=ch, ms=round(1000 * len(x) / fs, 1), t60_ms=round(t60, 1),
+                 cab_error=round(rms, 2), detail=round(det, 2), max_notch=round(notch, 1),
+                 tail12=round(tail, 2))
         rows.append(r)
         keep[p.name] = (t6, f48, fit_fine)
         print(f"{p.name[:44]:44s} fs={fs:5d} ch={ch} {r['ms']:7.1f}ms t60={r['t60_ms']:7.1f}ms "
-              f"cab={rms:5.2f} det={det:5.2f} vale={vale:5.1f} cauda12={tail:6.2f}%")
+              f"cab={rms:5.2f} det={det:5.2f} vale={notch:5.1f} cauda12={tail:6.2f}%")
 
-    rows.sort(key=lambda r: r["detalhe"], reverse=True)
-    print("\nmais caracteristicos (maior detalhe fora do alcance do CAB):")
+    rows.sort(key=lambda r: r["detail"], reverse=True)
+    print("\nmost characteristic (most detail out of the CAB's reach):")
     for r in rows[:a.top]:
-        print(f"  {r['ir']}: detalhe {r['detalhe']} dB, vale {r['vale_max']} dB, cauda12 {r['cauda12']}%")
+        print(f"  {r['ir']}: detalhe {r['detail']} dB, vale {r['max_notch']} dB, cauda12 {r['tail12']}%")
 
     if a.csv:
         with a.csv.open("w", newline="", encoding="utf-8") as fh:
@@ -119,7 +119,7 @@ def main():
             g.semilogx(FINE, f48, lw=.8, label="IR (1/48 oit.)")
             g.semilogx(FINE, ff, lw=1.6, label="CAB ajustado")
             g.set_ylim(-45, 15); g.grid(True, which="both", alpha=.3); g.legend(loc="lower left")
-            g.set_title(f"{r['ir']}  detalhe {r['detalhe']} dB  cauda>12ms {r['cauda12']}%")
+            g.set_title(f"{r['ir']}  detalhe {r['detail']} dB  cauda>12ms {r['tail12']}%")
         fig.tight_layout(); fig.savefig(a.png / "irs_top.png", dpi=90)
         print("->", a.png / "irs_top.png")
 

@@ -13,7 +13,7 @@ Variants:
 All at 44.1 kHz. Level matched by the 200 Hz..3 kHz average.
 Error = RMS (dB) against the full IR at 1/48 octave, per band.
 
-Usage: python g3_cabir_sim.py --ir irs/a.wav=analises/a.json [--ir ...] --png saida.png
+Usage: python g3_cabir_sim.py --ir irs/a.wav=analysis/a.json [--ir ...] --png output.png
 """
 import argparse
 import json
@@ -74,12 +74,13 @@ def main():
             from math import gcd
             g = gcd(FS, fs)
             x = resample_poly(x, FS // g, fs // g)
-        blk = json.loads(Path(js).read_text())["bloco"]
+        fit = json.loads(Path(js).read_text())
+        blk = fit.get("block") or fit["bloco"]      # bloco: fits saved before the English rename
         Hir = np.fft.rfft(x, NFFT)
         Hb = biquad_H(blk, flin)
         # Hybrid (short FIR + biquads) was tested on 28/11 with 32 truncated taps and with 32
         # least-squares taps over the fixed biquads: no improvement (Orange got worse). It would need
-        # a joint fit; outside this simulation. See DIARIO.
+        # a joint fit; outside this simulation. See work diary.
         variants = {
             "CAB atual (6 biquads)": Hb,
             "FIR 128 taps (2,9 ms)": np.fft.rfft(fade(x, 128), NFFT),
@@ -108,7 +109,7 @@ def main():
         for lo, _, _ in BANDS[1:]:
             ax2.axvline(lo, color="gray", lw=.5, ls=":")
         ax2.set_xlim(80, 16000); ax2.set_ylim(0, 8); ax2.grid(True, which="both", alpha=.25)
-        ax2.legend(loc="upper left", fontsize=8); ax2.set_title("erro contra o IR completo (dB, RMS local)")
+        ax2.legend(loc="upper left", fontsize=8); ax2.set_title("error against the full IR (dB, local RMS)")
     fig.tight_layout()
     fig.savefig(a.png, dpi=85)
     print("->", a.png)

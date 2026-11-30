@@ -4,6 +4,7 @@
 >
 > - É histórico: o estado atual do projeto está nos READMEs. Comandos, nomes de arquivo e scripts citados podem ter mudado ou não existir mais.
 > - O projeto se chamava **stompsmith** nessa época; hoje é **PedalForge**.
+> - Arquivos e opções foram depois renomeados para inglês. Principais: `build_cabir_secao.py` → `build_cabir_section.py`, `cabir_banco2.h` → `cabir_bank2.h`, `filtros.h`/`make_filtros.py` → `filters.h`/`make_filters.py`, `g3_confere_dump.py` → `g3_check_dump.py`, `g3_atualizar.py` + `Atualizar G3.bat` → `loader/update.py` + `Update Zoom.bat`, `g3_mapa_efeitos_2.10.md` → `g3_effects_map_2.10.md`, `g3_efeitos_firmware_2.10.md` → `g3_firmware_effects_2.10.md`. Opções: `--banco` → `--bank`, `--arte` → `--art`, `--saida` → `--output`, `--secao` → `--section`, `--formato` → `--format`, `--codigo-bomber` → `--bomber-code`, `--sem-margem` → `--no-margin`.
 > - Caminhos do PC original foram trocados por marcadores: `<pasta de trabalho>`, `<trabalho>` (seções extraídas), `<saidas>` (imagens geradas) e `<dumps>`.
 > - Firmware, dumps e imagens citados nunca fizeram parte deste repositório.
 

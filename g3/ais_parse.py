@@ -22,4 +22,4 @@ while p<len(d):
         print(f'{p:#06x} SeqReadEnable'); p+=4
     else:
         print(f'{p:#06x} opcode desconhecido {op:#010x}'); break
-print('fim em',hex(p),'de',hex(len(d)),'| contagem:',dict(cnt))
+print('end at',hex(p),'of',hex(len(d)),'| count:',dict(cnt))

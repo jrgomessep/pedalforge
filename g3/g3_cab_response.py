@@ -53,13 +53,13 @@ def response(block, freqs, fs):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("secoes", type=Path)
-    ap.add_argument("saida", type=Path)
+    ap.add_argument("sections", type=Path)
+    ap.add_argument("output", type=Path)
     ap.add_argument("--fs", type=float, default=44100.0)
     a = ap.parse_args()
-    a.saida.mkdir(parents=True, exist_ok=True)
+    a.output.mkdir(parents=True, exist_ok=True)
 
-    mem = Mem(a.secoes)
+    mem = Mem(a.sections)
     ptrs, cabs = load_cabs(mem)
     freqs = np.geomspace(20, a.fs / 2 * 0.999, 600)
 
@@ -76,21 +76,21 @@ def main():
         above = freqs[(freqs > pk) & (db_norm < db_norm.max() - 6)]
         lp = above[0] if len(above) else float("nan")
         ints = [struct.unpack("<I", struct.pack("<f", x))[0] for x in blk[5:9]]
-        rows.append(dict(cab=k, addr=hex(p), pico_hz=round(pk), menos6db_acima_hz=round(lp) if lp == lp else "",
-                         faixa_db=round(db_norm.max() - db_norm.min(), 1), raio_polo_max=round(rmax, 5),
-                         atrasos=ints, mistura=[round(blk[48], 3), round(blk[49], 3)]))
+        rows.append(dict(cab=k, addr=hex(p), peak_hz=round(pk), minus6db_above_hz=round(lp) if lp == lp else "",
+                         range_db=round(db_norm.max() - db_norm.min(), 1), max_pole_radius=round(rmax, 5),
+                         delays=ints, mix=[round(blk[48], 3), round(blk[49], 3)]))
         ax = axes.flat[k]
         ax.semilogx(freqs, db_norm)
         ax.set_title(f"CAB {k}  {p:#x}" + ("  INSTAVEL" if rmax >= 1 else ""), fontsize=9)
         ax.grid(True, which="both", alpha=0.3)
         ax.set_ylim(-40, 20)
     axes.flat[-1].axis("off")
-    fig.suptitle(f"Zoom G3 2.10 - gabinetes (so biquads 13..47), fs={a.fs:.0f} Hz, 0 dB em 1 kHz")
+    fig.suptitle(f"Zoom G3 2.10 - cabinets (biquads 13..47 only), fs={a.fs:.0f} Hz, 0 dB at 1 kHz")
     fig.tight_layout()
-    png = a.saida / "g3_cabs.png"
+    png = a.output / "g3_cabs.png"
     fig.savefig(png, dpi=80)
 
-    with open(a.saida / "g3_cabs.csv", "w", newline="", encoding="utf-8") as f:
+    with open(a.output / "g3_cabs.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)

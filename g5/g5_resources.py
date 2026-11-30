@@ -1,5 +1,5 @@
 """List PE resources of a Zoom updater and check whether each looks like an AIS stream.
-Usage: g5_recursos.py <updater.exe> [<bin_resource.bin>]
+Usage: g5_resources.py <updater.exe> [<bin_resource.bin>]
 With the second argument, the BIN resource (the firmware image) is saved there."""
 import collections
 import hashlib

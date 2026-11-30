@@ -28,7 +28,7 @@ As duas foram gravadas e **testadas num pedal real** (G3 e G5, 29/11/2026).
 1. Aponte o updater oficial (o loader confere o SHA-256, reconhece a pedaleira e lembra o caminho).
 2. Adicione IRs `.wav` de qualquer pasta. Para cada um você define a ordem (= posição no knob IR), o nome de 3 linhas (até 6, 5 e 6 caracteres: na G3, a linha do meio com mais de 5 invade o elemento vizinho no display; o nome sugerido vem das 3 primeiras palavras do arquivo), os pontos (256, 512, 768 ou 1024), o canal, se iguala o volume e se corta o silêncio do início. O gráfico compara o IR inteiro com o que vai para o pedal e mostra quanto da cauda se perde.
 3. O medidor mostra quanto cada IR ocupa na seção nova (IR de 1024 pontos = 2.048 B, de 512 = 1.024 B, de 256 = 512 B) e quanto sobra. Se não couber, ou se houver mais IRs do que a pedaleira aceita, o botão de gerar fica bloqueado.
-4. **Gerar .bin** salva `bin_resource_mod.bin`, `relatorio.json` e `projeto_loader.json` numa pasta fora do projeto. A pasta é escolhida na primeira vez e depois reaproveitada (ela aparece ao lado do botão; **Trocar pasta...** muda). **Enviar para a pedaleira** confere a imagem com a pedaleira e abre o updater da Zoom já com ela.
+4. **Gerar .bin** salva `bin_resource_mod.bin`, `report.json` e `loader_project.json` numa pasta fora do projeto. A pasta é escolhida na primeira vez e depois reaproveitada (ela aparece ao lado do botão; **Trocar pasta...** muda). **Enviar para a pedaleira** confere a imagem com a pedaleira e abre o updater da Zoom já com ela.
 
 **IR no lugar de um CAB** é a segunda aba: troca a resposta de um dos 22 gabinetes dos amps (CAB 0–21) por uma aproximação de um IR. A G3 e a G5 têm os mesmos 22 CABs. Não ocupa espaço na seção nova, mas o CAB só tem 6 filtros, então a aba mostra no gráfico o CAB original, o IR e o ajuste (com o erro RMS). O ajuste leva de 5 a 15 s por IR. O rótulo do CAB no display pode ficar como está ou usar textos que já existem no firmware.
 
@@ -38,16 +38,16 @@ Faça o backup da flash antes da primeira gravação ([G3](../g3/docs/hardware/b
 
 ## Enviar um .bin sem a janela
 
-`Atualizar Zoom.bat` (ou `python loader/atualizar.py <bin> --updater <updater oficial>`) valida um `.bin` contra a pedaleira do updater (stream AIS, limite da flash, o `relatorio.json` ao lado) e abre o updater da Zoom com ele. `--so-montar saida.exe` só monta a cópia do updater.
+`Update Zoom.bat` (ou `python loader/update.py <bin> --updater <updater oficial>`) valida um `.bin` contra a pedaleira do updater (stream AIS, limite da flash, o `report.json` ao lado) e abre o updater da Zoom com ele. `--build-only saida.exe` só monta a cópia do updater.
 
 ## Arquivos
 
 | Arquivo | Função |
 |---|---|
 | `loader.py` | A janela: IRs, medidor de memória, trocas de CAB, gerar e enviar. |
-| `nucleo.py` | Núcleo (sem janela): lê o updater, processa IRs, calcula espaço, ajusta CABs e chama o montador da pedaleira (`g3/g3_rebuild_image.py` ou `g5/g5_imagem.py`). `python nucleo.py projeto.json <updater> <saida>` gera pela linha de comando. |
-| `pedais.py` | As pedaleiras suportadas e o que muda entre elas (modelo, endereços, mapa da flash, modo de atualização). |
-| `atualizar.py` | Valida um `.bin` e abre o updater oficial com ele. |
+| `core.py` | Núcleo (sem janela): lê o updater, processa IRs, calcula espaço, ajusta CABs e chama o montador da pedaleira (`g3/g3_rebuild_image.py` ou `g5/g5_image.py`). `python core.py projeto.json <updater> <saida>` gera pela linha de comando. |
+| `pedals.py` | As pedaleiras suportadas e o que muda entre elas (modelo, endereços, mapa da flash, modo de atualização). |
+| `update.py` | Valida um `.bin` e abre o updater oficial com ele. |
 | `i18n.py` | Idioma da janela (português/inglês); `python i18n.py` confere se todo texto tem tradução. |
 
 As configurações (updater, pastas, idioma, última pedaleira) ficam em `%APPDATA%\pedalforge\loader.json`. Se ele ainda não existir, as configurações de antes da troca de nome (`%APPDATA%\stompsmith\loader.json`) ou do loader antigo da G3 (`g3_loader.json`) são lidas uma vez.

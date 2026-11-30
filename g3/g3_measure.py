@@ -3,7 +3,7 @@
 g3_measure.py - measures the G3 CAB response with an exponential sweep (Farina).
 
 1) Generate the sweep:
-    python g3_measure.py gerar testes/sweep_44k1.wav
+    python g3_measure.py generate testes/sweep_44k1.wav
    (44.1 kHz, mono, 24 bits, -12 dBFS, 20 Hz..20 kHz, 10 s,
     with 1 s of silence before and 3 s after)
 
@@ -11,7 +11,7 @@ g3_measure.py - measures the G3 CAB response with an exponential sweep (Farina).
     CAB 22 (neutral) and the target CAB (e.g. 15).
 
 3) Analyze:
-    python g3_measure.py analisar <secoes> testes/rec_cab22.wav testes/rec_cab15.wav --cab 15 --png testes/cab15_medido.png
+    python g3_measure.py analyze <sections> testes/rec_cab22.wav testes/rec_cab15.wav --cab 15 --png testes/cab15_medido.png
 
    The measured response is |H_cab| / |H_cab22|: the amp, the converters and the
    interface cancel out (as long as the amp is in its linear range: Gain at minimum).
@@ -41,7 +41,7 @@ def sweep(fs=FS):
     return x, inv
 
 
-def gerar(path):
+def generate(path):
     x, _ = sweep()
     x = 10 ** (-12 / 20) * x
     y = np.concatenate([np.zeros(int(PRE * FS)), x, np.zeros(int(POST * FS))])
@@ -51,7 +51,7 @@ def gerar(path):
     print(f"sweep: {path} ({len(y)/FS:.1f} s, {FS} Hz, -12 dBFS)")
 
 
-def ler(path):
+def load_wav(path):
     fs, x = wavfile.read(path)
     if x.ndim > 1:
         x = x[:, np.argmax(np.max(np.abs(x), axis=0))]   # channel with signal
@@ -60,11 +60,11 @@ def ler(path):
         pass
     x /= np.max(np.abs(x)) or 1
     if fs != FS:
-        sys.exit(f"{path}: taxa {fs} Hz; grave a Song em {FS} Hz")
+        sys.exit(f"{path}: rate {fs} Hz; record the Song at {FS} Hz")
     return x
 
 
-def resposta(rec, freqs):
+def measured_response(rec, freqs):
     _, inv = sweep()
     h = fftconvolve(rec, inv)
     k = int(np.argmax(np.abs(h)))
@@ -76,27 +76,27 @@ def resposta(rec, freqs):
     return np.interp(freqs, f, db), np.max(np.abs(rec))
 
 
-def analisar(a):
+def analyze(a):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from g3_map_effects import Mem
     from g3_cab_response import load_cabs, response
     freqs = np.geomspace(30, 16000, 400)
-    r0, _ = resposta(ler(a.ref), freqs)
-    r1, _ = resposta(ler(a.alvo), freqs)
-    med = r1 - r0
-    _, cabs = load_cabs(Mem(a.secoes))
-    blk = cabs[a.cab] if a.bloco is None else __import__("json").loads(Path(a.bloco).read_text())["bloco"]
+    r0, _ = measured_response(load_wav(a.ref), freqs)
+    r1, _ = measured_response(load_wav(a.target), freqs)
+    meas = r1 - r0
+    _, cabs = load_cabs(Mem(a.sections))
+    blk = cabs[a.cab] if a.block is None else (lambda f: f.get("block") or f["bloco"])(__import__("json").loads(Path(a.block).read_text()))
     p44 = response(blk, freqs, 44100)[0]
     p48 = response(blk, freqs, 48000)[0]
     ref = (freqs > 200) & (freqs < 3000)
-    med -= np.mean(med[ref]); p44 -= np.mean(p44[ref]); p48 -= np.mean(p48[ref])
-    banda = (freqs > 60) & (freqs < 8000)
-    e44 = np.sqrt(np.mean((med - p44)[banda] ** 2)); e48 = np.sqrt(np.mean((med - p48)[banda] ** 2))
+    meas -= np.mean(meas[ref]); p44 -= np.mean(p44[ref]); p48 -= np.mean(p48[ref])
+    band = (freqs > 60) & (freqs < 8000)
+    e44 = np.sqrt(np.mean((meas - p44)[band] ** 2)); e48 = np.sqrt(np.mean((meas - p48)[band] ** 2))
     print(f"desvio RMS medido x previsto (60 Hz-8 kHz): 44,1 kHz = {e44:.2f} dB | 48 kHz = {e48:.2f} dB")
     if a.png:
         import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
         plt.figure(figsize=(9, 5))
-        plt.semilogx(freqs, med, label="medido (CAB / CAB 22)", lw=2)
+        plt.semilogx(freqs, meas, label="medido (CAB / CAB 22)", lw=2)
         plt.semilogx(freqs, p44, "--", label="previsto, fs = 44,1 kHz")
         plt.semilogx(freqs, p48, ":", label="previsto, fs = 48 kHz")
         plt.grid(True, which="both", alpha=.3); plt.legend(); plt.xlabel("Hz"); plt.ylabel("dB")
@@ -107,14 +107,14 @@ def analisar(a):
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
-    g = sp.add_parser("gerar"); g.add_argument("saida", type=Path)
-    an = sp.add_parser("analisar")
-    an.add_argument("secoes", type=Path); an.add_argument("ref", type=Path); an.add_argument("alvo", type=Path)
+    g = sp.add_parser("generate"); g.add_argument("output", type=Path)
+    an = sp.add_parser("analyze")
+    an.add_argument("sections", type=Path); an.add_argument("ref", type=Path); an.add_argument("target", type=Path)
     an.add_argument("--cab", type=int, default=15)
-    an.add_argument("--bloco", help="json do g3_cab_fit.py (para medir depois da troca)")
+    an.add_argument("--block", help="json from g3_cab_fit.py (to measure after the swap)")
     an.add_argument("--png", type=Path)
     a = ap.parse_args()
-    gerar(a.saida) if a.cmd == "gerar" else analisar(a)
+    generate(a.output) if a.cmd == "generate" else analyze(a)
 
 
 if __name__ == "__main__":

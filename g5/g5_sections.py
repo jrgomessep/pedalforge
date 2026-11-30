@@ -1,7 +1,7 @@
 """Save each loadable section of a G5 firmware image (AIS stream) as secNN_<addr>.bin,
 the same layout g3/g3_extract.py writes for the G3.
-Usage: g5_secoes.py <bin_resource.bin> <output_dir>
-The BIN resource comes from g5_recursos.py <updater.exe> <bin_resource.bin>."""
+Usage: g5_sections.py <bin_resource.bin> <output_dir>
+The BIN resource comes from g5_resources.py <updater.exe> <bin_resource.bin>."""
 import sys
 from pathlib import Path
 

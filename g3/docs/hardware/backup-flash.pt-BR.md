@@ -15,7 +15,7 @@ Antes de gravar qualquer firmware modificado, faça uma cópia completa da flash
 | Tipo | flash SPI (série 25), 8 Mbit = **1 MB**, SOIC-8, 3,3 V |
 | Pino 1 | canto com a bolinha, junto à serigrafia "1" (perto do R40) |
 
-![Pontos de solda ao lado do IC3](g3-flash-pontos-solda.jpg)
+![Pontos de solda ao lado do IC3](g3-flash-solder-points.jpg)
 
 ## Material
 
@@ -40,9 +40,9 @@ A pinça SOIC-8 não é prática aqui: a flash fica colada ao DSP. Por isso os f
 
 No CH341A, os fios entram no soquete ZIF na área "25xx", nas **4 últimas posições de cada fileira, do lado da USB**, como se fosse um chip DIP-8: roxo, azul, verde e amarelo numa fileira; laranja, vermelho, marrom e preto na outra, com o pino 1 de frente para o 8. Confira por continuidade com o header lateral do CH341A (GND/3V3/MOSI/CLK/MISO/CS) antes de ligar.
 
-![Fios no soquete do CH341A](g3-ch341a-soquete.jpg)
+![Fios no soquete do CH341A](g3-ch341a-socket.jpg)
 
-![Ordem das cores no soquete](g3-ch341a-ordem-fios.jpg)
+![Ordem das cores no soquete](g3-ch341a-wire-order.jpg)
 
 ### Teste os pontos antes de qualquer leitura
 
@@ -78,7 +78,7 @@ Um fio trocado ou um curto pode danificar a flash ou o programador, e uma leitur
 Depois de gravar um firmware modificado, um dump novo pode ser conferido com:
 
 ```sh
-python g3_confere_dump.py <dump.bin> <bin_resource_mod.bin> [<dump_de_referencia.bin>]
+python g3_check_dump.py <dump.bin> <bin_resource_mod.bin> [<dump_de_referencia.bin>]
 ```
 
 ## Recuperação

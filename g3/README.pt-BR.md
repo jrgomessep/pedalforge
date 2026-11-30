@@ -19,26 +19,26 @@
 
 O `Loader Zoom.bat`, na raiz do projeto, monta o CabIR com os **seus** IRs, sem compilador e sem linha de comando. O mesmo loader serve para a G3 e para a G5: ele reconhece a pedaleira pelo updater oficial. Ver [`../loader/README.pt-BR.md`](../loader/README.pt-BR.md).
 
-Na G3 a seção nova tem 10.952 B (quatro IRs de 1024 pontos e um de 512, mais a arte do CabIR no display). O loader usa o CabIR pré-compilado em `cabir/cabir_modelo.json` (até 10 IRs, amostras no fim da seção), que **foi gravado e testado num pedal real** (29/11/2026), assim como a aba **IR no lugar de um CAB**. Mesmo assim, faça o backup da flash antes da primeira gravação.
+Na G3 a seção nova tem 10.952 B (quatro IRs de 1024 pontos e um de 512, mais a arte do CabIR no display). O loader usa o CabIR pré-compilado em `cabir/cabir_model.json` (até 10 IRs, amostras no fim da seção), que **foi gravado e testado num pedal real** (29/11/2026), assim como a aba **IR no lugar de um CAB**. Mesmo assim, faça o backup da flash antes da primeira gravação.
 
-Para quem mexe no código C: `python cabir/compilar_modelo.py` recompila o modelo (precisa do CGT da TI). Ele roda um autoteste que confere que a seção montada em Python é idêntica à compilada.
+Para quem mexe no código C: `python cabir/compile_model.py` recompila o modelo (precisa do CGT da TI). Ele roda um autoteste que confere que a seção montada em Python é idêntica à compilada.
 
 ## Pré-requisitos
 
 - Python 3.12 e `pip install -r ../requirements.txt`.
 - [TI C6000 CGT 8.5.0.LTS](https://www.ti.com/tool/C6000-CGT) (`cl6x`). Defina `C6000_CGT` com a pasta da instalação; se não definir, os scripts procuram em `~/Downloads/ti-cgt-c6000_8.5.0.LTS`.
-- O updater oficial **"Zoom G3v2 G3X System v2.10 Updater.exe"**. O loader e o `loader/atualizar.py` conferem o SHA-256.
+- O updater oficial **"Zoom G3v2 G3X System v2.10 Updater.exe"**. O loader e o `loader/update.py` conferem o SHA-256.
 
 ## Variáveis de ambiente
 
 | Variável | Para quê | Padrão |
 |---|---|---|
-| `G3_SECOES` | pasta com as seções extraídas pelo `g3_extract.py` | `g3/work/secoes_2.10` |
+| `G3_SECTIONS` (ou o antigo `G3_SECOES`) | pasta com as seções extraídas pelo `g3_extract.py` | `g3/work/sections_2.10` |
 | `C6000_CGT` | instalação do compilador da TI | `~/Downloads/ti-cgt-c6000_8.5.0.LTS` |
 | `CABIR_TMP` | pasta para os temporários do build | temporário do sistema |
-| `G3_IMAGENS` | pasta inicial da janela do `loader/atualizar.py` | pasta atual |
+| `G3_IMAGES` (ou o antigo `G3_IMAGENS`) | pasta inicial da janela do `loader/update.py` | pasta atual |
 
-No Git Bash, use `MSYS_NO_PATHCONV=1` nos comandos com `--banco`. Sem isso, os argumentos com "/" e "," viram caminhos.
+No Git Bash, use `MSYS_NO_PATHCONV=1` nos comandos com `--bank`. Sem isso, os argumentos com "/" e "," viram caminhos.
 
 ## Gerar a imagem com o CabIR
 
@@ -46,25 +46,25 @@ Rodar de dentro de `g3/`:
 
 ```sh
 # 1. extrair as seções do updater (uma vez)
-python g3_extract.py "<Zoom G3v2 G3X System v2.10 Updater.exe>" work/secoes_2.10
+python g3_extract.py "<Zoom G3v2 G3X System v2.10 Updater.exe>" work/sections_2.10
 
 # 2. converter cada IR (.wav) num header C (512 ou 1024 pontos)
-python cabir/make_ir_header.py "<seu IR>.wav" --nome ir_a --n 1024 --saida cabir/ir_a.h
+python cabir/make_ir_header.py "<seu IR>.wav" --name ir_a --n 1024 --output cabir/ir_a.h
 #    ... um por IR, até 5 (o espaço da seção manda: hoje 4x1024 + 1x512)
 
 # 3. arte do display
 python cabir/make_art.py
 
 # 4. compilar o CabIR e montar a seção nova
-MSYS_NO_PATHCONV=1 python cabir/build_cabir_secao.py cabir/cabir_f14.c --formato 2 \
+MSYS_NO_PATHCONV=1 python cabir/build_cabir_section.py cabir/cabir_f14.c --format 2 \
   --extra cabir/ui_stubs.asm \
-  --banco "cabir/ir_a.h=IR/NOME/LINHA3,cabir/ir_b.h=IR/NOME/LINHA3,..." \
-  --arte cabir/arte_cabir.rle --knobs cabir/f14_knobs.json --codigo-bomber \
-  --saida cabir/f14_cabir.json --secao cabir/f14_secao.bin
+  --bank "cabir/ir_a.h=IR/NOME/LINHA3,cabir/ir_b.h=IR/NOME/LINHA3,..." \
+  --art cabir/cabir_art.rle --knobs cabir/f14_knobs.json --bomber-code \
+  --output cabir/f14_cabir.json --section cabir/f14_section.bin
 
 # 5. aplicar no firmware e gerar o .bin
-python g3_rebuild_image.py "<updater.exe>" saida_f14 \
-  --alteracoes cabir/f14_cabir.json --secao-nova C0108000=cabir/f14_secao.bin
+python g3_rebuild_image.py "<updater.exe>" output_f14 \
+  --changes cabir/f14_cabir.json --new-section C0108000=cabir/f14_section.bin
 ```
 
 O máximo do knob IR é o campo `+0x0A` do registro "IR" em `cabir/f14_knobs.json`, e tem de ser igual ao número de IRs menos 1.
@@ -75,9 +75,9 @@ Com os mesmos 5 IRs da versão gravada, esses passos reproduziam a imagem byte a
 
 0. Tenha um backup da flash ([`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.pt-BR.md)).
 1. Pedal com POWER em OFF. Segure os dois PATCH SELECT (▼ e ▲) e conecte o USB. O display mostra "Ready for version update!".
-2. Rode `Atualizar Zoom.bat`, na raiz do projeto (ou `python ../loader/atualizar.py saida_f14/bin_resource_mod.bin --updater "<updater.exe>"`). O script valida a imagem e abre o updater da Zoom com ela.
+2. Rode `Update Zoom.bat`, na raiz do projeto (ou `python ../loader/update.py output_f14/bin_resource_mod.bin --updater "<updater.exe>"`). O script valida a imagem e abre o updater da Zoom com ela.
 
-A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --secao-nova` já completa com zeros até lá. Um fim em `0xF2108` travou o carregador em "Now Writing".
+A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --new-section` já completa com zeros até lá. Um fim em `0xF2108` travou o carregador em "Now Writing".
 
 **Recuperação:** uma gravação interrompida não afeta o modo de atualização (testado). Basta repetir o passo 1 e gravar uma imagem conhecida ou o updater original.
 
@@ -85,24 +85,24 @@ A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --secao-nova` j�
 
 | Script | Função |
 |---|---|
-| [`../loader/`](../loader/README.pt-BR.md) | A janela do loader (G3 e G5), o núcleo e o `atualizar.py`. |
-| `cabir/compilar_modelo.py` | Compila o CabIR uma vez e grava `cabir/cabir_modelo.json` (só para quem altera o C). |
+| [`../loader/`](../loader/README.pt-BR.md) | A janela do loader (G3 e G5), o núcleo e o `update.py`. |
+| `cabir/compile_model.py` | Compila o CabIR uma vez e grava `cabir/cabir_model.json` (só para quem altera o C). |
 | `g3_extract.py` | Extrai do updater as seções do firmware e o catálogo de efeitos. |
 | `g3_map_effects.py` | Mapa dos efeitos (descritores, parâmetros, código); classe `Mem` usada pelos outros scripts. |
 | `ais_parse.py` | Lê um stream AIS (formato de boot do DSP). |
 | `g3_rebuild_image.py` | Aplica alterações (CABs, rótulos, JSON de patches, seção nova) e gera o `.bin`. |
-| `g3_confere_dump.py` | Confere um dump da flash (CH341A) depois de uma gravação. |
+| `g3_check_dump.py` | Confere um dump da flash (CH341A) depois de uma gravação. |
 | `g3_cab_response.py` | Resposta em frequência dos CABs originais. |
 | `g3_cab_fit.py` | Ajusta um IR aos biquads de um CAB (substituição só de dados). |
 | `g3_ir_survey.py` | Avalia uma pasta de IRs: comprimento, cauda, ajuste. |
-| `g3_cabir_sim.py` / `g3_comparativo_cabs.py` | Simulam CAB original × IR convertido em CAB × CabIR (FIR). |
+| `g3_cabir_sim.py` / `g3_compare_cabs.py` | Simulam CAB original × IR convertido em CAB × CabIR (FIR). |
 | `g3_measure.py` | Mede a resposta do pedal com um sweep gravado pela interface USB. |
 | `cabir/` | Código do CabIR (C para C674x), build, geradores de header de IR, filtros e arte. |
 
 ## Documentação
 
 - [`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.pt-BR.md): backup da flash com CH341A (pontos na placa, ligação, cuidados, mapa da flash e recuperação). **Leia antes de gravar.**
-- [`docs/g3_mapa_efeitos_2.10.md`](docs/g3_mapa_efeitos_2.10.md): mapa dos efeitos do firmware 2.10.
-- [`docs/g3_efeitos_firmware_2.10.md`](docs/g3_efeitos_firmware_2.10.md): catálogo dos efeitos.
+- [`docs/g3_effects_map_2.10.md`](docs/g3_effects_map_2.10.md): mapa dos efeitos do firmware 2.10.
+- [`docs/g3_firmware_effects_2.10.md`](docs/g3_firmware_effects_2.10.md): catálogo dos efeitos.
 - [`docs/disassembly.pt-BR.md`](docs/disassembly.pt-BR.md): como fazer o disassembly do firmware (G3 e G5) com as ferramentas da TI.
-- [`docs/diario-g3.md`](docs/diario-g3.md): o diário de trabalho do port para a G3: cada achado, hipótese e decisão, sessão a sessão. É um registro histórico; o estado atual está nos READMEs.
+- [`docs/work-diary.md`](docs/work-diary.md): o diário de trabalho do port para a G3: cada achado, hipótese e decisão, sessão a sessão. É um registro histórico; o estado atual está nos READMEs.

@@ -1,5 +1,5 @@
-# --- Material da Zoom: nunca versionar ---
-# updaters, firmware, seções extraídas e imagens geradas
+# --- Zoom material: never commit ---
+# updaters, firmware, extracted sections and built images
 *.exe
 *.zip
 *.bin
@@ -7,35 +7,41 @@
 work/
 g3/work/
 g5/work/
+output*/
 saida*/
+**/sections_*/
 **/secoes_*/
 
-# dumps da flash (CH341A)
+# flash dumps (CH341A)
 *.dump
 Dump*/
 dumps/
 
-# --- IRs de terceiros e o que é gerado a partir deles ---
+# --- third-party IRs and what is generated from them ---
 *.wav
 irs/
 **/cabir/ir_*.h
 
-# --- Saídas geradas pelos scripts ---
+# --- script outputs (old Portuguese names kept for files made before the rename) ---
+**/cabir/cabir_art.rle
 **/cabir/arte_cabir.rle
 **/cabir/f[0-9]*_cabir.json
+**/cabir/f[0-9]*_section.bin
 **/cabir/f[0-9]*_secao.bin
+**/cabir/*_bank.bin
 **/cabir/*_banco.bin
-analises/
-**/analises/
+analysis/
+**/analysis/
+report.json
 relatorio.json
 
-# --- Python / ambiente ---
+# --- Python / environment ---
 __pycache__/
 *.pyc
 .venv/
 venv/
 
-# --- Sistema / editor ---
+# --- system / editor ---
 Thumbs.db
 desktop.ini
 .DS_Store

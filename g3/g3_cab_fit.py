@@ -142,40 +142,40 @@ def check_stable(blk):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("secoes", type=Path)
+    ap.add_argument("sections", type=Path)
     ap.add_argument("--ir", type=Path)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--png", type=Path)
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
 
-    mem = Mem(a.secoes)
+    mem = Mem(a.sections)
     ptrs, cabs = load_cabs(mem)
     neutral = cabs[22]
     ref = reference_level(cabs)
 
     if a.self_test:
-        print(f"nivel de referencia (mediana dos CABs 0..21, 200 Hz-3 kHz): {ref:.2f} dB")
+        print(f"reference level (median of CABs 0..21, 200 Hz-3 kHz): {ref:.2f} dB")
         for k in range(22):
             tgt = response(cabs[k], GRID, FS)[0]
             secs, rms, mx = fit(tgt, restarts=6)
-            print(f"CAB {k:2d}: erro RMS {rms:5.2f} dB  max {mx:5.2f} dB")
+            print(f"CAB {k:2d}: RMS error {rms:5.2f} dB  max {mx:5.2f} dB")
         return
 
     if not a.ir or not a.out:
-        ap.error("use --ir e --out, ou --self-test")
+        ap.error("use --ir and --out, or --self-test")
     tgt, fs_ir = ir_target(a.ir)
     tgt = tgt - np.mean(tgt[BAND]) + ref          # match the level
     secs, rms, mx = fit(tgt)
     blk = build_block(neutral, secs)
     rmax = check_stable(blk)
     if rmax >= 0.9999:
-        raise SystemExit(f"ajuste instavel (raio {rmax:.5f}); nada foi gravado")
+        raise SystemExit(f"unstable fit (radius {rmax:.5f}); nothing was written")
     raw = struct.pack("<55f", *blk)
-    a.out.write_text(json.dumps(dict(ir=str(a.ir), fs_ir=fs_ir, fs_alvo=FS, erro_rms_db=round(rms, 2),
-                                     erro_max_db=round(mx, 2), raio_polo_max=round(rmax, 5),
-                                     bloco_hex=raw.hex(), bloco=blk), indent=1))
-    print(f"ajuste: erro RMS {rms:.2f} dB, max {mx:.2f} dB, raio {rmax:.5f} -> {a.out}")
+    a.out.write_text(json.dumps(dict(ir=str(a.ir), fs_ir=fs_ir, fs_target=FS, rms_error_db=round(rms, 2),
+                                     max_error_db=round(mx, 2), max_pole_radius=round(rmax, 5),
+                                     block_hex=raw.hex(), block=blk), indent=1))
+    print(f"fit: RMS error {rms:.2f} dB, max {mx:.2f} dB, radius {rmax:.5f} -> {a.out}")
 
     if a.png:
         import matplotlib
@@ -185,7 +185,7 @@ def main():
         plt.semilogx(GRID, tgt, label="IR (1/6 oit.)")
         plt.semilogx(GRID, response(blk, GRID, FS)[0], label="7 biquads (bloco G3)")
         plt.grid(True, which="both", alpha=.3); plt.legend(); plt.xlabel("Hz"); plt.ylabel("dB")
-        plt.title(f"{a.ir.name}: erro RMS {rms:.2f} dB")
+        plt.title(f"{a.ir.name}: RMS error {rms:.2f} dB")
         plt.savefig(a.png, dpi=90)
         print("->", a.png)
 

@@ -1,0 +1,537 @@
+#!/usr/bin/env python3
+#!/usr/bin/env python3
+"""
+core.py - headless core of the Zoom G3/G5 IR loader.
+
+Used by the window (loader.py) and usable from the command line:
+  - reads the official updater the user downloaded and recognizes the pedal by its
+    SHA-256 (pedals.py): G3 2.10 or G5 1.20;
+  - processes each IR (.wav from any folder): channel, sound onset, number of
+    taps (256/512/768/1024), normalization, int16 quantization;
+  - computes the space: the pedal's precompiled CabIR model gives the new-section size
+    (G3: 10,952 B, flash limit 0xF3000; G5: 30,068 B, the free RAM window);
+  - builds the CabIR section from the precompiled model, without needing TI's compiler;
+  - optionally fits IRs to the amps' CABs (g3_cab_fit, biquads only, 0 B in the section;
+    the G5 has the same 23 CAB blocks);
+  - generates the .bin with the pedal's builder (g3/g3_rebuild_image.py or
+    g5/g5_image.py), with their usual checks.
+
+Command-line usage (project saved by the window):
+    python core.py project.json <updater.exe> <output_dir>
+"""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+for _p in (HERE, ROOT / "g3", ROOT / "g3" / "cabir"):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+import pedals                                                   # noqa: E402
+from i18n import t                                              # noqa: E402
+
+DEFAULT_MODEL = pedals.G3.model
+DEFAULT_KNOBS = ROOT / "g3" / "cabir" / "f14_knobs.json"         # G3 knob records (the G5 builder makes its own)
+TAPS = (256, 512, 768, 1024)
+CHANNELS = ("left", "right", "average")
+CHANNEL_TEXT = {"left": "esquerdo", "right": "direito", "average": "media"}   # UI text key (i18n) per channel
+FS = 44100
+ESTIMATED_ART = 396                    # size of the art generated from G3 2.10 (checked when generating)
+LINE_MAX = 9                          # characters per name line on the display (bank maximum)
+LIMITS = (6, 5, 6)                    # CabIR name, per line (max 6): the 2nd one past 5-6 spills into the neighboring element (pedal, 29/11)
+LABEL_LIMITS = (9, 5, 9)             # CAB labels: firmware texts that already exist
+PROJECT_FORMAT = "pedalforge-loader-2"
+OLD_FORMATS = ("pedalforge-loader-1", "stompsmith-g3-loader-1")   # Portuguese keys; still open
+# keys and channel values of the old project formats
+LEGACY_KEYS = {"caminho": "path", "linhas": "lines", "pontos": "taps", "canal": "channel",
+               "normalizar": "normalize", "cortar_inicio": "trim_start", "rotulo": "label"}
+LEGACY_CHANNELS = {"esquerdo": "left", "direito": "right", "media": "average"}
+N_CABS = 22                            # CABs 0..21 (22 is the neutral one)
+TAP_GRID = np.geomspace(40, 16000, 200)   # curve grid for the window
+
+
+# ---------------------------------------------------------------- precompiled model
+class Model:
+    def __init__(self, d):
+        self.d = d
+        self.nir_max = d["nir_max"]
+        self.magic = int(d["magic"], 16)
+        self.sec_lo = int(d["section_lo"], 16)
+        self.sec_tam = d["section_size"]
+        self.code = bytes.fromhex(d["code_hex"])
+        self.code_addr = int(d["code_addr"], 16)
+        self.code_limit = int(d["code_limit"], 16)
+        self.prefix = bytes.fromhex(d["prefix_hex"])
+        self.sym = {k: int(v, 16) for k, v in d["symbols"].items()}
+        self.tested = bool(d.get("tested_on_pedal"))
+        if self.sec_lo + len(self.prefix) != self.sym["cabir_bank_samples"]:
+            raise ValueError("inconsistent model: the prefix does not end at the samples")
+
+    @classmethod
+    def load(cls, path=DEFAULT_MODEL):
+        return cls(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    def build_section(self, irs, art):
+        """irs: list of (q int16, scale, (L1, L2, L3)). Returns the new section's bytes
+        (without the art if art == b""). The art goes right after the samples, 4-aligned."""
+        n = len(irs)
+        if n > self.nir_max:
+            raise ValueError(t("no maximo {n} IRs", n=self.nir_max))
+        N = self.nir_max
+        sec = bytearray(self.prefix)
+        sizes = [len(q) for q, _, _ in irs]
+        starts = [sum(sizes[:k]) for k in range(n)]
+        pad = [0] * (N - n)
+        cab = struct.pack(f"<II{N}f{N}i{N}I{N}I", self.magic, n,
+                          *([float(e) for _, e, _ in irs] + pad),
+                          *([int(np.sum(q, dtype=np.int64)) for q, _, _ in irs] + pad),
+                          *(starts + pad), *(sizes + pad))
+        o = self.sym["cabir_bank"] - self.sec_lo
+        sec[o:o + len(cab)] = cab
+        names = bytearray(N * 3 * 12)
+        for k, (_, _, lin) in enumerate(irs):
+            for j, text in enumerate(lin):
+                b = text.encode("ascii")
+                names[(k * 3 + j) * 12:(k * 3 + j) * 12 + len(b)] = b
+        o = self.sym["cabir_bank_name"] - self.sec_lo
+        sec[o:o + len(names)] = names
+        for q, _, _ in irs:
+            sec += np.asarray(q, dtype="<i2").tobytes()
+        if art:
+            sec += bytes(-len(sec) % 4) + art + bytes(-len(art) % 4)
+        return bytes(sec)
+
+    def art_addr(self, total_taps):
+        o = len(self.prefix) + 2 * total_taps
+        return self.sec_lo + o + (-o % 4)
+
+    def space(self, taps, art=ESTIMATED_ART):
+        """New section usage for a list of tap counts."""
+        fixed = len(self.prefix)
+        samples = 2 * sum(taps)
+        align = -(fixed + samples) % 4
+        art_t = art + (-art % 4)
+        total = fixed + samples + align + art_t
+        return dict(limit=self.sec_tam, fixed=fixed, samples=samples, art=art_t + align,
+                    per_ir=[2 * p for p in taps], total=total, free=self.sec_tam - total,
+                    code=len(self.code), code_limit=self.code_limit - self.code_addr)
+
+
+# ---------------------------------------------------------------- IRs
+@dataclass
+class IR:
+    path: str
+    lines: list = field(default_factory=lambda: ["IR", "", ""])
+    taps: int = 1024
+    channel: str = "left"
+    normalize: bool = True
+    trim_start: bool = True
+
+    def validate(self):
+        if self.taps not in TAPS:
+            raise ValueError(t("{filename}: pontos tem de ser um de {taps}", filename=self.file_name(), taps=TAPS))
+        if self.channel not in CHANNELS:
+            raise ValueError(t("{filename}: canal invalido", filename=self.file_name()))
+        error = validate_lines(self.lines)
+        if error:
+            raise ValueError(f"{self.file_name()}: {error}")
+
+    def file_name(self):
+        return Path(self.path).name
+
+
+def validate_lines(lines, limits=LIMITS):
+    if len(lines) != 3:
+        return t("o nome precisa de 3 linhas")
+    for j, lin in enumerate(lines):
+        if len(lin) > limits[j]:
+            return t("linha {n} ('{text}') passa de {lim} caracteres", n=j + 1, text=lin, lim=limits[j])
+        if not all(32 <= ord(c) < 127 for c in lin) or '"' in lin or "\\" in lin:
+            return t("'{text}': use so letras, numeros e simbolos simples (sem acentos, aspas ou \\)", text=lin)
+    if not any(lin.strip() for lin in lines):
+        return t("o nome nao pode ficar vazio")
+    return None
+
+
+def fit_lines(lines, limits=LIMITS):
+    """Fits a name to validate_lines: 3 lines, simple ASCII only, cut to the limits.
+    E.g. ['MARSHALL', '4x12', 'GREENBACK'] -> ['MARSHA', '4x12', 'GREENB']."""
+    lin = [str(x) for x in (list(lines or []) + ["", "", ""])[:3]]
+    out = []
+    for j, x in enumerate(lin):
+        x = "".join(c for c in x if 32 <= ord(c) < 127 and c not in '"\\')
+        out.append(x[:limits[j]].rstrip())
+    if not any(x.strip() for x in out):
+        out[0] = "IR"
+    return out
+
+
+def suggested_name(path):
+    """3 lines from the first 3 words of the file name, truncated to LIMITS.
+    E.g. 'Orange 4x12 V30 shure57 cn.wav' -> ORANGE / 4x12 / V30."""
+    import re
+    pal = [p for p in Path(path).stem.replace("_", " ").replace("-", " ").split() if p]
+    lin = []
+    for j, p in enumerate(pal[:3]):
+        p = "".join(c for c in p if 32 <= ord(c) < 127 and c not in '"\\')
+        p = re.sub(r"(\d)X(\d)", r"\1x\2", p.upper())            # 4X12 -> 4x12
+        lin.append(p[:LIMITS[j]])
+    return (lin + ["", "", ""])[:3]
+
+
+def read_wav(path):
+    """(fs, channels, float matrix [samples, channels])."""
+    try:
+        import soundfile as sf
+        x, fs = sf.read(str(path), dtype="float64", always_2d=True)
+    except Exception:                                          # noqa: BLE001
+        from scipy.io import wavfile
+        fs, x = wavfile.read(path)
+        if np.issubdtype(x.dtype, np.integer):
+            x = x.astype(np.float64) / np.iinfo(x.dtype).max
+        x = np.atleast_2d(x.astype(np.float64).T).T
+    if x.size == 0:
+        raise ValueError(t("{filename}: arquivo sem amostras", filename=Path(path).name))
+    return fs, x.shape[1], x
+
+
+def _signal(ir):
+    """IR signal at 44.1 kHz, with channel and onset applied."""
+    from math import gcd
+    fs, ch, x = read_wav(ir.path)
+    if ir.channel == "right" and ch > 1:
+        s = x[:, 1]
+    elif ir.channel == "average" and ch > 1:
+        s = x.mean(axis=1)
+    else:
+        s = x[:, 0]
+    if ir.trim_start:                                        # same criterion as g3_ir_survey.load
+        pk = np.max(np.abs(s)) or 1
+        on = int(np.argmax(np.abs(s) > pk * 0.01))
+        s = s[max(0, on - 8):]
+    if fs != FS:
+        from scipy.signal import resample_poly
+        g = gcd(FS, fs)
+        s = resample_poly(s, FS // g, fs // g)
+    return fs, ch, s
+
+
+def _curve(h):
+    n = 1 << 15
+    f = np.fft.rfftfreq(n, 1 / FS)
+    p = np.abs(np.fft.rfft(h, n)) ** 2
+    out = np.empty(len(TAP_GRID))
+    for i, g in enumerate(TAP_GRID):                               # 1/6 octave
+        m = (f[1:] >= g * 2 ** (-1 / 12)) & (f[1:] <= g * 2 ** (1 / 12))
+        out[i] = 10 * np.log10(np.mean(p[1:][m]) + 1e-20) if m.any() else np.nan
+    return out
+
+
+def process(ir):
+    """Converts an IR. Returns a dict with q (int16), esc, q_error_db, tail_pct, duration_ms, fs,
+    channels and the curves (dB on TAP_GRID) of the full IR and the truncated IR."""
+    from make_ir_header import convert
+    ir.validate()
+    fs, ch, s = _signal(ir)
+    q, scl, err = convert(s, FS, ir.taps, normalize=ir.normalize)
+    e = s ** 2
+    tot = float(np.sum(e)) or 1.0
+    tail_cut = 100.0 * float(np.sum(e[ir.taps:])) / tot
+    h = q.astype(np.float64) * scl
+    # the full IR on the same scale as the truncated one (same normalization gain)
+    m = min(len(s), ir.taps)
+    k = float(np.dot(h[:m], s[:m]) / (np.dot(s[:m], s[:m]) or 1))
+    return dict(q=q, scl=float(np.float32(scl)), q_error_db=float(err), tail_pct=tail_cut,
+                duration_ms=1000.0 * len(s) / FS, fs=fs, channels=ch,
+                full_curve=_curve(s * k), cut_curve=_curve(h))
+
+
+# ---------------------------------------------------------------- firmware
+def estimated_art(pedal):
+    """Display art size in the new section before the updater is read (G3 only; the G5's
+    art goes over Bomber's)."""
+    return ESTIMATED_ART if pedal.art else 0
+
+
+class Firmware:
+    """Official updater, read, checked and recognized (self.pedal: pedals.G3 or pedals.G5)."""
+
+    def __init__(self, path):
+        import pefile
+        from g3_map_effects import Mem
+        self.path = Path(path)
+        exe = self.path.read_bytes()
+        self.pedal = pedals.by_updater(exe)
+        if self.pedal is None:
+            raise ValueError(t("este arquivo nao e um updater oficial suportado (SHA-256 diferente). "
+                               "Suportados:\n{entries}", entries=pedals.updater_names()))
+        pe = pefile.PE(data=exe)
+        for entry in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+            if entry.name and entry.name.decode() == "BIN":
+                r = entry.directory.entries[0].directory.entries[0].data.struct
+                off = pe.get_offset_from_rva(r.OffsetToData)
+                self.blob = exe[off:off + r.Size]
+                break
+        else:
+            raise ValueError(t("recurso BIN nao encontrado no updater"))
+        if pedals.sha256(self.blob) != self.pedal.bin_sha:
+            raise ValueError(t("o firmware dentro do updater nao e o {version} esperado", version=self.pedal.firmware))
+        self.mem = Mem.from_ais(self.blob)
+        self._art = None
+        self._cabs = None
+        self._model = None
+
+    def model(self):
+        """The pedal's precompiled CabIR model."""
+        if self._model is None:
+            self._model = Model.load(self.pedal.model)
+        return self._model
+
+    def art(self):
+        """CabIR display art that goes in the new section (G3); b"" on the G5, where
+        g5_image.py writes it over Bomber's art instead."""
+        if self._art is None:
+            if self.pedal.art:
+                from make_art import build_art
+                self._art = build_art(self.mem, self.pedal.zorgan_art)[0]
+            else:
+                self._art = b""
+        return self._art
+
+    def _cstr(self, addr):
+        r = self.mem.raw(addr, 16)
+        return r[:r.index(0)].decode("ascii", "replace")
+
+    def cab_names(self):
+        """[(L1, L2, L3)] of CABs 0..21 as they appear on the display."""
+        return [tuple(self._cstr(self.mem.u32(self.pedal.cab_names_addr + k * 12 + 4 * j)) for j in range(3))
+                for k in range(N_CABS)]
+
+    def cabs(self):
+        """(pointers, blocks of 55 floats) of the 23 CABs (22 is the neutral one)."""
+        if self._cabs is None:
+            ptrs = tuple(self.mem.u32(self.pedal.cab_blocks + 4 * k) for k in range(N_CABS + 1))
+            self._cabs = ptrs, [struct.unpack("<55f", self.mem.raw(p, 220)) for p in ptrs]
+        return self._cabs
+
+    def _text_section(self):
+        return next(d for i, _, d in self.mem.secs if i == self.pedal.text_section)
+
+    def firmware_texts(self):
+        """(Whole) texts that already exist in the firmware's text section: the only ones accepted in CAB labels."""
+        s = self._text_section()
+        out, seg_start = set(), 0
+        for k, b in enumerate(s):
+            if b == 0:
+                txt = s[seg_start:k]
+                if 1 <= len(txt) <= LINE_MAX and all(32 <= c < 127 for c in txt):
+                    out.add(txt.decode())
+                seg_start = k + 1
+        return sorted(out, key=lambda x: (x.upper(), x))
+
+    def text_exists(self, text):
+        return (text.encode("ascii", "replace") + b"\0") in self._text_section()
+
+
+# ---------------------------------------------------------------- IR in place of a CAB
+@dataclass
+class CabSwap:
+    path: str
+    channel: str = "left"
+    label: list = None                # None = keep the CAB's original label
+
+
+RESTARTS_CAB = 48                      # g3_cab_fit.fit tries; 12 can land in a worse local minimum
+
+
+def fit_still_valid(adj, swap):
+    """True if a cached fit_cab() result still matches the swap (same IR file and channel)."""
+    return bool(adj) and adj.get("ir") == swap.path and adj.get("channel") == swap.channel
+
+
+def fit_cab(fw, swap, n_cab):
+    """Fits the IR to a CAB's biquads (g3_cab_fit). Returns the block and the curves."""
+    import g3_cab_fit as cf
+    from g3_cab_response import response
+    path, channel = swap.path, swap.channel                 # read once: the window may edit the swap meanwhile
+    ir = IR(path, taps=1024, channel=channel, trim_start=True)
+    _, _, s = _signal(ir)
+    n = 1 << int(np.ceil(np.log2(max(len(s), 4096) * 2)))
+    H = np.fft.rfft(s, n)
+    f = np.fft.rfftfreq(n, 1 / FS)
+    db = 20 * np.log10(np.abs(H) + 1e-12)
+    keep = (f >= 20) & (f <= 20000)
+    target = np.interp(np.log(cf.GRID), np.log(f[keep]), cf.smooth_oct(f[keep], db[keep]))
+    ptrs, cabs = fw.cabs()
+    ref = cf.reference_level(cabs)
+    target = target - np.mean(target[cf.BAND]) + ref
+    secs, rms, mx = cf.fit(target, restarts=RESTARTS_CAB)
+    blk = cf.build_block(cabs[22], secs)
+    radius = cf.check_stable(blk)
+    if radius >= 0.9999:
+        raise ValueError(t("ajuste instavel (raio {radius:.5f}); tente outro IR", radius=radius))
+    return dict(cab=n_cab, ir=path, channel=channel, rms_error_db=round(rms, 2), max_error_db=round(mx, 2),
+                max_pole_radius=round(radius, 5), block_hex=struct.pack("<55f", *blk).hex(),
+                tap_grid=cf.GRID.tolist(), target_curve=target.tolist(),
+                fit_curve=response(blk, cf.GRID, FS)[0].tolist(),
+                original_curve=response(cabs[n_cab], cf.GRID, FS)[0].tolist())
+
+
+# ---------------------------------------------------------------- project
+def _from_legacy(d):
+    """Project dict in an old format (Portuguese keys and channel names) -> current keys."""
+    def item(x):
+        x = {LEGACY_KEYS.get(k, k): v for k, v in x.items()}
+        if "channel" in x:
+            x["channel"] = LEGACY_CHANNELS.get(x["channel"], x["channel"])
+        return x
+    return dict(format=PROJECT_FORMAT, irs=[item(i) for i in d.get("irs", [])],
+                cabs={k: item(v) for k, v in d.get("cabs", {}).items()})
+
+
+@dataclass
+class Project:
+    irs: list = field(default_factory=list)                     # [IR]
+    cabs: dict = field(default_factory=dict)                    # {n_cab: CabSwap}
+
+    def to_json(self):
+        return dict(format=PROJECT_FORMAT,
+                    irs=[asdict(i) for i in self.irs],
+                    cabs={str(k): asdict(v) for k, v in sorted(self.cabs.items())})
+
+    @classmethod
+    def from_json(cls, d):
+        """Also fits IR names saved under older limits (e.g. 9/5/9) to LIMITS;
+        the changes are listed in .fits as (file, old lines, new lines)."""
+        fmt = d.get("format", d.get("formato"))
+        if fmt not in (PROJECT_FORMAT, *OLD_FORMATS):
+            raise ValueError(t("arquivo de projeto desconhecido"))
+        if fmt in OLD_FORMATS:
+            d = _from_legacy(d)
+        pr = cls(irs=[IR(**i) for i in d.get("irs", [])],
+                 cabs={int(k): CabSwap(**v) for k, v in d.get("cabs", {}).items()})
+        pr.fits = []
+        for ir in pr.irs:
+            new_secs = fit_lines(ir.lines)
+            if new_secs != list(ir.lines):
+                pr.fits.append((ir.file_name(), list(ir.lines), new_secs))
+                ir.lines = new_secs
+        return pr
+
+    def save(self, path):
+        Path(path).write_text(json.dumps(self.to_json(), indent=1, ensure_ascii=False), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path):
+        return cls.from_json(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def knobs_for(n_irs, path=DEFAULT_KNOBS):
+    """CabIR knob records with the IR knob maximum = n_irs - 1 (field +0x0A)."""
+    kn = json.loads(Path(path).read_text(encoding="utf-8"))
+    r = bytearray(bytes.fromhex(kn[0]["after"]))
+    if r[:3] != b"IR\0":
+        raise ValueError("the 1st knob record is not IR")
+    struct.pack_into("<H", r, 0x0A, n_irs - 1)
+    struct.pack_into("<H", r, 0x0C, 0)                          # default = IR 0
+    kn[0]["after"] = r.hex()
+    return kn
+
+
+def _process_irs(project, model, art, log):
+    """Processes the project's IRs and checks the space. Returns [(q, scale, lines)]."""
+    proc = []
+    for k, ir in enumerate(project.irs):
+        r = process(ir)
+        proc.append((r["q"], r["scl"], tuple(ir.lines)))
+        log(t("IR {k}: {filename} -> {taps} pontos, '{name}', cauda cortada {tail_cut:.2f}%", k=k,
+              filename=ir.file_name(), taps=ir.taps, name=" / ".join(ir.lines), tail_cut=r["tail_pct"]))
+    room = model.space([len(q) for q, _, _ in proc], len(art))
+    if room["free"] < 0:
+        raise ValueError(t("nao cabe: faltam {n} B na secao nova", n=-room["free"]))
+    return proc, room
+
+
+def generate(fw, project, output, model=None, fits=None, log=print):
+    """Generates <output>/bin_resource_mod.bin for fw.pedal. fits: {n_cab: fit_cab result} already
+    computed (missing ones are computed here). Returns the path of the .bin."""
+    pedal = fw.pedal
+    model = model or fw.model()
+    output = Path(output).resolve()
+    if ROOT == output or ROOT in output.parents:
+        raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto PedalForge"))
+    if not project.irs and not project.cabs:
+        raise ValueError(t("nada a fazer: adicione IRs ao CabIR ou troque algum CAB"))
+    if len(project.irs) > model.nir_max:
+        raise ValueError(t("no maximo {n} IRs no CabIR", n=model.nir_max))
+    args = []
+    tmp = Path(tempfile.mkdtemp(prefix="pedalforge_loader_"))
+    if project.irs and pedal.id == "g3":
+        from build_cabir_section import entry_changes
+        art = fw.art()
+        proc, room = _process_irs(project, model, art, log)
+        sec = model.build_section(proc, art)
+        if len(sec) != room["total"]:
+            raise ValueError("section size differs from the computed one")
+        sym = dict(model.sym)
+        sym["cabir_art"] = model.art_addr(sum(len(q) for q, _, _ in proc))
+        if sec[sym["cabir_art"] - model.sec_lo:][:len(art)] != art:
+            raise ValueError("art out of place")
+        alts = entry_changes(fw.mem, sym, model.code, knobs_for(len(proc)))
+        (tmp / "cabir.json").write_text(json.dumps(alts, indent=1), encoding="utf-8")
+        (tmp / "section.bin").write_bytes(sec)
+        args += ["--changes", str(tmp / "cabir.json"),
+                 "--new-section", f"{model.sec_lo:X}={tmp / 'section.bin'}"]
+        log(t("secao nova: {n} de {size} B ({free} B livres)", n=len(sec), size=model.sec_tam, free=room["free"]))
+    elif project.irs:                                            # G5: g5_image.py builds the section and the patches
+        _, room = _process_irs(project, model, b"", log)
+        Project(irs=project.irs).save(tmp / "cabir_irs.json")
+        args += ["--cabir", str(tmp / "cabir_irs.json")]
+        log(t("secao nova: {n} de {size} B ({free} B livres)", n=room["total"], size=model.sec_tam,
+              free=room["free"]))
+    fits = dict(fits or {})
+    for n, swap in sorted(project.cabs.items()):
+        adj = fits.get(n)
+        if not fit_still_valid(adj, swap):
+            log(t("CAB {n}: ajustando {filename} ...", n=n, filename=Path(swap.path).name))
+            adj = fit_cab(fw, swap, n)
+        (tmp / f"cab{n}.json").write_text(json.dumps(adj), encoding="utf-8")
+        args += ["--cab", f"{n}={tmp / f'cab{n}.json'}"]
+        log(t("CAB {n}: {filename}, erro RMS {rms} dB", n=n, filename=Path(swap.path).name, rms=adj["rms_error_db"]))
+        if swap.label:
+            error = validate_lines(swap.label, LABEL_LIMITS)
+            missing = [x for x in swap.label if not fw.text_exists(x)]
+            if error or missing:
+                raise ValueError(t("rotulo do CAB {n}: {error}", n=n, error=error or t(
+                    "textos que nao existem no firmware: {texts}", texts=", ".join(missing))))
+            args += ["--label", f"{n}={'/'.join(swap.label)}"]
+    cmd = [sys.executable, str(pedal.builder), str(fw.path), str(output)] + args
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(pedal.builder.parent),
+                       env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    for line in (r.stdout + r.stderr).splitlines():
+        if line.strip() and not line.startswith((" ", "{", "}", "\"")):
+            log(line)
+    if r.returncode != 0:
+        raise RuntimeError(t("{script} recusou a imagem (veja o registro)", script=pedal.builder.name))
+    project.save(output / "loader_project.json")
+    return output / "bin_resource_mod.bin"
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    project = Project.load(sys.argv[1])
+    fw = Firmware(sys.argv[2])
+    print("->", generate(fw, project, sys.argv[3]))
+
+
+if __name__ == "__main__":
+    main()

@@ -10,8 +10,8 @@
 ; caller's frame and branch (pushing nothing, B3 intact) to the C functions.
 
         .text
-        .global cabir_cond, cabir_desenha
-        .global cabir_cond_c, cabir_desenha_c
+        .global cabir_cond, cabir_draw
+        .global cabir_cond_c, cabir_draw_c
 
 cabir_cond:                         ; A4 = ID  ->  cabir_cond_c(ID, index)
         LDW     .D2T2   *+B15(36), B4
@@ -19,8 +19,8 @@ cabir_cond:                         ; A4 = ID  ->  cabir_cond_c(ID, index)
         B       .S2     cabir_cond_c
         NOP     5
 
-cabir_desenha:                      ; A4,B4,A6,B6 = args of 0xC000EB58  -> + A8 = ID
+cabir_draw:                      ; A4,B4,A6,B6 = args of 0xC000EB58  -> + A8 = ID
         LDW     .D2T1   *+B15(32), A8
         NOP     4
-        B       .S2     cabir_desenha_c
+        B       .S2     cabir_draw_c
         NOP     5

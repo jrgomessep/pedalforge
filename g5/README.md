@@ -10,7 +10,7 @@ The G5 is very close to the G3: the same updater program, the same firmware form
 
 ### Loader (window)
 
-The project's loader (`Loader Zoom.bat`, see [`../loader/README.md`](../loader/README.md)) recognizes the G5 from its official updater and builds CabIR (up to 14 IRs of 1024 points) and CAB swaps for it, calling `g5_imagem.py`. Built from the window, the phase 4 image comes out byte for byte the same as the one flashed and tested.
+The project's loader (`Loader Zoom.bat`, see [`../loader/README.md`](../loader/README.md)) recognizes the G5 from its official updater and builds CabIR (up to 14 IRs of 1024 points) and CAB swaps for it, calling `g5_image.py`. Built from the window, the phase 4 image comes out byte for byte the same as the one flashed and tested.
 
 ### What is known (firmware 1.20)
 
@@ -48,24 +48,24 @@ The flash is **IC2, a Fidelix FM25Q16A** (16 Mbit = 2 MB, SPI, SOIC-8, 3.3 V; JE
 
 The patch bank table is in the firmware `.cinit` (G3 `{0xF6000, 0x5000, 0xFB000, 0x5000}`, G5 `{0x1DC000, 0x12000, 0x1EE000, 0x12000}`). As on the G3, the bootloader writes whole 4 KB sectors, so the rest of the image's last sector holds leftovers.
 
-A grown image is zero-padded to end at **`0x136000`**, a 4 KB sector start (on the G3 an image ending at `0xF2108` hung the bootloader at "Now Writing"; ends at sector starts flashed fine). That fills the free RAM window almost to the end (30,068 B), so on the G5 the RAM window is the limit, not the flash. `g5_imagem.py` never accepts an end past `0x1CF000` (4 KB free before the presets).
+A grown image is zero-padded to end at **`0x136000`**, a 4 KB sector start (on the G3 an image ending at `0xF2108` hung the bootloader at "Now Writing"; ends at sector starts flashed fine). That fills the free RAM window almost to the end (30,068 B), so on the G5 the RAM window is the limit, not the flash. `g5_image.py` never accepts an end past `0x1CF000` (4 KB free before the presets).
 
-`g5_confere_dump.py <dump> <bin_resource_mod.bin> [<backup>]` checks a dump taken after flashing: the image, the free area, and (against the backup) the bootloader, the factory presets and the patch banks.
+`g5_check_dump.py <dump> <bin_resource_mod.bin> [<backup>]` checks a dump taken after flashing: the image, the free area, and (against the backup) the bootloader, the factory presets and the patch banks.
 
 ### CabIR for the G5 (compiled, not flashed)
 
-`cabir_g5.py` compiles the G3's CabIR source (`g3/cabir/cabir_f14.c`, whose addresses are `FW_*` macros) with the G5 addresses and writes `cabir_modelo_g5.json`, in the same format as the G3 model. The audio code (1,792 B) fits in Bomber's area with 416 B to spare, and the self-test passes. Compared with the G3 build, the only differences are the address constants (checked in the disassembly). The new section is 30,068 B: room for **14 IRs of 1024 points** (the G3 fits 5).
+`cabir_g5.py` compiles the G3's CabIR source (`g3/cabir/cabir_f14.c`, whose addresses are `FW_*` macros) with the G5 addresses and writes `cabir_model_g5.json`, in the same format as the G3 model. The audio code (1,792 B) fits in Bomber's area with 416 B to spare, and the self-test passes. Compared with the G3 build, the only differences are the address constants (checked in the disassembly). The new section is 30,068 B: room for **14 IRs of 1024 points** (the G3 fits 5).
 
-`g5_imagem.py --cabir projeto.json` puts CabIR in place of Bomber with the IRs of a G3 loader project: the audio code in Bomber's area, Bomber's entry set up like Z-Organ (OnOff, descriptor, the 4 knobs IR/HPF/LPF/Level) and the 3 UI patches, the same as on the G3; the display art goes over Bomber's (`--sem-arte` keeps Bomber's picture). The image grows (new AIS section at `0xC0190000`) and ends at flash `0x136000` (`--fim-flash` changes it).
+`g5_image.py --cabir project.json` puts CabIR in place of Bomber with the IRs of a G3 loader project: the audio code in Bomber's area, Bomber's entry set up like Z-Organ (OnOff, descriptor, the 4 knobs IR/HPF/LPF/Level) and the 3 UI patches, the same as on the G3; the display art goes over Bomber's (`--no-art` keeps Bomber's picture). The image grows (new AIS section at `0xC0190000`) and ends at flash `0x136000` (`--flash-end` changes it).
 
-`g5_imagem.py --secao-zeros` builds the growth test: the same new section, all zeros, with no CabIR. It proves that a bigger image flashes on the G5 before any new code runs.
+`g5_image.py --zero-section` builds the growth test: the same new section, all zeros, with no CabIR. It proves that a bigger image flashes on the G5 before any new code runs.
 
 ### First test: IR in place of a CAB (data only)
 
-`g5_imagem.py` builds an image with replaced CAB blocks and, optionally, labels made of texts that already exist in the firmware. The image keeps the original size and no code changes. Blocks fitted for the G3 (`g3/g3_cab_fit.py` or the loader) work unchanged.
+`g5_image.py` builds an image with replaced CAB blocks and, optionally, labels made of texts that already exist in the firmware. The image keeps the original size and no code changes. Blocks fitted for the G3 (`g3/g3_cab_fit.py` or the loader) work unchanged.
 
 ```sh
-python g5_imagem.py "<Zoom G5 System v1.20 Updater.exe>" <output_dir> --cab 15=cab.json [--rotulo 15=L1/L2/L3]
+python g5_image.py "<Zoom G5 System v1.20 Updater.exe>" <output_dir> --cab 15=cab.json [--label 15=L1/L2/L3]
 ```
 
 Back up the flash before the first flash: [`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.md) (CN5 wiring, with photos).
@@ -76,8 +76,8 @@ Scripts used to find the G5 addresses from the G3 ones. They are a starting poin
 
 | Script | Purpose |
 |---|---|
-| `g5_recursos.py <updater.exe> [<out.bin>]` | Lists the updater's PE resources, flags which ones look like an AIS stream and saves the `BIN` resource (the firmware). |
-| `g5_secoes.py <bin_resource.bin> <dir>` | Saves each firmware section as `secNN_<address>.bin`, the same layout `g3/g3_extract.py` writes for the G3. |
+| `g5_resources.py <updater.exe> [<out.bin>]` | Lists the updater's PE resources, flags which ones look like an AIS stream and saves the `BIN` resource (the firmware). |
+| `g5_sections.py <bin_resource.bin> <dir>` | Saves each firmware section as `secNN_<address>.bin`, the same layout `g3/g3_extract.py` writes for the G3. |
 | `g5_survey.py <bin_resource.bin>` | Finds the effect descriptors (48-byte records), their parameters, the effect ID array and the amps with a CAB knob. |
 | `g5_consts.py <dir_dis> <start_hex> <length>` | Lists the address constants (MVK/MVKH pairs) and the B14-relative accesses in a code range of a `dis6x` listing. |
 | `g3_g5_match.py <g3_addr_hex> [window]` | Finds the G5 counterpart of a G3 code address by comparing instruction sequences with addresses and constants masked. |
@@ -104,7 +104,7 @@ A G5 é muito parecida com a G3: o mesmo programa de atualização, o mesmo form
 
 ### Loader (janela)
 
-O loader do projeto (`Loader Zoom.bat`, ver [`../loader/README.pt-BR.md`](../loader/README.pt-BR.md)) reconhece a G5 pelo updater oficial e monta para ela o CabIR (até 14 IRs de 1024 pontos) e as trocas de CAB, chamando o `g5_imagem.py`. Gerada pela janela, a imagem da fase 4 sai idêntica, byte a byte, à que foi gravada e testada.
+O loader do projeto (`Loader Zoom.bat`, ver [`../loader/README.pt-BR.md`](../loader/README.pt-BR.md)) reconhece a G5 pelo updater oficial e monta para ela o CabIR (até 14 IRs de 1024 pontos) e as trocas de CAB, chamando o `g5_image.py`. Gerada pela janela, a imagem da fase 4 sai idêntica, byte a byte, à que foi gravada e testada.
 
 ### O que já se sabe (firmware 1.20)
 
@@ -142,24 +142,24 @@ A flash é o **IC2, uma Fidelix FM25Q16A** (16 Mbit = 2 MB, SPI, SOIC-8, 3,3 V; 
 
 A tabela dos bancos de patches fica no `.cinit` do firmware (G3 `{0xF6000, 0x5000, 0xFB000, 0x5000}`, G5 `{0x1DC000, 0x12000, 0x1EE000, 0x12000}`). Como na G3, o carregador grava setores inteiros de 4 KB, então o resto do último setor da imagem tem sobras.
 
-Uma imagem que cresce é completada com zeros até terminar em **`0x136000`**, início de um setor de 4 KB (na G3, uma imagem terminando em `0xF2108` travou o carregador em "Now Writing"; fins em início de setor gravaram bem). Isso enche a janela de RAM livre quase até o fim (30.068 B), então na G5 o limite é a janela de RAM, não a flash. O `g5_imagem.py` nunca aceita fim depois de `0x1CF000` (4 KB livres antes dos presets).
+Uma imagem que cresce é completada com zeros até terminar em **`0x136000`**, início de um setor de 4 KB (na G3, uma imagem terminando em `0xF2108` travou o carregador em "Now Writing"; fins em início de setor gravaram bem). Isso enche a janela de RAM livre quase até o fim (30.068 B), então na G5 o limite é a janela de RAM, não a flash. O `g5_image.py` nunca aceita fim depois de `0x1CF000` (4 KB livres antes dos presets).
 
-O `g5_confere_dump.py <dump> <bin_resource_mod.bin> [<backup>]` confere um dump tirado depois de gravar: a imagem, a área livre e (contra o backup) o carregador, os presets de fábrica e os bancos de patches.
+O `g5_check_dump.py <dump> <bin_resource_mod.bin> [<backup>]` confere um dump tirado depois de gravar: a imagem, a área livre e (contra o backup) o carregador, os presets de fábrica e os bancos de patches.
 
 ### CabIR para a G5 (compilado, não gravado)
 
-O `cabir_g5.py` compila o código do CabIR da G3 (`g3/cabir/cabir_f14.c`, cujos endereços são macros `FW_*`) com os endereços da G5 e grava o `cabir_modelo_g5.json`, no mesmo formato do modelo da G3. O código de áudio (1.792 B) cabe na área do Bomber com 416 B de folga, e o autoteste passa. Comparado com a compilação da G3, as únicas diferenças são as constantes de endereço (conferidas no disassembly). A seção nova tem 30.068 B: cabem **14 IRs de 1024 pontos** (na G3 cabem 5).
+O `cabir_g5.py` compila o código do CabIR da G3 (`g3/cabir/cabir_f14.c`, cujos endereços são macros `FW_*`) com os endereços da G5 e grava o `cabir_model_g5.json`, no mesmo formato do modelo da G3. O código de áudio (1.792 B) cabe na área do Bomber com 416 B de folga, e o autoteste passa. Comparado com a compilação da G3, as únicas diferenças são as constantes de endereço (conferidas no disassembly). A seção nova tem 30.068 B: cabem **14 IRs de 1024 pontos** (na G3 cabem 5).
 
-O `g5_imagem.py --cabir projeto.json` coloca o CabIR no lugar do Bomber com os IRs de um projeto do loader da G3: o código de áudio na área do Bomber, a entrada do Bomber configurada como a do Z-Organ (OnOff, descritor, os 4 knobs IR/HPF/LPF/Level) e os 3 desvios de interface, como na G3; a arte do display vai por cima da do Bomber (`--sem-arte` mantém o desenho do Bomber). A imagem cresce (seção AIS nova em `0xC0190000`) e termina na flash em `0x136000` (o `--fim-flash` muda isso).
+O `g5_image.py --cabir projeto.json` coloca o CabIR no lugar do Bomber com os IRs de um projeto do loader da G3: o código de áudio na área do Bomber, a entrada do Bomber configurada como a do Z-Organ (OnOff, descritor, os 4 knobs IR/HPF/LPF/Level) e os 3 desvios de interface, como na G3; a arte do display vai por cima da do Bomber (`--no-art` mantém o desenho do Bomber). A imagem cresce (seção AIS nova em `0xC0190000`) e termina na flash em `0x136000` (o `--flash-end` muda isso).
 
-O `g5_imagem.py --secao-zeros` monta o teste de crescimento: a mesma seção nova, só com zeros, sem CabIR. Ele prova que uma imagem maior grava na G5 antes de rodar qualquer código novo.
+O `g5_image.py --zero-section` monta o teste de crescimento: a mesma seção nova, só com zeros, sem CabIR. Ele prova que uma imagem maior grava na G5 antes de rodar qualquer código novo.
 
 ### Primeiro teste: IR no lugar de um CAB (só dados)
 
-O `g5_imagem.py` monta uma imagem com blocos de CAB trocados e, se quiser, rótulos feitos de textos que já existem no firmware. A imagem fica do mesmo tamanho da original e nenhum código muda. Blocos ajustados para a G3 (`g3/g3_cab_fit.py` ou o loader) servem sem mudança.
+O `g5_image.py` monta uma imagem com blocos de CAB trocados e, se quiser, rótulos feitos de textos que já existem no firmware. A imagem fica do mesmo tamanho da original e nenhum código muda. Blocos ajustados para a G3 (`g3/g3_cab_fit.py` ou o loader) servem sem mudança.
 
 ```sh
-python g5_imagem.py "<Zoom G5 System v1.20 Updater.exe>" <pasta_saida> --cab 15=cab.json [--rotulo 15=L1/L2/L3]
+python g5_image.py "<Zoom G5 System v1.20 Updater.exe>" <pasta_saida> --cab 15=cab.json [--label 15=L1/L2/L3]
 ```
 
 Faça o backup da flash antes da primeira gravação: [`docs/hardware/backup-flash.pt-BR.md`](docs/hardware/backup-flash.pt-BR.md) (ligação pelo CN5, com fotos).
@@ -170,8 +170,8 @@ Scripts usados para achar os endereços da G5 a partir dos da G3. Servem de pont
 
 | Script | Para que serve |
 |---|---|
-| `g5_recursos.py <updater.exe> [<saida.bin>]` | Lista os recursos PE do updater, aponta quais parecem um stream AIS e salva o recurso `BIN` (o firmware). |
-| `g5_secoes.py <bin_resource.bin> <pasta>` | Salva cada seção do firmware como `secNN_<endereço>.bin`, no mesmo formato que o `g3/g3_extract.py` usa para a G3. |
+| `g5_resources.py <updater.exe> [<saida.bin>]` | Lista os recursos PE do updater, aponta quais parecem um stream AIS e salva o recurso `BIN` (o firmware). |
+| `g5_sections.py <bin_resource.bin> <pasta>` | Salva cada seção do firmware como `secNN_<endereço>.bin`, no mesmo formato que o `g3/g3_extract.py` usa para a G3. |
 | `g5_survey.py <bin_resource.bin>` | Acha os descritores de efeito (registros de 48 bytes), os parâmetros, o array de IDs dos efeitos e os amps com knob de CAB. |
 | `g5_consts.py <pasta_dis> <inicio_hex> <tamanho>` | Lista as constantes de endereço (pares MVK/MVKH) e os acessos relativos ao B14 num trecho de código de uma listagem do `dis6x`. |
 | `g3_g5_match.py <endereco_g3_hex> [janela]` | Acha na G5 o código equivalente a um endereço da G3, comparando sequências de instruções com endereços e constantes mascarados. |

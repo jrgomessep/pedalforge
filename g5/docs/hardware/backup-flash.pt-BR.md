@@ -16,7 +16,7 @@ Antes de gravar qualquer firmware modificado, faça uma cópia completa da flash
 | ID JEDEC | `F8 32 15` |
 | Pino 1 | canto com a bolinha, junto à serigrafia "1" (lado do R266) |
 
-![IC2 e CN5 ao lado do DSP](g5-placa-ic2-cn5.jpg)
+![IC2 e CN5 ao lado do DSP](g5-board-ic2-cn5.jpg)
 
 ![Close do IC2, com a numeração dos pinos](g5-flash-ic2.jpg)
 
@@ -43,7 +43,7 @@ Contando **de cima para baixo**, com o furo mais próximo do IC2 em cima:
 | 7º | 3 | WP# |
 | 8º | 4 | GND |
 
-![Furos do CN5 com o pino da flash de cada um](g5-cn5-pinos.jpg)
+![Furos do CN5 com o pino da flash de cada um](g5-cn5-pins.jpg)
 
 No CH341A, os fios entram no soquete ZIF na área "25xx" como se fosse um chip DIP-8, com o pino 1 de frente para o 8. A montagem é a mesma da G3: ver as fotos do [guia da G3](../../../g3/docs/hardware/backup-flash.pt-BR.md#ligação).
 
@@ -77,7 +77,7 @@ O mapa da flash de 2 MB (carregador, firmware, presets e patches) está no [READ
 Depois de gravar um firmware modificado, um dump novo pode ser conferido com:
 
 ```sh
-python g5_confere_dump.py <dump.bin> <bin_resource_mod.bin> [<dump_de_referencia.bin>]
+python g5_check_dump.py <dump.bin> <bin_resource_mod.bin> [<dump_de_referencia.bin>]
 ```
 
 ## Recuperação

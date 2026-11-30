@@ -34,7 +34,7 @@ Só quando o modo de atualização não aparece mais, o que significa que o carr
 - **Seu único dump foi feito depois de gravar uma imagem modificada:** monte antes uma imagem com o firmware original:
 
   ```sh
-  python recuperacao/monta_ch341a.py <seu_dump.bin> --updater "<updater oficial.exe>"
+  python recovery/build_ch341a_image.py <seu_dump.bin> --updater "<updater oficial.exe>"
   ```
 
   O script reconhece a pedaleira pelo updater e confere o tamanho do dump e o carregador (contra os hashes abaixo). Depois grava o firmware original em `0x25000` e preenche o resto com FF até os presets de fábrica. O seu carregador, os presets e os patches são mantidos. Saída: `<dump>_original_ch341a.bin`. Ele nunca sobrescreve o dump.
@@ -60,7 +60,7 @@ Tirados das unidades lidas neste projeto. Eles servem para conferir um dump sem 
 | Firmware em `0x25000` (= recurso BIN do updater) | `0x25000..0xF052C`: `1f6da8f8d7fead8f9f32062b283e3e482e1f6afb278106c8764b9ec2b54839e3` | `0x25000..0x12EA80`: `c5b1b2c77b12bfbe9a8e2ec2ad698d964bcebf26f19fd804fff7fb0318503162` |
 | Presets de fábrica | `0xF4000..0xF6000`: `7ccde0dca3f6c70e23839817c54c7adfc386dbef6431cd97cabd80e840cb118c` | `0x1D0000..0x1DC000`: `e658f32e350e197f9c386f7f4cabf5f64fa38c767271954d96ff92c5d516f0bb` |
 
-A versão do carregador é o texto nos últimos 4 bytes da área dele (`0x24FFC`). Um hash de carregador diferente pode ser só outra versão de carregador: leia o chip mais 3 ou 4 vezes e compare as leituras. Se todas baterem, o `monta_ch341a.py --aceitar-carregador` segue. Os bancos de patches não estão na tabela, porque são diferentes em cada pedaleira.
+A versão do carregador é o texto nos últimos 4 bytes da área dele (`0x24FFC`). Um hash de carregador diferente pode ser só outra versão de carregador: leia o chip mais 3 ou 4 vezes e compare as leituras. Se todas baterem, o `build_ch341a_image.py --accept-bootloader` segue. Os bancos de patches não estão na tabela, porque são diferentes em cada pedaleira.
 
 ## Mapa da flash
 
@@ -72,4 +72,4 @@ A versão do carregador é o texto nos últimos 4 bytes da área dele (`0x24FFC`
 | Presets de fábrica | `0x0F4000..0x0F6000` | `0x1D0000..0x1DC000` |
 | Bancos de patches do usuário | `0x0F6000`, `0x0FB000` | `0x1DC000`, `0x1EE000` |
 
-Para conferir um dump depois de gravar uma imagem modificada: `g3/g3_confere_dump.py` e `g5/g5_confere_dump.py`.
+Para conferir um dump depois de gravar uma imagem modificada: `g3/g3_check_dump.py` e `g5/g5_check_dump.py`.

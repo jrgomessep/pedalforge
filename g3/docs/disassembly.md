@@ -17,11 +17,11 @@ Each loadable section of the AIS stream becomes a `secNN_<address>.bin` file, wi
 
 ```sh
 # G3 (firmware 2.10)
-python g3/g3_extract.py "<Zoom G3v2 G3X System v2.10 Updater.exe>" g3/work/secoes_2.10
+python g3/g3_extract.py "<Zoom G3v2 G3X System v2.10 Updater.exe>" g3/work/sections_2.10
 
 # G5 (firmware 1.20)
-python g5/g5_recursos.py "<Zoom G5 System v1.20 Updater.exe>" g5/work/bin_resource.bin
-python g5/g5_secoes.py g5/work/bin_resource.bin g5/work/secoes_1.20
+python g5/g5_resources.py "<Zoom G5 System v1.20 Updater.exe>" g5/work/bin_resource.bin
+python g5/g5_sections.py g5/work/bin_resource.bin g5/work/sections_1.20
 ```
 
 The `work/` folders are kept out of git, because their contents are Zoom firmware.

@@ -34,7 +34,7 @@ def extract_bin(exe_path: Path) -> bytes:
         if entry.name and entry.name.decode() == "BIN":
             r = entry.directory.entries[0].directory.entries[0].data.struct
             return pe.get_data(r.OffsetToData, r.Size)
-    raise SystemExit("recurso BIN nao encontrado")
+    raise SystemExit("BIN resource not found")
 
 
 # ------------------------------------------------------------ 2) boot table
@@ -46,18 +46,18 @@ def parse_tipa(blob: bytes):
     pos, sections, entry = 0x48, [], None
     while pos < len(blob):
         if blob[pos + 1:pos + 4] != b"YSX":
-            raise SystemExit(f"registro invalido em {pos:#x}")
-        tipo = blob[pos]
-        if tipo == 1:
+            raise SystemExit(f"invalid record at {pos:#x}")
+        kind = blob[pos]
+        if kind == 1:
             addr, size = struct.unpack_from("<II", blob, pos + 4)
             sections.append(dict(file_off=pos + 12, addr=addr, size=size))
             pos += 12 + size
-        elif tipo == 6:
+        elif kind == 6:
             entry = struct.unpack_from("<I", blob, pos + 4)[0]
             pos += 8
         else:
-            raise SystemExit(f"tipo desconhecido {tipo:#x} em {pos:#x}")
-    assert pos == len(blob), "parse nao consumiu o arquivo inteiro"
+            raise SystemExit(f"unknown type {kind:#x} at {pos:#x}")
+    assert pos == len(blob), "the parse did not consume the whole file"
     return sections, entry
 
 
@@ -174,7 +174,7 @@ def find_ui_order(secs, hdrs):
 
     def eff_of(p):
         prev = [x for x in H if x <= p]
-        return names[prev[-1]] if prev else "(OnOff isolado, sem cabecalho)"
+        return names[prev[-1]] if prev else "(lone OnOff, no header)"
 
     order = [eff_of(u32(start + 4 * i)) for i in range(n)]
     return start, order
@@ -218,8 +218,8 @@ def main():
     start, order = find_ui_order(secs, hdrs)
     (out / "ui_order.json").write_text(json.dumps(dict(array_addr=f"{start:#010x}", order=order), indent=1))
 
-    print(f"BIN {len(blob)} bytes, {len(sections)} secoes, entrada {entry:#010x}")
-    print(f"{len(effects)} efeitos; array de ordem em {start:#010x} com {len(order)} entradas")
+    print(f"BIN {len(blob)} bytes, {len(sections)} sections, entry {entry:#010x}")
+    print(f"{len(effects)} effects; order array at {start:#010x} with {len(order)} entries")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 /*
  * cabir_f14.c - CabIR (Phase 14: F11/F13 + 512- or 1024-tap IRs, bank format 2) for the Zoom G3 2.10.
  * Audio routine (p24) for the entry of effect ID 9 (former Bomber), which gets the setup
- * approved on Z-Organ (OnOff, init, knobs; DIARIO 29/11). Z-Organ goes back to the original.
- * Contract worked out in Phases 1-4 (DIARIO): p24 takes no arguments, 8 samples per call;
+ * approved on Z-Organ (OnOff, init, knobs; work diary 29/11). Z-Organ goes back to the original.
+ * Contract worked out in Phases 1-4 (work diary): p24 takes no arguments, 8 samples per call;
  * slot at 0xC00D7DD8; float audio in place (L 0x11F00140, R 0x11F00160);
  * raw knobs at 0xC00C3728 + slot*44 + 4*k; slot state (L1D, 0xCC bytes
  * zeroed by init on every load) at *(0xC00C8808 + 4*slot); work memory
@@ -16,22 +16,22 @@
  * Mono, 1024 taps: (L+R)/2 -> FIR -> filters -> L and R.
  * On/off: the firmware ramps (16 ms) the slot's coef[0] (effect gain) and coef[1]
  * (dry signal gain); output = effect*coef[0] + dry*coef[1]
- * (the same as THRU does with coef[0]+coef[1]). DIARIO 28/11.
- * IRs as int16 in the bank (cabir_banco.h, new section at 0xC0108000; DIARIO 29/11).
+ * (the same as THRU does with coef[0]+coef[1]). work diary 28/11.
+ * IRs as int16 in the bank (cabir_bank.h, new section at 0xC0108000; work diary 29/11).
  * Bomber and M-Filter go back to the originals. When loading an IR, the code
  * checks the bank magic and the sample sum; if anything doesn't match (section not
  * loaded or corrupted), CabIR passes the dry signal through without processing.
- * Filters (filtros.h) next to the code (.cabir_ir). Converted to float in work
+ * Filters (filters.h) next to the code (.cabir_ir). Converted to float in work
  * memory when the effect loads or the IR knob changes.
  */
-#include "cabir_banco2.h"
-#include "filtros.h"
+#include "cabir_bank2.h"
+#include "filters.h"
 
 #define NMAX        1024
 /* Firmware addresses. The defaults are the G3 (2.10) ones; another firmware passes its own
  * with -D (g5/cabir_g5.py does this for the G5 1.20). */
-#ifndef FW_SLOT_ATUAL
-#define FW_SLOT_ATUAL 0xC00D7DD8u   /* current slot (B14 + 0x2DC) */
+#ifndef FW_CURRENT_SLOT
+#define FW_CURRENT_SLOT 0xC00D7DD8u   /* current slot (B14 + 0x2DC) */
 #endif
 #ifndef FW_KNOBS
 #define FW_KNOBS      0xC00C3728u   /* raw knobs: + slot*44 + 4*k */
@@ -39,29 +39,29 @@
 #ifndef FW_COEF
 #define FW_COEF       0xC00C87F0u   /* per-slot pointers: + 4*slot */
 #endif
-#ifndef FW_ESTADO
-#define FW_ESTADO     0xC00C8808u   /* + 4*slot */
+#ifndef FW_STATE
+#define FW_STATE     0xC00C8808u   /* + 4*slot */
 #endif
-#ifndef FW_TRABALHO
-#define FW_TRABALHO   0xC00C8820u   /* + 12*slot */
+#ifndef FW_WORK
+#define FW_WORK   0xC00C8820u   /* + 12*slot */
 #endif
 #ifndef FW_BUF_L
 #define FW_BUF_L      0x11F00140u   /* in-place float audio, L then R (+0x20) */
 #endif
 
-#define MAGICO      0xCAB1F70Eu
-#define SLOT_ATUAL  (*(volatile unsigned int *)FW_SLOT_ATUAL)
+#define MAGIC      0xCAB1F70Eu
+#define CURRENT_SLOT  (*(volatile unsigned int *)FW_CURRENT_SLOT)
 #define KNOB(s, k)  (*(volatile int *)(FW_KNOBS + (s) * 44u + 4u * (k)))
 #define COEF(s)     (*(volatile float **)(FW_COEF + 4u * (s)))
-#define ESTADO(s)   (*(unsigned int **)(FW_ESTADO + 4u * (s)))
-#define TRABALHO(s) (*(float **)(FW_TRABALHO + 12u * (s)))
+#define STATE(s)   (*(unsigned int **)(FW_STATE + 4u * (s)))
+#define WORK(s) (*(float **)(FW_WORK + 12u * (s)))
 #define BUF_L       ((float *)FW_BUF_L)
 #define BUF_R       ((float *)(FW_BUF_L + 0x20u))
 
 /* state (L1D): [0] magic [1] pos [2] current IR [3] IR valid (1) or not (0) [4] smoothed gain
  *              [5..8] filters: HPF z1 z2, LPF z1 z2 ([9..12] unused)
  * work (SDRAM): h[NMAX] | hist[2*NMAX] */
-typedef struct { unsigned int mag, pos, ir, ok; float g, z[8]; } estado_t;
+typedef struct { unsigned int mag, pos, ir, ok; float g, z[8]; } state_t;
 
 static float fir(const float *restrict h, const float *restrict x, int n)
 {
@@ -83,8 +83,8 @@ static float fir(const float *restrict h, const float *restrict x, int n)
     return ((a0 + a1) + (a2 + a3)) + ((a4 + a5) + (a6 + a7));
 }
 
-#pragma FUNC_CANNOT_INLINE(zera)
-static void zera(float *restrict p, int n)
+#pragma FUNC_CANNOT_INLINE(clear)
+static void clear(float *restrict p, int n)
 {
     int i;
     #pragma MUST_ITERATE(8, , 8)
@@ -93,88 +93,88 @@ static void zera(float *restrict p, int n)
 }
 
 /* converts bank IR k to float; returns 1 if the bank and the sum check out */
-#pragma FUNC_CANNOT_INLINE(carrega_ir)
-static unsigned int carrega_ir(float *restrict h, unsigned int k)
+#pragma FUNC_CANNOT_INLINE(load_ir)
+static unsigned int load_ir(float *restrict h, unsigned int k)
 {
     const short *restrict ir;
-    float esc;
-    int i, np, soma = 0;
-    if (cabir_banco.mag != CABIR_BANCO_MAGICO || k >= cabir_banco.n || k >= CABIR_NIR_MAX)
+    float scl;
+    int i, np, sum = 0;
+    if (cabir_bank.mag != CABIR_BANK_MAGIC || k >= cabir_bank.n || k >= CABIR_NIR_MAX)
         return 0;
-    np = (int)cabir_banco.npts[k];
+    np = (int)cabir_bank.npts[k];
     if (np < 8 || np > NMAX || (np & 7))
         return 0;
-    ir = cabir_banco_amostras + cabir_banco.ini[k];
-    esc = cabir_banco.esc[k];
+    ir = cabir_bank_samples + cabir_bank.start[k];
+    scl = cabir_bank.scl[k];
     #pragma MUST_ITERATE(8, NMAX, 8)
     for (i = 0; i < np; i++) {
-        soma += ir[i];
-        h[i] = (float)ir[i] * esc;
+        sum += ir[i];
+        h[i] = (float)ir[i] * scl;
     }
     if (np < NMAX)
-        zera(h + np, NMAX - np);                 /* short IR: rest of the FIR at zero */
-    return soma == cabir_banco.soma[k];
+        clear(h + np, NMAX - np);                 /* short IR: rest of the FIR at zero */
+    return sum == cabir_bank.sum[k];
 }
 
 
 /* biquad DF2T; hp: b1 = -2*b0, lp: b1 = 2*b0; b2 = b0 */
-static float biquad(const float *c, float *z, float x, float sinal)
+static float biquad(const float *c, float *z, float x, float sig_in)
 {
     float y = c[0] * x + z[0];
-    z[0] = sinal * 2.0f * c[0] * x - c[1] * y + z[1];
+    z[0] = sig_in * 2.0f * c[0] * x - c[1] * y + z[1];
     z[1] = c[0] * x - c[2] * y;
     return y;
 }
 
-#pragma FUNC_CANNOT_INLINE(filtra)
-static float filtra(estado_t *st, int lado, int hpf, int lpf, float x)
+#pragma FUNC_CANNOT_INLINE(filter_ir)
+static float filter_ir(state_t *st, int side, int hpf, int lpf, float x)
 {
-    float *z = st->z + 4 * lado;
+    float *z = st->z + 4 * side;
     if (hpf > 0)
-        x = biquad(filtro_hpf[hpf - 1], z, x, -1.0f);
+        x = biquad(filter_hpf[hpf - 1], z, x, -1.0f);
     if (lpf < 10)
-        x = biquad(filtro_lpf[lpf], z + 2, x, 1.0f);
+        x = biquad(filter_lpf[lpf], z + 2, x, 1.0f);
     return x;
 }
 
 void cabir_p24(void)
 {
-    unsigned int s = SLOT_ATUAL;
-    estado_t *st;
+    unsigned int s = CURRENT_SLOT;
+    state_t *st;
     volatile float *cf;
     float *w, *h, *hl;
     float *L = BUF_L, *R = BUF_R;
-    float alvo, g, cw, cd;
+    float target, g, cw, cd;
     int i, ir, hpf, lpf, pos;
 
     if (s > 5u)
         return;
-    st = (estado_t *)ESTADO(s);
+    st = (state_t *)STATE(s);
     cf = COEF(s);
-    w = TRABALHO(s);
+    w = WORK(s);
     h = w;
     hl = w + NMAX;
 
     ir = KNOB(s, 0);
-    if (ir < 0 || ir >= CABIR_NIR_MAX) ir = 0;  /* index >= n: carrega_ir refuses -> dry signal */
+    if (ir < 0 || ir >= CABIR_NIR_MAX) ir = 0;  /* index >= n: load_ir refuses -> dry signal */
     hpf = KNOB(s, 1);
     lpf = KNOB(s, 2);
     if (hpf < 0 || hpf > 10) hpf = 0;
     if (lpf < 0 || lpf > 10) lpf = 10;
-    alvo = (float)KNOB(s, 3) * 0.01f;
+    target = (float)KNOB(s, 3) * 0.01f;
     cw = cf[0];                                  /* effect gain (on/off ramp) */
     cd = cf[1];                                  /* dry signal gain */
 
-    if (st->mag != MAGICO || st->ir != (unsigned int)ir) {
-        st->ok = carrega_ir(h, (unsigned int)ir);
+    if (st->mag != MAGIC || st->ir != (unsigned int)ir) {
+        st->ok = load_ir(h, (unsigned int)ir);
         st->ir = (unsigned int)ir;
     }
-    if (st->mag != MAGICO) {
-        zera(hl, 2 * NMAX);
-        zera(st->z, 8);
+    if (st->mag != MAGIC) {
+        clear(hl, 2 * NMAX);
+        clear(st->z, 8);
         st->pos = 0;
-        st->g = alvo;
-        st->mag = MAGICO;
+        st->g = target;
+        st->mag = MAGIC;
     }
     if (!st->ok) {                               /* missing/corrupted bank: dry signal */
         for (i = 0; i < 8; i++) {
@@ -188,11 +188,11 @@ void cabir_p24(void)
     pos = (int)st->pos;
     for (i = 0; i < 8; i++) {
         float x = (L[i] + R[i]) * 0.5f, y;
-        g += (alvo - g) * 0.002f;                /* ~11 ms */
+        g += (target - g) * 0.002f;                /* ~11 ms */
         pos = (pos - 1) & (NMAX - 1);
         hl[pos] = x;
         hl[pos + NMAX] = x;
-        y = filtra(st, 0, hpf, lpf, fir(h, hl + pos, NMAX)) * g * cw;
+        y = filter_ir(st, 0, hpf, lpf, fir(h, hl + pos, NMAX)) * g * cw;
         L[i] = y + L[i] * cd;
         R[i] = y + R[i] * cd;
     }
@@ -207,39 +207,39 @@ void cabir_p24(void)
  * draws the CAB's: text 0xC000BBA0(ctx, s, y + 17, x + 8*line). */
 #define ID_CABIR     9
 #define IDX_IR       2
-#ifndef FW_EH_AMP
-#define FW_EH_AMP       0xC00419CCu
+#ifndef FW_IS_AMP
+#define FW_IS_AMP       0xC00419CCu
 #endif
-#ifndef FW_DESENHA_CAB
-#define FW_DESENHA_CAB  0xC000EB58u
+#ifndef FW_DRAW_CAB
+#define FW_DRAW_CAB  0xC000EB58u
 #endif
-#ifndef FW_TEXTO
-#define FW_TEXTO        0xC000BBA0u
+#ifndef FW_TEXT
+#define FW_TEXT        0xC000BBA0u
 #endif
-#define EH_AMP       ((int (*)(int))FW_EH_AMP)
-#define DESENHA_CAB  ((void (*)(void *, int, int, int))FW_DESENHA_CAB)
-#define TEXTO        ((void (*)(void *, const char *, int, int))FW_TEXTO)
+#define IS_AMP       ((int (*)(int))FW_IS_AMP)
+#define DRAW_CAB  ((void (*)(void *, int, int, int))FW_DRAW_CAB)
+#define TEXT        ((void (*)(void *, const char *, int, int))FW_TEXT)
 
 /* UI outside the audio loop: goes into the new section (.cabir_ui), not into Bomber's area */
 #pragma CODE_SECTION(cabir_cond_c, ".cabir_ui")
-#pragma CODE_SECTION(cabir_desenha_c, ".cabir_ui")
+#pragma CODE_SECTION(cabir_draw_c, ".cabir_ui")
 int cabir_cond_c(int id, int idx)
 {
     if (id == ID_CABIR)
         return idx == IDX_IR;
-    return EH_AMP(id) && idx == 9;
+    return IS_AMP(id) && idx == 9;
 }
 
-void cabir_desenha_c(void *ctx, int y, int x, int valor, int id)
+void cabir_draw_c(void *ctx, int y, int x, int value, int id)
 {
     int k;
     if (id != ID_CABIR) {
-        DESENHA_CAB(ctx, y, x, valor);
+        DRAW_CAB(ctx, y, x, value);
         return;
     }
-    if (cabir_banco.mag != CABIR_BANCO_MAGICO || valor < 0 || (unsigned int)valor >= cabir_banco.n
-        || valor >= CABIR_NIR_MAX)
+    if (cabir_bank.mag != CABIR_BANK_MAGIC || value < 0 || (unsigned int)value >= cabir_bank.n
+        || value >= CABIR_NIR_MAX)
         return;
     for (k = 0; k < 3; k++)
-        TEXTO(ctx, cabir_banco_nome[valor][k], y + 17, x + 8 * k);
+        TEXT(ctx, cabir_bank_name[value][k], y + 17, x + 8 * k);
 }

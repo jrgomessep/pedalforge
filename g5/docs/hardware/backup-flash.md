@@ -16,7 +16,7 @@ Before flashing any modified firmware, make a full copy of the pedal's flash. Th
 | JEDEC ID | `F8 32 15` |
 | Pin 1 | the corner with the dot, next to the "1" silkscreen (R266 side) |
 
-![IC2 and CN5 next to the DSP](g5-placa-ic2-cn5.jpg)
+![IC2 and CN5 next to the DSP](g5-board-ic2-cn5.jpg)
 
 ![IC2 close-up, with the pin numbers](g5-flash-ic2.jpg)
 
@@ -43,7 +43,7 @@ Counting **from top to bottom**, with the hole closest to IC2 at the top:
 | 7th | 3 | WP# |
 | 8th | 4 | GND |
 
-![CN5 holes with the flash pin of each one](g5-cn5-pinos.jpg)
+![CN5 holes with the flash pin of each one](g5-cn5-pins.jpg)
 
 On the CH341A, the wires go into the ZIF socket's "25xx" area as if it were a DIP-8 chip, with pin 1 facing pin 8. The setup is the same as on the G3: see the photos in the [G3 guide](../../../g3/docs/hardware/backup-flash.md#wiring).
 
@@ -77,7 +77,7 @@ The 2 MB flash map (bootloader, firmware, presets and patches) is in the [G5 REA
 After flashing a modified firmware, a new dump can be checked with:
 
 ```sh
-python g5_confere_dump.py <dump.bin> <bin_resource_mod.bin> [<reference_dump.bin>]
+python g5_check_dump.py <dump.bin> <bin_resource_mod.bin> [<reference_dump.bin>]
 ```
 
 ## Recovery

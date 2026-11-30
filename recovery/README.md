@@ -34,7 +34,7 @@ Only when update mode no longer shows up, which means the bootloader is damaged.
 - **Your only dump was taken after flashing a modified image:** build an image with the original firmware first:
 
   ```sh
-  python recuperacao/monta_ch341a.py <your_dump.bin> --updater "<official updater.exe>"
+  python recovery/build_ch341a_image.py <your_dump.bin> --updater "<official updater.exe>"
   ```
 
   The script recognizes the pedal from the updater and checks the dump's size and its bootloader (against the hashes below). It then writes the original firmware at `0x25000` and fills the rest with FF up to the factory presets. Your bootloader, presets and patches are kept. Output: `<dump>_original_ch341a.bin`. It never overwrites the dump.
@@ -60,7 +60,7 @@ Taken from the units dumped for this project. They let you check a dump without 
 | Firmware at `0x25000` (= updater's BIN resource) | `0x25000..0xF052C`: `1f6da8f8d7fead8f9f32062b283e3e482e1f6afb278106c8764b9ec2b54839e3` | `0x25000..0x12EA80`: `c5b1b2c77b12bfbe9a8e2ec2ad698d964bcebf26f19fd804fff7fb0318503162` |
 | Factory presets | `0xF4000..0xF6000`: `7ccde0dca3f6c70e23839817c54c7adfc386dbef6431cd97cabd80e840cb118c` | `0x1D0000..0x1DC000`: `e658f32e350e197f9c386f7f4cabf5f64fa38c767271954d96ff92c5d516f0bb` |
 
-The bootloader version is the text in the last 4 bytes of its area (`0x24FFC`). A different bootloader hash can just be another bootloader version: read the chip 3 or 4 more times and compare the reads. If they all match, `monta_ch341a.py --aceitar-carregador` goes ahead. The patch banks are not listed, because they are different on every pedal.
+The bootloader version is the text in the last 4 bytes of its area (`0x24FFC`). A different bootloader hash can just be another bootloader version: read the chip 3 or 4 more times and compare the reads. If they all match, `build_ch341a_image.py --accept-bootloader` goes ahead. The patch banks are not listed, because they are different on every pedal.
 
 ## Flash map
 
@@ -72,4 +72,4 @@ The bootloader version is the text in the last 4 bytes of its area (`0x24FFC`). 
 | Factory presets | `0x0F4000..0x0F6000` | `0x1D0000..0x1DC000` |
 | User patch banks | `0x0F6000`, `0x0FB000` | `0x1DC000`, `0x1EE000` |
 
-To check a dump after flashing a modified image: `g3/g3_confere_dump.py` and `g5/g5_confere_dump.py`.
+To check a dump after flashing a modified image: `g3/g3_check_dump.py` and `g5/g5_check_dump.py`.

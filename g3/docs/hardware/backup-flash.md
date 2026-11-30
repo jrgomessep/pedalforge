@@ -15,7 +15,7 @@ Before flashing any modified firmware, make a full copy of the pedal's flash. Th
 | Type | SPI flash (25 series), 8 Mbit = **1 MB**, SOIC-8, 3.3 V |
 | Pin 1 | corner with the dot, next to the "1" silkscreen (near R40) |
 
-![Solder points next to IC3](g3-flash-pontos-solda.jpg)
+![Solder points next to IC3](g3-flash-solder-points.jpg)
 
 ## What you need
 
@@ -40,9 +40,9 @@ A SOIC-8 clip isn't practical here: the flash sits right against the DSP. So the
 
 On the CH341A, the wires go into the ZIF socket in the "25xx" area, in the **last 4 positions of each row, on the USB side**, as if it were a DIP-8 chip: purple, blue, green and yellow on one row; orange, red, brown and black on the other, with pin 1 facing pin 8. Check by continuity against the CH341A side header (GND/3V3/MOSI/CLK/MISO/CS) before connecting.
 
-![Wires in the CH341A socket](g3-ch341a-soquete.jpg)
+![Wires in the CH341A socket](g3-ch341a-socket.jpg)
 
-![Color order in the socket](g3-ch341a-ordem-fios.jpg)
+![Color order in the socket](g3-ch341a-wire-order.jpg)
 
 ### Test the points before any read
 
@@ -78,7 +78,7 @@ A swapped wire or a short can damage the flash or the programmer, and a read wit
 After flashing a modified firmware, a new dump can be checked with:
 
 ```sh
-python g3_confere_dump.py <dump.bin> <bin_resource_mod.bin> [<reference_dump.bin>]
+python g3_check_dump.py <dump.bin> <bin_resource_mod.bin> [<reference_dump.bin>]
 ```
 
 ## Recovery
