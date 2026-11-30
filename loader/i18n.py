@@ -8,7 +8,7 @@ entries whose {fields} differ from the Portuguese.
 """
 import locale
 
-LANGUAGES = {"pt": "PortuguÃªs", "en": "English"}
+LANGUAGES = {"pt": "Português", "en": "English"}
 DYNAMIC_KEYS = ("esquerdo", "direito", "media",       # translated from a variable (channel values stored in projects)
              "Sistema", "Claro", "Escuro")       # and theme names (loader.THEME_TEXT)
 LANG = "pt"
@@ -49,10 +49,10 @@ EN = {
     "Sistema": "System",
     "Claro": "Light",
     "Escuro": "Dark",
-    "âœ— nÃ£o confere": "âœ— does not match",
-    "âœ“ {pedal} original conferido": "âœ“ original {pedal} verified",
-    ("AtenÃ§Ã£o: esta versÃ£o do CabIR para a {pedal} (montada pelo loader, atÃ© {n} IRs) ainda nÃ£o foi gravada num "
-     "pedal real. Antes de gravar, faÃ§a o backup da flash e tenha Ã  mÃ£o uma imagem que jÃ¡ funcionou ou o updater "
+    "✗ não confere": "✗ does not match",
+    "✓ {pedal} original conferido": "✓ original {pedal} verified",
+    ("Atenção: esta versão do CabIR para a {pedal} (montada pelo loader, até {n} IRs) ainda não foi gravada num "
+     "pedal real. Antes de gravar, faça o backup da flash e tenha à mão uma imagem que já funcionou ou o updater "
      "original para voltar."):
     ("Warning: this CabIR version for the {pedal} (built by the loader, up to {n} IRs) has not been flashed to a "
      "real pedal yet. Before flashing, back up the flash and keep an image that already worked, or the original "
@@ -63,17 +63,17 @@ EN = {
     "  CabIR: IRs  ": "  CabIR: IRs  ",
     "  IR no lugar de um CAB  ": "  IR in place of a CAB  ",
     # --- memory panel
-    "MemÃ³ria": "Memory",
-    ("SeÃ§Ã£o nova: {total} de {limit} usados, {free} livres  |  IRs: {n} de {nmax}  |  cabe mais: {a} de 1024, "
+    "Memória": "Memory",
+    ("Seção nova: {total} de {limit} usados, {free} livres  |  IRs: {n} de {nmax}  |  cabe mais: {a} de 1024, "
      "{b} de 512 ou {c} de 256 pontos"):
     ("New section: {total} of {limit} used, {free} free  |  IRs: {n} of {nmax}  |  room for: {a} of 1024, "
      "{b} of 512 or {c} of 256 taps"),
-    "A {pedal} aceita no mÃ¡ximo {nmax} IRs no CabIR: remova {k}.":
+    "A {pedal} aceita no máximo {nmax} IRs no CabIR: remova {k}.":
         "The {pedal} takes at most {nmax} IRs in CabIR: remove {k}.",
-    "NÃƒO CABE: faltam {short}. Diminua os pontos de algum IR ou remova um IR.":
+    "NÃO CABE: faltam {short}. Diminua os pontos de algum IR ou remova um IR.":
         "DOES NOT FIT: {short} short. Reduce the taps of an IR or remove an IR.",
-    ("Fixo do CabIR (interface, filtros, banco e nomes): {fixed}  |  arte do display: {art}  |  cÃ³digo de Ã¡udio na "
-     "Ã¡rea do Bomber: {code} de {limit}  |  trocas de CAB: {cabs} (0 B)"):
+    ("Fixo do CabIR (interface, filtros, banco e nomes): {fixed}  |  arte do display: {art}  |  código de áudio na "
+     "área do Bomber: {code} de {limit}  |  trocas de CAB: {cabs} (0 B)"):
     ("CabIR fixed part (UI, filters, bank and names): {fixed}  |  display art: {art}  |  audio code in Bomber's "
      "area: {code} of {limit}  |  CAB swaps: {cabs} (0 B)"),
     "arte": "art",
@@ -94,13 +94,13 @@ EN = {
     "Ocupa": "Size",
     "Adicionar IRs...": "Add IRs...",
     "Remover": "Remove",
-    "â–² Subir": "â–² Up",
-    "â–¼ Descer": "â–¼ Down",
+    "▲ Subir": "▲ Up",
+    "▼ Descer": "▼ Down",
     "Todos com:": "All with:",
     "IR selecionado": "Selected IR",
     "Linha {n}:": "Line {n}:",
-    "atÃ© {n}": "up to {n}",
-    "(sem acentos; a linha 2 Ã© curta para nÃ£o invadir o display)":
+    "até {n}": "up to {n}",
+    "(sem acentos; a linha 2 é curta para não invadir o display)":
         "(no accents; line 2 is short so it doesn't spill on the display)",
     "Pontos:": "Taps:",
     "Canal:": "Channel:",
@@ -108,7 +108,7 @@ EN = {
     "direito": "right",
     "media": "average",
     "Igualar volume (200 Hz-3 kHz em 0 dB)": "Match volume (200 Hz-3 kHz at 0 dB)",
-    "Cortar silÃªncio do inÃ­cio": "Trim leading silence",
+    "Cortar silêncio do início": "Trim leading silence",
     "selecione um item": "select an item",
     "adicione IRs e selecione um": "add IRs and select one",
     "Erro: {error}": "Error: {error}",
@@ -119,44 +119,44 @@ EN = {
     "Original: {ms:.0f} ms, {fs} Hz, {channels} canal(is)": "Original: {ms:.0f} ms, {fs} Hz, {channels} channel(s)",
     "Usando {taps} pontos = {ms:.1f} ms, ocupa {size}": "Using {taps} taps = {ms:.1f} ms, takes {size}",
     "Energia cortada no fim: {tail_cut:.2f}%{warning}": "Energy cut at the end: {tail_cut:.2f}%{warning}",
-    "Erro de quantizaÃ§Ã£o (int16): {error:.0f} dB": "Quantization error (int16): {error:.0f} dB",
+    "Erro de quantização (int16): {error:.0f} dB": "Quantization error (int16): {error:.0f} dB",
     "Nome: {error}": "Name: {error}",
     "IR inteiro": "full IR",
     "{taps} pontos (no pedal)": "{taps} taps (on the pedal)",
-    "O CabIR aceita no mÃ¡ximo {n} IRs.": "CabIR takes at most {n} IRs.",
+    "O CabIR aceita no máximo {n} IRs.": "CabIR takes at most {n} IRs.",
     "Escolha os IRs (.wav)": "Choose the IRs (.wav)",
     "Todos": "All",
-    "SÃ³ cabem mais {n} IR(s); os outros foram ignorados.": "Only {n} more IR(s) fit; the others were ignored.",
+    "Só cabem mais {n} IR(s); os outros foram ignorados.": "Only {n} more IR(s) fit; the others were ignored.",
     "+ {filename} ({taps} pontos)": "+ {filename} ({taps} taps)",
     # --- CAB tab
-    ("Troca a resposta de um dos 22 gabinetes (CAB) dos amps por uma aproximaÃ§Ã£o do IR. NÃ£o ocupa espaÃ§o na memÃ³ria, "
-     "mas o CAB sÃ³ tem 6 filtros: compare a curva do ajuste com a do IR antes de usar."):
+    ("Troca a resposta de um dos 22 gabinetes (CAB) dos amps por uma aproximação do IR. Não ocupa espaço na memória, "
+     "mas o CAB só tem 6 filtros: compare a curva do ajuste com a do IR antes de usar."):
     ("Replaces the response of one of the amps' 22 cabinets (CAB) with an approximation of the IR. It takes no "
      "memory, but a CAB only has 6 filters: compare the fit curve with the IR's before using it."),
     "No display (original)": "On display (original)",
     "IR no lugar": "IR in its place",
     "Erro RMS": "RMS error",
-    "RÃ³tulo novo": "New label",
+    "Rótulo novo": "New label",
     "Escolher IR...": "Choose IR...",
     "Desfazer troca": "Undo swap",
     "Ajustar agora": "Fit now",
     "CAB selecionado": "Selected CAB",
     "Canal do IR:": "IR channel:",
-    "Manter o rÃ³tulo original no display": "Keep the original label on the display",
-    "O rÃ³tulo do CAB sÃ³ pode usar textos que jÃ¡ existem no firmware (nomes de efeitos, CABs, etc.).":
+    "Manter o rótulo original no display": "Keep the original label on the display",
+    "O rótulo do CAB só pode usar textos que já existem no firmware (nomes de efeitos, CABs, etc.).":
         "The CAB label can only use texts that already exist in the firmware (effect names, CABs, etc.).",
-    "Escolha o updater oficial primeiro (lÃ¡ em cima).": "Choose the official updater first (at the top).",
+    "Escolha o updater oficial primeiro (lá em cima).": "Choose the official updater first (at the top).",
     "Selecione um CAB na lista.": "Select a CAB in the list.",
     "IR para o CAB {n}": "IR for CAB {n}",
     "CAB {n}: erro: {error}": "CAB {n}: error: {error}",
     "CAB {n}: o IR ou o canal mudou durante o ajuste; resultado descartado":
         "CAB {n}: the IR or the channel changed during the fit; result discarded",
-    "CAB {n}: ajuste pronto, erro RMS {rms} dB (mÃ¡x. {mx} dB)": "CAB {n}: fit done, RMS error {rms} dB (max {mx} dB)",
+    "CAB {n}: ajuste pronto, erro RMS {rms} dB (máx. {mx} dB)": "CAB {n}: fit done, RMS error {rms} dB (max {mx} dB)",
     "CAB {n}: ajustando {filename} (alguns segundos)...": "CAB {n}: fitting {filename} (a few seconds)...",
     "Escolha o updater oficial primeiro.": "Choose the official updater first.",
     "selecione um CAB": "select a CAB",
-    "RÃ³tulo: {error}": "Label: {error}",
-    "nÃ£o existe no firmware: {texts}": "not in the firmware: {texts}",
+    "Rótulo: {error}": "Label: {error}",
+    "não existe no firmware: {texts}": "not in the firmware: {texts}",
     "CAB original": "original CAB",
     "ajuste ({rms} dB RMS)": "fit ({rms} dB RMS)",
     "sem troca neste CAB": "no swap on this CAB",
@@ -173,8 +173,8 @@ EN = {
     "Abrir projeto": "Open project",
     "Projeto do loader": "Loader project",
     "projeto salvo: {p}": "project saved: {p}",
-    "arquivos de IR nÃ£o encontrados:\n{entries}": "IR files not found:\n{entries}",
-    "NÃ£o abri o projeto:\n{error}": "Could not open the project:\n{error}",
+    "arquivos de IR não encontrados:\n{entries}": "IR files not found:\n{entries}",
+    "Não abri o projeto:\n{error}": "Could not open the project:\n{error}",
     "projeto aberto: {p}": "project opened: {p}",
     "nome ajustado ({filename}): {before} -> {after}": "name adjusted ({filename}): {before} -> {after}",
     ("{n} nome(s) de IR passavam do limite de caracteres e foram encurtados. "
@@ -184,37 +184,37 @@ EN = {
     # --- build / send
     "nenhuma pasta escolhida": "no folder chosen",
     "a pasta fica dentro do projeto PedalForge": "the folder is inside the PedalForge project",
-    "o caminho nÃ£o Ã© uma pasta": "the path is not a folder",
+    "o caminho não é uma pasta": "the path is not a folder",
     "Pasta onde salvar o .bin (fora da pasta do PedalForge)": "Folder to save the .bin in (outside the PedalForge folder)",
     "Escolha outra pasta: {error}.": "Choose another folder: {error}.",
     "ERRO: {error}": "ERROR: {error}",
-    "A imagem nÃ£o foi gerada:\n{error}": "The image was not built:\n{error}",
+    "A imagem não foi gerada:\n{error}": "The image was not built:\n{error}",
     "pronto: {p}": "done: {p}",
     "Imagem gerada:\n{p}\n\nUse 'Enviar para a pedaleira' para gravar.":
         "Image built:\n{p}\n\nUse 'Send to the pedal' to flash it.",
     "gerando a imagem...": "building the image...",
-    "Primeiro Ã© preciso gerar o .bin com as escolhas atuais. Gerar agora?":
+    "Primeiro é preciso gerar o .bin com as escolhas atuais. Gerar agora?":
         "The .bin must be built with the current choices first. Build it now?",
     "Firmware recusado:\n{error}": "Firmware rejected:\n{error}",
-    "\n\nATENÃ‡ÃƒO: esta versÃ£o do CabIR ainda nÃ£o foi testada num pedal real. Tenha o backup da flash antes de continuar.":
+    "\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num pedal real. Tenha o backup da flash antes de continuar.":
         "\n\nWARNING: this CabIR version has not been tested on a real pedal yet. Have the flash backup before going on.",
     # --- pedals.Pedal.instructions (update mode)
-    ("\n\nNa G3: POWER em OFF, segure os dois PATCH SELECT (â–¼ e â–²) e conecte o USB atÃ© aparecer "
-     "'Ready for version update!'. Confira que a pedaleira conectada Ã© a G3. Depois clique em Execute "
+    ("\n\nNa G3: POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB até aparecer "
+     "'Ready for version update!'. Confira que a pedaleira conectada é a G3. Depois clique em Execute "
      "no updater que vai abrir."):
-    ("\n\nOn the G3: POWER OFF, hold both PATCH SELECT buttons (â–¼ and â–²) and plug in USB until "
+    ("\n\nOn the G3: POWER OFF, hold both PATCH SELECT buttons (▼ and ▲) and plug in USB until "
      "'Ready for version update!' appears. Make sure the connected pedal is the G3. Then click Execute "
      "in the updater that will open."),
-    ("\n\nNa G5: com o POWER em OFF e o USB conectado, segure os pedais 1 e 2 e ligue o POWER atÃ© "
-     "aparecer 'Ready for version update!'. O updater mostra 'ZOOM G3 Series' tambÃ©m para a G5: confira "
-     "que a pedaleira conectada Ã© a G5. Depois clique em Execute no updater que vai abrir."):
+    ("\n\nNa G5: com o POWER em OFF e o USB conectado, segure os pedais 1 e 2 e ligue o POWER até "
+     "aparecer 'Ready for version update!'. O updater mostra 'ZOOM G3 Series' também para a G5: confira "
+     "que a pedaleira conectada é a G5. Depois clique em Execute no updater que vai abrir."):
     ("\n\nOn the G5: with POWER OFF and USB connected, hold foot switches 1 and 2 and turn the POWER on "
      "until 'Ready for version update!' appears. The updater shows 'ZOOM G3 Series' for the G5 too: make "
      "sure the connected pedal is the G5. Then click Execute in the updater that will open."),
     " - enviar": " - send",
     "\n\nAbrir o updater agora?": "\n\nOpen the updater now?",
     "updater aberto: {p}": "updater opened: {p}",
-    "HÃ¡ alteraÃ§Ãµes que nÃ£o foram salvas nem geradas. Sair mesmo assim?":
+    "Há alterações que não foram salvas nem geradas. Sair mesmo assim?":
         "There are changes that were neither saved nor built. Quit anyway?",
     # --- update.summary (send confirmation)
     "Pedaleira: Zoom {pedal}": "Pedal: Zoom {pedal}",
