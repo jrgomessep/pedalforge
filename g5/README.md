@@ -70,6 +70,20 @@ python g5_imagem.py "<Zoom G5 System v1.20 Updater.exe>" <output_dir> --cab 15=c
 
 Back up the flash before the first flash.
 
+### Analysis tools
+
+Scripts used to find the G5 addresses from the G3 ones. They are a starting point for studying other pedals.
+
+| Script | Purpose |
+|---|---|
+| `g5_recursos.py <updater.exe> [<out.bin>]` | Lists the updater's PE resources, flags which ones look like an AIS stream and saves the `BIN` resource (the firmware). |
+| `g5_secoes.py <bin_resource.bin> <dir>` | Saves each firmware section as `secNN_<address>.bin`, the same layout `g3/g3_extract.py` writes for the G3. |
+| `g5_survey.py <bin_resource.bin>` | Finds the effect descriptors (48-byte records), their parameters, the effect ID array and the amps with a CAB knob. |
+| `g5_consts.py <dir_dis> <start_hex> <length>` | Lists the address constants (MVK/MVKH pairs) and the B14-relative accesses in a code range of a `dis6x` listing. |
+| `g3_g5_match.py <g3_addr_hex> [window]` | Finds the G5 counterpart of a G3 code address by comparing instruction sequences with addresses and constants masked. |
+
+The `.dis` listings are the output of TI's `dis6x` for the firmware sections. How to produce them: [`g3/docs/disassembly.md`](../g3/docs/disassembly.md). By default `g3_g5_match.py` reads them from `g3/work/dis_2.10` and `g5/work/dis_1.20` (`--g3` / `--g5` change that).
+
 ### Flashing (Zoom's update mode, from the official G5 guide)
 
 1. Close Edit&Share (the update fails if it is open).
@@ -149,6 +163,20 @@ python g5_imagem.py "<Zoom G5 System v1.20 Updater.exe>" <pasta_saida> --cab 15=
 ```
 
 Faça o backup da flash antes da primeira gravação.
+
+### Ferramentas de análise
+
+Scripts usados para achar os endereços da G5 a partir dos da G3. Servem de ponto de partida para estudar outras pedaleiras.
+
+| Script | Para que serve |
+|---|---|
+| `g5_recursos.py <updater.exe> [<saida.bin>]` | Lista os recursos PE do updater, aponta quais parecem um stream AIS e salva o recurso `BIN` (o firmware). |
+| `g5_secoes.py <bin_resource.bin> <pasta>` | Salva cada seção do firmware como `secNN_<endereço>.bin`, no mesmo formato que o `g3/g3_extract.py` usa para a G3. |
+| `g5_survey.py <bin_resource.bin>` | Acha os descritores de efeito (registros de 48 bytes), os parâmetros, o array de IDs dos efeitos e os amps com knob de CAB. |
+| `g5_consts.py <pasta_dis> <inicio_hex> <tamanho>` | Lista as constantes de endereço (pares MVK/MVKH) e os acessos relativos ao B14 num trecho de código de uma listagem do `dis6x`. |
+| `g3_g5_match.py <endereco_g3_hex> [janela]` | Acha na G5 o código equivalente a um endereço da G3, comparando sequências de instruções com endereços e constantes mascarados. |
+
+As listagens `.dis` são a saída do `dis6x` da TI para as seções do firmware. Como gerá-las: [`g3/docs/disassembly.pt-BR.md`](../g3/docs/disassembly.pt-BR.md). Por padrão, o `g3_g5_match.py` as lê de `g3/work/dis_2.10` e `g5/work/dis_1.20` (o `--g3` / `--g5` mudam isso).
 
 ### Gravar (modo de atualização da Zoom, pelo guia oficial da G5)
 

@@ -104,3 +104,5 @@ The image must end at `0xF3000`, and `g3_rebuild_image.py --secao-nova` already 
 - [`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.md): flash backup with a CH341A (board points, wiring, caveats, flash map and recovery). **Read before flashing.**
 - [`docs/g3_mapa_efeitos_2.10.md`](docs/g3_mapa_efeitos_2.10.md): map of the 2.10 firmware effects.
 - [`docs/g3_efeitos_firmware_2.10.md`](docs/g3_efeitos_firmware_2.10.md): effect catalog.
+- [`docs/disassembly.md`](docs/disassembly.md): how to disassemble the firmware (G3 and G5) with TI's tools.
+- [`docs/diario-g3.md`](docs/diario-g3.md): the work diary of the G3 port (in Portuguese): every finding, hypothesis and decision, session by session. Historical record; the current state is in the READMEs.

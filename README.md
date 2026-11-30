@@ -49,6 +49,13 @@ There is nothing else to install. The first time you open `Loader Zoom.bat`, it 
 
 To go back to the original firmware, run Zoom's official updater with the pedal in update mode (if that fails, see [`recuperacao/`](recuperacao/README.md)). **Save project** keeps the IR list for next time. More details in [`loader/`](loader/README.md).
 
+### Possible future features
+
+Ideas we plan to try. None of them is promised: each one depends on what the firmware and the DSP of each pedal allow.
+
+- **CabIR on the G1 FOUR / G1X FOUR, G3n and G5n:** bring the CabIR effect to Zoom's newer pedals. They use a different firmware, so the study starts from scratch (updater format, effect structure, space in the flash).
+- **NAM captures:** try to load [Neural Amp Modeler](https://www.neuralampmodeler.com/) captures (amps and pedals) on the pedal. The first step is finding out whether the pedal's DSP has enough processing power and memory to run a model, even a reduced one.
+
 ### What is (and is not) here
 
 - **Included:** analysis scripts, the CabIR source code and the tools that build a modified image **from the official updater you download yourself**.
@@ -112,6 +119,13 @@ Não há mais nada para instalar. Na primeira vez que você abre o `Loader Zoom.
 8. Na pedaleira, o efeito **CabIR** fica no lugar do Bomber. O knob **IR** escolhe o IR, e os outros knobs são HPF, LPF e Level.
 
 Para voltar ao firmware original, rode o updater oficial da Zoom com a pedaleira em modo de atualização (se não der certo, veja [`recuperacao/`](recuperacao/README.pt-BR.md)). **Salvar projeto** guarda a lista de IRs para a próxima vez. Mais detalhes em [`loader/`](loader/README.pt-BR.md).
+
+### Possíveis recursos futuros
+
+Ideias que pretendemos tentar. Nenhuma delas é garantida: cada uma depende do que o firmware e o DSP de cada pedaleira permitem.
+
+- **CabIR na G1 FOUR / G1X FOUR, G3n e G5n:** levar o efeito CabIR para as pedaleiras mais novas da Zoom. Elas usam outro firmware, então o estudo começa do zero (formato do updater, estrutura dos efeitos, espaço na flash).
+- **Capturas NAM:** tentar carregar capturas do [Neural Amp Modeler](https://www.neuralampmodeler.com/) (amps e pedais) na pedaleira. O primeiro passo é descobrir se o DSP da pedaleira tem processamento e memória para rodar um modelo, mesmo que reduzido.
 
 ### O que este repositório tem (e o que não tem)
 
