@@ -884,7 +884,13 @@ class Loader(tk.Tk):
         self.cfg["pasta_projetos"] = str(Path(p).parent)
         salva_config(self.cfg)
         self.escreve(t("projeto aberto: {p}", p=p))
+        for arquivo, antes, depois in pr.ajustes:
+            self.escreve(t("nome ajustado ({arquivo}): {antes} -> {depois}", arquivo=arquivo,
+                           antes=" / ".join(antes), depois=" / ".join(depois)))
         self._mudou()
+        if pr.ajustes:
+            messagebox.showinfo(TITULO, t("{n} nome(s) de IR passavam do limite de caracteres e foram encurtados. "
+                                          "Confira e salve o projeto para manter os novos nomes.", n=len(pr.ajustes)))
         if pr.irs:
             self._seleciona_indice(0)
 

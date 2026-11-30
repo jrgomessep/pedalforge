@@ -154,6 +154,19 @@ def valida_linhas(linhas, limites=LIMITES):
     return None
 
 
+def ajusta_linhas(linhas, limites=LIMITES):
+    """Fits a name to valida_linhas: 3 lines, simple ASCII only, cut to the limits.
+    E.g. ['MARSHALL', '4x12', 'GREENBACK'] -> ['MARSHA', '4x12', 'GREENB']."""
+    lin = [str(x) for x in (list(linhas or []) + ["", "", ""])[:3]]
+    out = []
+    for j, x in enumerate(lin):
+        x = "".join(c for c in x if 32 <= ord(c) < 127 and c not in '"\\')
+        out.append(x[:limites[j]].rstrip())
+    if not any(x.strip() for x in out):
+        out[0] = "IR"
+    return out
+
+
 def nome_sugerido(caminho):
     """3 lines from the first 3 words of the file name, truncated to LIMITES.
     E.g. 'Orange 4x12 V30 shure57 cn.wav' -> ORANGE / 4x12 / V30."""
@@ -378,10 +391,19 @@ class Projeto:
 
     @classmethod
     def de_json(cls, d):
+        """Also fits IR names saved under older limits (e.g. 9/5/9) to LIMITES;
+        the changes are listed in .ajustes as (file, old lines, new lines)."""
         if d.get("formato") != "stompsmith-g3-loader-1":
             raise ValueError(t("arquivo de projeto desconhecido"))
-        return cls(irs=[IR(**i) for i in d.get("irs", [])],
-                   cabs={int(k): TrocaCab(**v) for k, v in d.get("cabs", {}).items()})
+        pr = cls(irs=[IR(**i) for i in d.get("irs", [])],
+                 cabs={int(k): TrocaCab(**v) for k, v in d.get("cabs", {}).items()})
+        pr.ajustes = []
+        for ir in pr.irs:
+            novas = ajusta_linhas(ir.linhas)
+            if novas != list(ir.linhas):
+                pr.ajustes.append((ir.nome_arquivo(), list(ir.linhas), novas))
+                ir.linhas = novas
+        return pr
 
     def salvar(self, caminho):
         Path(caminho).write_text(json.dumps(self.para_json(), indent=1, ensure_ascii=False), encoding="utf-8")

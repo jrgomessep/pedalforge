@@ -176,6 +176,11 @@ EN = {
     "a pasta fica dentro do projeto stompsmith": "the folder is inside the stompsmith project",
     "o caminho não é uma pasta": "the path is not a folder",
     "Pasta onde salvar o .bin (fora da pasta do stompsmith)": "Folder to save the .bin in (outside the stompsmith folder)",
+    "nome ajustado ({arquivo}): {antes} -> {depois}": "name adjusted ({arquivo}): {antes} -> {depois}",
+    ("{n} nome(s) de IR passavam do limite de caracteres e foram encurtados. "
+     "Confira e salve o projeto para manter os novos nomes."):
+    ("{n} IR name(s) were over the character limit and have been shortened. "
+     "Check them and save the project to keep the new names."),
     "Escolha outra pasta: {erro}.": "Choose another folder: {erro}.",
     "ERRO: {erro}": "ERROR: {erro}",
     "A imagem não foi gerada:\n{erro}": "The image was not built:\n{erro}",
