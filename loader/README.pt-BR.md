@@ -50,4 +50,4 @@ Faça o backup da flash antes da primeira gravação ([G3](../g3/docs/hardware/b
 | `atualizar.py` | Valida um `.bin` e abre o updater oficial com ele. |
 | `i18n.py` | Idioma da janela (português/inglês); `python i18n.py` confere se todo texto tem tradução. |
 
-As configurações (updater, pastas, idioma, última pedaleira) ficam em `%APPDATA%\stompsmith\loader.json`. O `g3_loader.json` do loader antigo da G3 é lido uma vez, se o arquivo novo ainda não existir.
+As configurações (updater, pastas, idioma, última pedaleira) ficam em `%APPDATA%\pedalforge\loader.json`. Se ele ainda não existir, as configurações de antes da troca de nome (`%APPDATA%\stompsmith\loader.json`) ou do loader antigo da G3 (`g3_loader.json`) são lidas uma vez.

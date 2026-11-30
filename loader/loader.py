@@ -34,8 +34,8 @@ import i18n                                                      # noqa: E402
 from i18n import t                                               # noqa: E402
 
 
-DEBUG = "1" in (os.environ.get("STOMPSMITH_DEBUG"), os.environ.get("G3_DEBUG"))   # "Loader Zoom - debug.bat"
-ERRO_TXT = Path(tempfile.gettempdir()) / "stompsmith_loader_erro.txt"
+DEBUG = "1" in (os.environ.get("PEDALFORGE_DEBUG"), os.environ.get("STOMPSMITH_DEBUG"), os.environ.get("G3_DEBUG"))   # "Loader Zoom - debug.bat"
+ERRO_TXT = Path(tempfile.gettempdir()) / "pedalforge_loader_erro.txt"
 
 
 def erro_fatal(titulo, exc):
@@ -69,9 +69,10 @@ except Exception as _e:                                          # noqa: BLE001
                          f"'pip install -r requirements.txt'."))
     sys.exit(1)
 
-PASTA_CONFIG = Path(os.environ.get("APPDATA", Path.home())) / "stompsmith"
-CONFIG = PASTA_CONFIG / "loader.json"
-CONFIG_ANTIGA = PASTA_CONFIG / "g3_loader.json"                  # before the G3/G5 loader: read once
+_APPDATA = Path(os.environ.get("APPDATA", Path.home()))
+CONFIG = _APPDATA / "pedalforge" / "loader.json"
+CONFIGS_ANTIGAS = (_APPDATA / "stompsmith" / "loader.json",       # before the rename to pedalforge
+                   _APPDATA / "stompsmith" / "g3_loader.json")    # before the G3/G5 loader; read once
 CORES_IR = ["#2a78d6", "#e8743b", "#19a979", "#d64e8f", "#8f6bd6",
             "#c9a227", "#1fa3b8", "#b5523b", "#5c8f2e", "#6b7a99"]
 COR_FIXO, COR_ARTE, COR_ESTOURO = "#9aa0a6", "#6b6f75", "#d93025"
@@ -100,11 +101,11 @@ def tema_sistema():
             return "claro" if winreg.QueryValueEx(k, "AppsUseLightTheme")[0] else "escuro"
     except OSError:
         return "claro"
-TITULO = "stompsmith - loader de IRs Zoom G3/G5"
+TITULO = "pedalforge - loader de IRs Zoom G3/G5"
 
 
 def carrega_config():
-    for arq in (CONFIG, CONFIG_ANTIGA):
+    for arq in (CONFIG, *CONFIGS_ANTIGAS):
         try:
             return json.loads(arq.read_text(encoding="utf-8"))
         except Exception:                                        # noqa: BLE001
@@ -193,7 +194,7 @@ class Loader(tk.Tk):
         self.tema = self.cfg.get("tema") if self.cfg.get("tema") in TEMA_NOMES else "sistema"
         COR.clear()
         COR.update(TEMAS[tema_sistema() if self.tema == "sistema" else self.tema])
-        TITULO = t("stompsmith - loader de IRs Zoom G3/G5")
+        TITULO = t("pedalforge - loader de IRs Zoom G3/G5")
         self.title(TITULO)
         self.geometry(estado["geometria"] if estado else "1180x800")
         self.minsize(1000, 700)
@@ -1025,7 +1026,7 @@ class Loader(tk.Tk):
             return t("nenhuma pasta escolhida")
         p = Path(pasta).resolve()
         if p == nucleo.HERE.parent or nucleo.HERE.parent in p.parents:
-            return t("a pasta fica dentro do projeto stompsmith")
+            return t("a pasta fica dentro do projeto pedalforge")
         if p.exists() and not p.is_dir():
             return t("o caminho não é uma pasta")
         return None
@@ -1041,7 +1042,7 @@ class Loader(tk.Tk):
     def _troca_saida(self):
         """Asks for the output folder; returns it (and saves it) or None if cancelled/invalid."""
         ini = self.cfg.get("saida") or str(Path.home() / "Documents")
-        pasta = filedialog.askdirectory(title=t("Pasta onde salvar o .bin (fora da pasta do stompsmith)"),
+        pasta = filedialog.askdirectory(title=t("Pasta onde salvar o .bin (fora da pasta do pedalforge)"),
                                         initialdir=ini, mustexist=False)
         if not pasta:
             return None

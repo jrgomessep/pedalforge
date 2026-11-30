@@ -14,7 +14,7 @@ if not exist "%PY%" (
   echo Instalando dependencias que faltam ...
   "%PY%" -m pip install --disable-pip-version-check -q -r "%RAIZ%\requirements.txt" || goto erro
 )
-if "%STOMPSMITH_DEBUG%"=="1" goto debug
+if "%PEDALFORGE_DEBUG%"=="1" goto debug
 rem pythonw: opens only the window, no console (errors show up in a message box)
 start "" "%RAIZ%\.venv\Scripts\pythonw.exe" "%RAIZ%\loader\loader.py" %*
 exit /b 0

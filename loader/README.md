@@ -50,4 +50,4 @@ Back up the flash before your first flash ([G3](../g3/docs/hardware/backup-flash
 | `atualizar.py` | Validates a `.bin` and opens the official updater with it. |
 | `i18n.py` | Window language (Portuguese/English); `python i18n.py` checks that every text has a translation. |
 
-Settings (updater, folders, language, last pedal) are kept in `%APPDATA%\stompsmith\loader.json`. The old G3 loader's `g3_loader.json` is read once if the new file does not exist yet.
+Settings (updater, folders, language, last pedal) are kept in `%APPDATA%\pedalforge\loader.json`. If it does not exist yet, the settings from before the rename (`%APPDATA%\stompsmith\loader.json`) or from the old G3 loader (`g3_loader.json`) are read once.

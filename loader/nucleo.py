@@ -47,6 +47,8 @@ ARTE_ESTIMADA = 396                    # size of the art generated from G3 2.10 
 LINHA_MAX = 9                          # characters per name line on the display (bank maximum)
 LIMITES = (6, 5, 6)                    # CabIR name, per line (max 6): the 2nd one past 5-6 spills into the neighboring element (pedal, 29/11)
 LIMITES_ROTULO = (9, 5, 9)             # CAB labels: firmware texts that already exist
+FORMATO_PROJETO = "pedalforge-loader-1"
+FORMATOS_ANTIGOS = ("stompsmith-g3-loader-1",)   # projects saved before the rename still open
 N_CABS = 22                            # CABs 0..21 (22 is the neutral one)
 GRADE = np.geomspace(40, 16000, 200)   # curve grid for the window
 
@@ -385,7 +387,7 @@ class Projeto:
     cabs: dict = field(default_factory=dict)                    # {n_cab: TrocaCab}
 
     def para_json(self):
-        return dict(formato="stompsmith-g3-loader-1",
+        return dict(formato=FORMATO_PROJETO,
                     irs=[asdict(i) for i in self.irs],
                     cabs={str(k): asdict(v) for k, v in sorted(self.cabs.items())})
 
@@ -393,7 +395,7 @@ class Projeto:
     def de_json(cls, d):
         """Also fits IR names saved under older limits (e.g. 9/5/9) to LIMITES;
         the changes are listed in .ajustes as (file, old lines, new lines)."""
-        if d.get("formato") != "stompsmith-g3-loader-1":
+        if d.get("formato") not in (FORMATO_PROJETO, *FORMATOS_ANTIGOS):
             raise ValueError(t("arquivo de projeto desconhecido"))
         pr = cls(irs=[IR(**i) for i in d.get("irs", [])],
                  cabs={int(k): TrocaCab(**v) for k, v in d.get("cabs", {}).items()})
@@ -446,13 +448,13 @@ def gerar(fw, projeto, saida, modelo=None, ajustes=None, log=print):
     modelo = modelo or fw.modelo()
     saida = Path(saida).resolve()
     if RAIZ == saida or RAIZ in saida.parents:
-        raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto stompsmith"))
+        raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto pedalforge"))
     if not projeto.irs and not projeto.cabs:
         raise ValueError(t("nada a fazer: adicione IRs ao CabIR ou troque algum CAB"))
     if len(projeto.irs) > modelo.nir_max:
         raise ValueError(t("no maximo {n} IRs no CabIR", n=modelo.nir_max))
     args = []
-    tmp = Path(tempfile.mkdtemp(prefix="stompsmith_loader_"))
+    tmp = Path(tempfile.mkdtemp(prefix="pedalforge_loader_"))
     if projeto.irs and pedal.id == "g3":
         from build_cabir_secao import alteracoes_entrada
         arte = fw.arte()

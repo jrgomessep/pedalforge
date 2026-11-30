@@ -1,4 +1,4 @@
-# stompsmith
+# pedalforge
 
 [English](#english) · [Português](#português)
 

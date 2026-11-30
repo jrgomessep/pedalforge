@@ -24,7 +24,7 @@ Usage:
     python atualizar.py firmware.bin --updater "<official updater.exe>"
     python atualizar.py firmware.bin --updater ... --so-montar output.exe  # build only, don't open
     python atualizar.py firmware.bin --updater ... --sem-margem            # up to the presets (NOT recommended)
-The updater can also come from the STOMPSMITH_UPDATER (or G3_UPDATER) variable.
+The updater can also come from the PEDALFORGE_UPDATER variable (or the older STOMPSMITH_UPDATER / G3_UPDATER).
 The G5 shows up as "ZOOM G3 Series" in the updater: never send a G3 image to a G5 or the reverse.
 """
 import hashlib
@@ -140,11 +140,16 @@ def _checksum(exe, pe):
     return (s + len(exe)) & 0xFFFFFFFF
 
 
+def _env_updater():
+    return next((os.environ[v] for v in ("PEDALFORGE_UPDATER", "STOMPSMITH_UPDATER", "G3_UPDATER")
+                 if os.environ.get(v)), None)
+
+
 def acha_updater(updater=None):
-    """Original updater: the given path or the STOMPSMITH_UPDATER / G3_UPDATER variable."""
-    p = updater or os.environ.get("STOMPSMITH_UPDATER") or os.environ.get("G3_UPDATER")
+    """Original updater: the given path or the PEDALFORGE_UPDATER (STOMPSMITH_UPDATER, G3_UPDATER) variable."""
+    p = updater or _env_updater()
     if not p:
-        raise ValueError("indique o updater oficial da pedaleira (--updater ou STOMPSMITH_UPDATER)")
+        raise ValueError("indique o updater oficial da pedaleira (--updater ou PEDALFORGE_UPDATER)")
     return Path(p)
 
 
@@ -299,7 +304,7 @@ def main():
         if not fw:
             return
         args = [fw]
-        if not (updater or os.environ.get("STOMPSMITH_UPDATER") or os.environ.get("G3_UPDATER")):
+        if not (updater or _env_updater()):
             updater = filedialog.askopenfilename(title="Escolha o updater oficial da mesma pedaleira (.exe)",
                                                  filetypes=[("Updater da Zoom", "*.exe"), ("Todos", "*.*")])
             if not updater:
