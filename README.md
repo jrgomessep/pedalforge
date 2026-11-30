@@ -22,7 +22,7 @@
 
 ### Warning
 
-Modifying firmware can brick your pedal. Use at your own risk. Before flashing anything, back up the flash chip (e.g. with a CH341A programmer) and make sure you know how to return to the original firmware through update mode.
+Modifying firmware can brick your pedal. Use at your own risk. Before flashing anything, back up the flash chip (e.g. with a CH341A programmer) and make sure you know how to return to the original firmware through update mode. Step by step, including CH341A recovery: [`recuperacao/`](recuperacao/README.md).
 
 "Zoom" is a trademark of Zoom Corporation. This project is not affiliated with, endorsed by or supported by Zoom Corporation.
 
@@ -52,7 +52,7 @@ Ferramentas **não oficiais** para estudar e modificar o firmware de pedaleiras 
 
 ### Aviso
 
-Modificar firmware pode deixar o pedal inutilizável. Use por sua conta e risco. Antes de qualquer gravação, faça um backup da flash (por exemplo com um programador CH341A) e saiba como voltar ao firmware original pelo modo de atualização.
+Modificar firmware pode deixar o pedal inutilizável. Use por sua conta e risco. Antes de qualquer gravação, faça um backup da flash (por exemplo com um programador CH341A) e saiba como voltar ao firmware original pelo modo de atualização. Passo a passo, incluindo a recuperação com CH341A: [`recuperacao/`](recuperacao/README.pt-BR.md).
 
 "Zoom" é marca da Zoom Corporation. Este projeto não tem relação com a Zoom, nem aprovação ou suporte dela.
 
