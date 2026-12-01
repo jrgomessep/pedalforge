@@ -337,8 +337,11 @@ def main():
         try:
             print("installed in", install(a.pedal, a.install_only, a.resources))
         except Exception as e:                                   # noqa: BLE001
+            # the loader reads this file; exit with an error code instead of raising, so the
+            # windowless .exe started as administrator shows no "Unhandled exception" box
             Path(a.install_only, "install_error.txt").write_text(f"{type(e).__name__}: {e}", encoding="utf-8")
-            raise
+            print(f"{type(e).__name__}: {e}", file=sys.stderr)
+            sys.exit(1)
         return
     if not a.project or not a.out:
         ap.error("--project and --out are required (or use --install-only)")

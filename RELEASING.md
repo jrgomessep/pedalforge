@@ -13,7 +13,7 @@ A release is a `.zip` with the loader as a Windows program (`Loader Zoom.exe`, n
 1. Bump `VERSION` in `loader/version.py` (e.g. `1.0.0` → `1.1.0`) and commit it.
 2. Double-click **`Build exe.bat`** (it installs `requirements-build.txt` in `.venv` and runs PyInstaller). It writes:
    - `dist\Loader Zoom\Loader Zoom.exe`: open it, build a `.bin`, and ideally send it to a pedal;
-   - `dist\PedalForge-<version>-win64.zip` and `.zip.sha256`.
+   - `dist\PedalForge-<version>-win64.zip` and `.zip.sha256`. The `.zip` has `release\LEIA-ME.txt` (Portuguese and English: extract everything before opening, SmartScreen, the official updaters) next to the `Loader Zoom` folder.
 
 `dist\` and `build\` are in `.gitignore`.
 
@@ -45,7 +45,7 @@ Uma release é um `.zip` com o loader como programa do Windows (`Loader Zoom.exe
 1. Aumente o `VERSION` em `loader/version.py` (por exemplo `1.0.0` → `1.1.0`) e faça o commit.
 2. Dê dois cliques no **`Build exe.bat`** (ele instala o `requirements-build.txt` no `.venv` e roda o PyInstaller). Ele gera:
    - `dist\Loader Zoom\Loader Zoom.exe`: abra, gere um `.bin` e, se der, envie para um pedal;
-   - `dist\PedalForge-<versão>-win64.zip` e `.zip.sha256`.
+   - `dist\PedalForge-<versão>-win64.zip` e `.zip.sha256`. O `.zip` leva o `release\LEIA-ME.txt` (português e inglês: extrair tudo antes de abrir, SmartScreen, os updaters oficiais) ao lado da pasta `Loader Zoom`.
 
 `dist\` e `build\` estão no `.gitignore`.
 

@@ -48,7 +48,9 @@ jobs:
         shell: pwsh
         run: |
           $zip = "dist/PedalForge-$env:VER-win64.zip"
-          Compress-Archive -Path "dist/Loader Zoom" -DestinationPath $zip
+          # LEIA-ME.txt at the root of the .zip (UTF-8 with BOM and CRLF, for Notepad)
+          python -c "t = open('release/LEIA-ME.txt', encoding='utf-8').read(); open('dist/LEIA-ME.txt', 'w', encoding='utf-8-sig', newline='\r\n').write(t)"
+          Compress-Archive -Path "dist/LEIA-ME.txt", "dist/Loader Zoom" -DestinationPath $zip
           (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $zip -Leaf) |
             Set-Content -Encoding ascii "$zip.sha256"
 
