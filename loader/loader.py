@@ -207,6 +207,7 @@ class Loader(tk.Tk):
         COLOR.update(THEMES[system_theme() if self.theme == "system" else self.theme])
         TITLE_TEXT = t("PedalForge - loader de IRs Zoom G3/G5")
         self.title(f"{TITLE_TEXT} {VERSION}")
+        self._set_icon()
         self.geometry(state["win_geometry"] if state else "1180x800")
         self.minsize(1000, 700)
         self.pedal = pedals.by_id(self.cfg.get("pedal")) or pedals.G3     # until an updater is read
@@ -279,6 +280,21 @@ class Loader(tk.Tk):
                             tab=self.nb.index("current"), win_geometry=self.geometry(),
                             log=self.log.get("1.0", "end-1c").splitlines(), update=self.update_info)
         self.destroy()
+
+    def _set_icon(self):
+        """PedalForge's icon (loader/icon.ico) on this window and its dialogs, and on the taskbar
+        also when running from the source code (otherwise Windows groups it under Python's icon)."""
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PedalForge.Loader")
+        except Exception:                                        # noqa: BLE001
+            pass
+        ico = HERE / "icon.ico"
+        if ico.exists():
+            try:
+                self.iconbitmap(default=str(ico))
+            except tk.TclError:
+                pass
 
     # ------------------------------------------------------------ new version
     def _check_updates(self):
@@ -1035,11 +1051,37 @@ class Loader(tk.Tk):
                                      else "disabled")
 
     def _editshare_dir(self):
-        """Edit&Share files of the last .bin, if it is current and has them."""
-        if not self.last_bin or self.dirty:
+        """Where the Edit&Share files of the last .bin go, if that .bin is current, has CabIR IRs
+        and its pedal is supported (the files are (re)made by _install_editshare)."""
+        import make_cabir_zrc as es
+        if not self.last_bin or self.dirty or not self.project.irs or not self.fw                 or self.fw.pedal.id not in es.MODELS:
             return None
-        d = Path(self.last_bin).parent / core.EDITSHARE_DIR
-        return d if d.is_dir() else None
+        return Path(self.last_bin).parent / core.EDITSHARE_DIR
+
+    def _editshare_resources(self):
+        """Edit&Share's resources folder: found by itself, or chosen by the user (asked here when it
+        is not found). None if it is not found and the user gives up."""
+        import make_cabir_zrc as es
+        res = es.find_resources(self.cfg.get("editshare_path"))
+        if res:
+            return res
+        if not messagebox.askokcancel(TITLE_TEXT, t(
+                "Não encontrei o Zoom Edit&Share neste PC.\n\nSe ele estiver instalado, indique a pasta "
+                "dele (a que tem as pastas bin e resources, por exemplo ZOOM\\Edit_Share).")):
+            return None
+        while True:
+            folder = filedialog.askdirectory(title=t("Pasta do Zoom Edit&Share"), mustexist=True)
+            if not folder:
+                return None
+            res = es.resources_in(folder)
+            if res:
+                self.cfg["editshare_path"] = str(res)
+                save_config(self.cfg)
+                self.log_write(t("Edit&Share: pasta {p}", p=res))
+                return res
+            if not messagebox.askretrycancel(TITLE_TEXT, t(
+                    "Esta pasta não é do Edit&Share 5 (falta resources\\G3X\\Module.xml):\n{p}", p=folder)):
+                return None
 
     def _install_editshare(self):
         d = self._editshare_dir()
@@ -1047,7 +1089,15 @@ class Loader(tk.Tk):
             return
         import make_cabir_zrc as es
         pedal = self.fw.pedal
-        if es.is_installed(pedal.id, d):
+        res = self._editshare_resources()
+        if not res:
+            return
+        try:                                                     # the files of this bank, for this Edit&Share
+            es.build(pedal.id, es.names_from_lines([ir.lines for ir in self.project.irs]), d, res)
+        except Exception as e:                                   # noqa: BLE001
+            messagebox.showerror(TITLE_TEXT, t("Não instalei no Edit&Share:\n{error}", error=e))
+            return
+        if es.is_installed(pedal.id, d, res):
             messagebox.showinfo(TITLE_TEXT, t("O Edit&Share já está com este banco de IRs."))
             return
         if not messagebox.askokcancel(TITLE_TEXT, t(
@@ -1064,7 +1114,7 @@ class Loader(tk.Tk):
                 return
             self.log_write(t("Edit&Share: CabIR instalado"))
             messagebox.showinfo(TITLE_TEXT, t("Instalado. Se o Edit&Share estiver aberto, feche e abra de novo."))
-        self._task(lambda: es.install_elevated(pedal.id, d), end, t("instalando no Edit&Share..."))
+        self._task(lambda: es.install_elevated(pedal.id, d, res), end, t("instalando no Edit&Share..."))
 
     # ------------------------------------------------------------ project
     def _save_project(self):
@@ -1175,7 +1225,8 @@ class Loader(tk.Tk):
                 after()
             else:
                 messagebox.showinfo(TITLE_TEXT, t("Imagem gerada:\n{p}\n\nUse 'Enviar para a pedaleira' para gravar.", p=r))
-        self._task(lambda: core.generate(fw, project, folder, model, fits, log=self._log_thread), end,
+        self._task(lambda: core.generate(fw, project, folder, model, fits, log=self._log_thread,
+                                           editshare=self.cfg.get("editshare_path")), end,
                      t("gerando a imagem..."))
 
     def _send(self):

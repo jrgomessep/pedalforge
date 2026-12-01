@@ -41,8 +41,24 @@ MODELS = {"g3": ("G3X", "G3X"), "g5": ("G5", "G5")}
 BOMBER_ID = 9
 
 
-def find_resources():
-    """Edit&Share's resources folder (from its registry key), or None if it is not installed."""
+def resources_in(folder):
+    """The resources folder of an Edit&Share the user pointed to: the program's folder
+    (Edit_Share), its resources or bin subfolder, or a model folder (G3X, G5) are all
+    accepted. None if it is not Edit&Share 5.x (no resources\\G3X\\Module.xml)."""
+    if not folder:
+        return None
+    p = Path(folder)
+    for c in (p, p / "resources", p.parent / "resources", p.parent):
+        if (c / "G3X" / "Module.xml").is_file() and (c / "G3X" / "G3X_Bomber.zrc").is_file():
+            return c.resolve()
+    return None
+
+
+def find_resources(chosen=None):
+    """Edit&Share's resources folder: the one the user chose (if still valid), else the one
+    in its registry key, else the default install folder. None if it is not found."""
+    if resources_in(chosen):
+        return resources_in(chosen)
     cands = []
     try:
         import winreg
@@ -225,7 +241,7 @@ def build(pedal, names, out, resources=None):
     """Writes <out>/<model>/<prefix>_CabIR.zrc and Module.xml. Returns (zrc, module) paths."""
     if not names:
         raise ValueError("no IRs")
-    resources = Path(resources) if resources else find_resources()
+    resources = resources_in(resources) if resources else find_resources()
     if not resources:
         raise FileNotFoundError("Edit&Share is not installed")
     folder, prefix = MODELS[pedal]
@@ -246,7 +262,7 @@ def build(pedal, names, out, resources=None):
 
 def is_installed(pedal, out, resources=None):
     """True if Edit&Share already has exactly the files in <out>."""
-    resources = Path(resources) if resources else find_resources()
+    resources = resources_in(resources) if resources else find_resources()
     if not resources:
         return False
     res = resources / MODELS[pedal][0]
@@ -256,7 +272,7 @@ def is_installed(pedal, out, resources=None):
 
 def install(pedal, out, resources=None):
     """Copies the files made by build() into Edit&Share (needs administrator rights)."""
-    resources = Path(resources) if resources else find_resources()
+    resources = resources_in(resources) if resources else find_resources()
     if not resources:
         raise FileNotFoundError("Edit&Share is not installed")
     res = resources / MODELS[pedal][0]
@@ -270,9 +286,10 @@ def install(pedal, out, resources=None):
     return res
 
 
-def install_elevated(pedal, out, timeout_ms=120000):
+def install_elevated(pedal, out, resources=None, timeout_ms=120000):
     """install() in a new process started with "Run as administrator" (Windows shows the UAC
-    prompt) and waits for it. Raises if the user refuses or the copy fails."""
+    prompt) and waits for it. Raises if the user refuses or the copy fails.
+    resources: an Edit&Share folder the user chose (else it is looked up as usual)."""
     import ctypes
     from ctypes import wintypes
 
@@ -286,7 +303,10 @@ def install_elevated(pedal, out, timeout_ms=120000):
 
     err_file = Path(out) / "install_error.txt"
     err_file.unlink(missing_ok=True)
-    params = subprocess.list2cmdline([str(Path(__file__).resolve()), "--pedal", pedal, "--install-only", str(out)])
+    args = [str(Path(__file__).resolve()), "--pedal", pedal, "--install-only", str(out)]
+    if resources:
+        args += ["--resources", str(resources)]
+    params = subprocess.list2cmdline(args)
     sei = SEI(cbSize=ctypes.sizeof(SEI), fMask=0x40, lpVerb="runas", lpFile=sys.executable,   # NOCLOSEPROCESS
               lpParameters=params, nShow=0)
     if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):
@@ -299,7 +319,7 @@ def install_elevated(pedal, out, timeout_ms=120000):
     if code.value != 0:
         detail = err_file.read_text(encoding="utf-8") if err_file.exists() else f"exit code {code.value}"
         raise RuntimeError(detail.strip())
-    if not is_installed(pedal, out):
+    if not is_installed(pedal, out, resources):
         raise RuntimeError("the files in Edit&Share are not the new ones")
 
 

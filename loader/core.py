@@ -475,9 +475,10 @@ def _process_irs(project, model, art, log):
     return proc, room
 
 
-def generate(fw, project, output, model=None, fits=None, log=print):
+def generate(fw, project, output, model=None, fits=None, log=print, editshare=None):
     """Generates <output>/bin_resource_mod.bin for fw.pedal. fits: {n_cab: fit_cab result} already
-    computed (missing ones are computed here). Returns the path of the .bin."""
+    computed (missing ones are computed here). editshare: an Edit&Share folder the user chose
+    (else it is looked up). Returns the path of the .bin."""
     pedal = fw.pedal
     model = model or fw.model()
     output = Path(output).resolve()
@@ -538,7 +539,7 @@ def generate(fw, project, output, model=None, fits=None, log=print):
         raise RuntimeError(t("{script} recusou a imagem (veja o registro)", script=pedal.builder.name))
     project.save(output / "loader_project.json")
     if project.irs:
-        editshare_files(pedal, project, output, log)
+        editshare_files(pedal, project, output, log, editshare)
     return output / "bin_resource_mod.bin"
 
 
@@ -546,7 +547,7 @@ def generate(fw, project, output, model=None, fits=None, log=print):
 EDITSHARE_DIR = "Edit&Share"                # inside the output folder
 
 
-def editshare_files(pedal, project, output, log=print):
+def editshare_files(pedal, project, output, log=print, resources=None):
     """CabIR files for Zoom Edit&Share (IR knob with this bank's names) in <output>/Edit&Share.
     Never stops the .bin: if Edit&Share is missing or something fails, it only logs."""
     import make_cabir_zrc as es
@@ -554,12 +555,14 @@ def editshare_files(pedal, project, output, log=print):
         log(t("Edit&Share: ainda não disponível para a {pedal}", pedal=pedal.name))
         return None
     try:
-        if not es.find_resources():
-            log(t("Edit&Share não está instalado: arquivos do Edit&Share não gerados"))
+        resources = es.find_resources(resources)
+        if not resources:
+            log(t("Edit&Share não encontrado: se ele estiver instalado, use 'Instalar no Edit&Share...' "
+                  "para localizar a pasta"))
             return None
         out = Path(output) / EDITSHARE_DIR
-        es.build(pedal.id, es.names_from_lines([ir.lines for ir in project.irs]), out)
-        if es.is_installed(pedal.id, out):
+        es.build(pedal.id, es.names_from_lines([ir.lines for ir in project.irs]), out, resources)
+        if es.is_installed(pedal.id, out, resources):
             log(t("Edit&Share: já está com este banco de IRs"))
         else:
             log(t("Edit&Share: arquivos gerados; use 'Instalar no Edit&Share...' para ele mostrar estes IRs"))

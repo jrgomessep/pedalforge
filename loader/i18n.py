@@ -110,13 +110,22 @@ EN = {
     "Instalado. Se o Edit&Share estiver aberto, feche e abra de novo.":
         "Installed. If Edit&Share is open, close it and open it again.",
     "instalando no Edit&Share...": "installing in Edit&Share...",
-    "Edit&Share não está instalado: arquivos do Edit&Share não gerados":
-        "Edit&Share is not installed: no Edit&Share files made",
+    "Edit&Share não encontrado: se ele estiver instalado, use 'Instalar no Edit&Share...' "
+    "para localizar a pasta":
+        "Edit&Share not found: if it is installed, use 'Install in Edit&Share...' to locate its folder",
     "Edit&Share: já está com este banco de IRs": "Edit&Share: already has this IR bank",
     "Edit&Share: arquivos gerados; use 'Instalar no Edit&Share...' para ele mostrar estes IRs":
         "Edit&Share: files made; use 'Install in Edit&Share...' so it shows these IRs",
     "Edit&Share: arquivos não gerados ({error})": "Edit&Share: files not made ({error})",
     "Edit&Share: ainda não disponível para a {pedal}": "Edit&Share: not available for the {pedal} yet",
+    "Não encontrei o Zoom Edit&Share neste PC.\n\nSe ele estiver instalado, indique a pasta "
+    "dele (a que tem as pastas bin e resources, por exemplo ZOOM\\Edit_Share).":
+        "Zoom Edit&Share was not found on this PC.\n\nIf it is installed, point to its folder "
+        "(the one with the bin and resources folders, e.g. ZOOM\\Edit_Share).",
+    "Pasta do Zoom Edit&Share": "Zoom Edit&Share folder",
+    "Edit&Share: pasta {p}": "Edit&Share: folder {p}",
+    "Esta pasta não é do Edit&Share 5 (falta resources\\G3X\\Module.xml):\n{p}":
+        "This folder is not Edit&Share 5's (resources\\G3X\\Module.xml is missing):\n{p}",
     "Trocar pasta...": "Change folder...",
     "Salvar em: {folder}": "Save to: {folder}",
     "Salvar em: (escolha ao gerar)": "Save to: (choose when building)",

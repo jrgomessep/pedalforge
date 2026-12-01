@@ -36,5 +36,6 @@ a = Analysis(
 a.pure = [m for m in a.pure if m[0] not in app_modules]       # they run from app\ instead
 
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Loader Zoom", console=False)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Loader Zoom", console=False,
+          icon=str(ROOT / "loader" / "icon.ico"))          # made by loader/make_icon.py
 coll = COLLECT(exe, a.binaries, a.datas, name="Loader Zoom")
