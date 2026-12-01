@@ -27,7 +27,7 @@ You need a Windows PC, a USB cable for the pedal, and some cabinet IRs in `.wav`
    - G5: `Zoom G5 System v1.20 Updater.exe`
 3. **Back up the flash** before your first flash ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/docs/hardware/backup-flash.md)).
 
-**New versions:** when the loader opens, it asks GitHub whether there is a newer release (nothing about you is sent) and, if there is, shows a bar with **Download...**, **Not now** and **Skip this version**. To update, extract the new `.zip` over the old folder (or into a new one); your settings are kept in `%APPDATA%\pedalforge`. To turn the check off, add `"check_updates": false` to `%APPDATA%\pedalforge\loader.json`.
+**New versions:** when the loader opens, it asks GitHub whether there is a newer release (nothing about you is sent) and, if there is, shows a bar with **Update**, **What's new...**, **Not now** and **Skip this version**. **Update** downloads the new version, checks its SHA-256, closes the loader and opens it again already updated (the old version is kept until the new one opens, and is put back if anything fails). It needs the program in a folder you can write to; otherwise (e.g. `C:\Program Files`) the bar offers **Download...** instead: extract the new `.zip` over the old folder. Your settings are kept in `%APPDATA%\pedalforge`. To turn the check off, add `"check_updates": false` to `%APPDATA%\pedalforge\loader.json`.
 
 ### Usage
 
@@ -100,7 +100,7 @@ Você precisa de um PC com Windows, um cabo USB para a pedaleira e alguns IRs de
    - G5: `Zoom G5 System v1.20 Updater.exe`
 3. **Faça o backup da flash** antes da primeira gravação ([G3](g3/docs/hardware/backup-flash.pt-BR.md), [G5](g5/docs/hardware/backup-flash.pt-BR.md)).
 
-**Versões novas:** ao abrir, o loader pergunta ao GitHub se existe uma release mais nova (nada sobre você é enviado) e, se existir, mostra uma faixa com **Baixar...**, **Agora não** e **Pular esta versão**. Para atualizar, extraia o `.zip` novo por cima da pasta antiga (ou numa pasta nova); as suas configurações ficam em `%APPDATA%\pedalforge`. Para desligar a verificação, acrescente `"check_updates": false` em `%APPDATA%\pedalforge\loader.json`.
+**Versões novas:** ao abrir, o loader pergunta ao GitHub se existe uma release mais nova (nada sobre você é enviado) e, se existir, mostra uma faixa com **Atualizar**, **Ver novidades...**, **Agora não** e **Pular esta versão**. **Atualizar** baixa a versão nova, confere o SHA-256, fecha o loader e abre de novo já atualizado (a versão antiga fica guardada até a nova abrir e volta se algo falhar). Isso precisa do programa numa pasta em que você pode gravar; se não (por exemplo `C:\Program Files`), a faixa oferece **Baixar...**: extraia o `.zip` novo por cima da pasta antiga. As suas configurações ficam em `%APPDATA%\pedalforge`. Para desligar a verificação, acrescente `"check_updates": false` em `%APPDATA%\pedalforge\loader.json`.
 
 ### Uso
 

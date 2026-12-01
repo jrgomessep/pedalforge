@@ -25,8 +25,10 @@ Você também vai precisar do updater oficial da Zoom (baixe no site da Zoom):
   G5: Zoom G5 System v1.20 Updater.exe
 e de fazer o backup da flash antes da primeira gravação.
 
-Versões novas: o loader avisa quando sair uma. Para atualizar, extraia o .zip
-novo por cima da pasta antiga. As suas configurações ficam em %APPDATA%\pedalforge.
+Versões novas: o loader avisa quando sair uma. Clique em "Atualizar": ele baixa,
+confere e abre de novo já atualizado. Se a pasta do programa não puder ser
+alterada, extraia o .zip novo por cima da pasta antiga. As suas configurações
+ficam em %APPDATA%\pedalforge.
 
 Instruções completas, avisos e código-fonte:
   https://github.com/jrgomessep/pedalforge
@@ -61,8 +63,10 @@ You also need Zoom's official updater (download it from Zoom's website):
   G5: Zoom G5 System v1.20 Updater.exe
 and to back up the flash before your first flash.
 
-New versions: the loader tells you when one is out. To update, extract the new
-.zip over the old folder. Your settings are kept in %APPDATA%\pedalforge.
+New versions: the loader tells you when one is out. Click "Update": it
+downloads, checks and opens again already updated. If the program's folder
+cannot be changed, extract the new .zip over the old folder. Your settings are
+kept in %APPDATA%\pedalforge.
 
 Full instructions, warnings and source code:
   https://github.com/jrgomessep/pedalforge

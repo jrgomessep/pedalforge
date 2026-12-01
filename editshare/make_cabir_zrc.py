@@ -33,7 +33,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "g3" / "cabir"))
 import zfx  # noqa: E402
+from make_filters import HPF as HPF_HZ, LPF as LPF_HZ  # noqa: E402  (the firmware's filter tables)
 
 DEFAULT_RES = Path(r"C:\Program Files (x86)\ZOOM\Edit_Share\resources")
 # pedal -> (folder, file prefix). The G5's Bomber .zrc is identical to the G3X one.
@@ -122,6 +124,26 @@ def knob(index, prm, x, name, init, mx, table=None):
 """
 
 
+def hz_text(f):
+    """40 -> "40 Hz", 3500 -> "3.5 kHz", 12000 -> "12 kHz"."""
+    return f"{f} Hz" if f < 1000 else f"{f / 1000:g} kHz"
+
+
+def hpf_texts():
+    """HPF knob values as Edit&Share shows them: 0 = Off, 1..10 = the firmware's frequencies
+    (the pedal itself shows the numbers 0..10)."""
+    t = ["Off"] + [hz_text(f) for f in HPF_HZ]
+    assert len(t) == HPF_MAX + 1
+    return t
+
+
+def lpf_texts():
+    """LPF knob values: 0..9 = the firmware's frequencies, 10 = Off."""
+    t = [hz_text(f) for f in LPF_HZ] + ["Off"]
+    assert len(t) == LPF_MAX + 1
+    return t
+
+
 def esc(s):
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -132,8 +154,8 @@ def efx_type_xml(bomber_xml, names):
     # CabIR has no trigger to put on a foot switch
     x = re.sub(r"\s*<CanAssignParamToFootSwitch>.*?</CanAssignParamToFootSwitch>", "", x, flags=re.S)
     knobs = (knob(0, 2, KNOB_X[0], "IR", 0, len(names) - 1, names)
-             + knob(1, 3, KNOB_X[1], "HPF", HPF_INIT, HPF_MAX)
-             + knob(2, 4, KNOB_X[2], "LPF", LPF_INIT, LPF_MAX)
+             + knob(1, 3, KNOB_X[1], "HPF", HPF_INIT, HPF_MAX, hpf_texts())
+             + knob(2, 4, KNOB_X[2], "LPF", LPF_INIT, LPF_MAX, lpf_texts())
              + knob(3, 5, KNOB_X[3], "Level", LVL_INIT, LVL_MAX))
     start = x.index("  <Ctrls>\n") + len("  <Ctrls>\n")
     fsw = x.index("    <!--Footsw-->")

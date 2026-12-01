@@ -240,6 +240,13 @@ class Loader(tk.Tk):
             if initial_project:
                 self._open_project(initial_project)
         self._refresh_all()
+        if not state:
+            import updates
+            updated_from = updates.cleanup_after_update()
+            if updated_from:
+                self.log_write(t("atualizado da versão {old} para a {new}", old=updated_from, new=VERSION))
+                self.after(300, lambda: messagebox.showinfo(TITLE_TEXT, t(
+                    "PedalForge atualizado para a versão {new}.", new=VERSION)))
         if state and state.get("update"):
             self._show_update(state["update"])
         elif not state and self.cfg.get("check_updates", True):
@@ -321,12 +328,48 @@ class Loader(tk.Tk):
             txt = t("Nova versão {new} disponível (você está com a {current}). Atualize o código (git pull) "
                     "ou baixe a versão nova.", new=info["version"], current=VERSION)
         ttk.Label(bar, text=txt, style="Aviso.TLabel").pack(side="left", fill="x", expand=True)
-        ttk.Button(bar, text=t("Baixar..."), command=lambda: self._open_release(info)).pack(side="left", padx=(6, 0))
+        if updates.can_self_update(info) is None:
+            ttk.Button(bar, text=t("Atualizar"), command=lambda: self._self_update(info)).pack(side="left",
+                                                                                         padx=(6, 0))
+            ttk.Button(bar, text=t("Ver novidades..."), command=lambda: self._open_release(info)).pack(side="left",
+                                                                                                padx=(6, 0))
+        else:
+            ttk.Button(bar, text=t("Baixar..."), command=lambda: self._open_release(info)).pack(side="left",
+                                                                                         padx=(6, 0))
         ttk.Button(bar, text=t("Agora não"), command=self._hide_update).pack(side="left", padx=(6, 0))
         ttk.Button(bar, text=t("Pular esta versão"), command=lambda: self._skip_update(info)).pack(side="left",
                                                                                                  padx=(6, 0))
         bar.pack(fill="x", before=self.nb)
         self.log_write(t("nova versão disponível: {new} ({url})", new=info["version"], url=info["url"]))
+
+    def _self_update(self, info):
+        """Downloads, checks and installs the new version; the loader closes and the new one opens."""
+        import updates
+        if self.occupied:
+            messagebox.showinfo(TITLE_TEXT, t("Espere a tarefa atual terminar."))
+            return
+        if not messagebox.askokcancel(TITLE_TEXT, t(
+                "Atualizar para a versão {new}?\n\nO loader baixa a versão nova do GitHub, confere o arquivo "
+                "(SHA-256), fecha e abre de novo já atualizado. A versão atual fica guardada até a nova abrir.",
+                new=info["version"])):
+            return
+        if self.dirty and (self.project.irs or self.project.cabs) and not messagebox.askyesno(
+                TITLE_TEXT, t("Há alterações que não foram salvas nem geradas. Atualizar mesmo assim?")):
+            return
+
+        def end(staging, e):
+            if e:
+                self.log_write(t("atualização: erro: {error}", error=e))
+                messagebox.showerror(TITLE_TEXT, t("A atualização não foi feita (nada mudou):\n{error}", error=e))
+                return
+            try:
+                updates.start_apply(staging)
+            except Exception as ex:                              # noqa: BLE001
+                messagebox.showerror(TITLE_TEXT, t("A atualização não foi feita (nada mudou):\n{error}", error=ex))
+                return
+            self.destroy()                                       # apply_update.py waits for this
+        self._task(lambda: updates.download(info, log=lambda p: self._log_thread(t("baixando: {p}", p=p))), end,
+                   t("baixando a versão {new}...", new=info["version"]))
 
     def _open_release(self, info):
         import webbrowser

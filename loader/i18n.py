@@ -93,6 +93,20 @@ EN = {
     "Agora não": "Not now",
     "Pular esta versão": "Skip this version",
     "nova versão disponível: {new} ({url})": "new version available: {new} ({url})",
+    "Atualizar": "Update",
+    "Ver novidades...": "What's new...",
+    "Atualizar para a versão {new}?\n\nO loader baixa a versão nova do GitHub, confere o arquivo "
+    "(SHA-256), fecha e abre de novo já atualizado. A versão atual fica guardada até a nova abrir.":
+        "Update to version {new}?\n\nThe loader downloads the new version from GitHub, checks the file "
+        "(SHA-256), closes and opens again already updated. The current version is kept until the new one opens.",
+    "Há alterações que não foram salvas nem geradas. Atualizar mesmo assim?":
+        "There are changes that were neither saved nor built. Update anyway?",
+    "atualização: erro: {error}": "update: error: {error}",
+    "A atualização não foi feita (nada mudou):\n{error}": "The update was not done (nothing changed):\n{error}",
+    "baixando: {p}": "downloading: {p}",
+    "baixando a versão {new}...": "downloading version {new}...",
+    "atualizado da versão {old} para a {new}": "updated from version {old} to {new}",
+    "PedalForge atualizado para a versão {new}.": "PedalForge updated to version {new}.",
     # --- Zoom Edit&Share
     "Instalar no Edit&Share...": "Install in Edit&Share...",
     "O Edit&Share já está com este banco de IRs.": "Edit&Share already has this IR bank.",
