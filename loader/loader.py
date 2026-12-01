@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import i18n                                                      # noqa: E402
 from i18n import t                                               # noqa: E402
+from version import VERSION                                      # noqa: E402
 
 
 DEBUG = "1" in (os.environ.get("PEDALFORGE_DEBUG"), os.environ.get("STOMPSMITH_DEBUG"), os.environ.get("G3_DEBUG"))   # "Loader Zoom - debug.bat"
@@ -205,7 +206,7 @@ class Loader(tk.Tk):
         COLOR.clear()
         COLOR.update(THEMES[system_theme() if self.theme == "system" else self.theme])
         TITLE_TEXT = t("PedalForge - loader de IRs Zoom G3/G5")
-        self.title(TITLE_TEXT)
+        self.title(f"{TITLE_TEXT} {VERSION}")
         self.geometry(state["win_geometry"] if state else "1180x800")
         self.minsize(1000, 700)
         self.pedal = pedals.by_id(self.cfg.get("pedal")) or pedals.G3     # until an updater is read
@@ -238,6 +239,10 @@ class Loader(tk.Tk):
             if initial_project:
                 self._open_project(initial_project)
         self._refresh_all()
+        if state and state.get("update"):
+            self._show_update(state["update"])
+        elif not state and self.cfg.get("check_updates", True):
+            self._check_updates()
         if state and state["sel_ir"] is not None and self.project.irs:
             self._select_index(state["sel_ir"])
         if state:
@@ -272,8 +277,53 @@ class Loader(tk.Tk):
         self.reopen = dict(project=self.project, cache=self.cache, fits=self.fits, dirty=self.dirty,
                             last_bin=self.last_bin, fw=self.fw, sel_ir=self.sel_ir,
                             tab=self.nb.index("current"), win_geometry=self.geometry(),
-                            log=self.log.get("1.0", "end-1c").splitlines())
+                            log=self.log.get("1.0", "end-1c").splitlines(), update=self.update_info)
         self.destroy()
+
+    # ------------------------------------------------------------ new version
+    def _check_updates(self):
+        """Asks GitHub in the background; a newer release shows the bar above the tabs."""
+        import updates
+
+        def run():
+            info = updates.newer()
+            if info:
+                self.msg_queue.put(("end", lambda: self._show_update(info)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _show_update(self, info):
+        import updates
+        if self.cfg.get("skip_version") == info["version"]:
+            return
+        self.update_info = info
+        bar = self.update_bar
+        for w in bar.winfo_children():
+            w.destroy()
+        if updates.packaged():
+            txt = t("Nova versão {new} disponível (você está com a {current}).", new=info["version"], current=VERSION)
+        else:
+            txt = t("Nova versão {new} disponível (você está com a {current}). Atualize o código (git pull) "
+                    "ou baixe a versão nova.", new=info["version"], current=VERSION)
+        ttk.Label(bar, text=txt, style="Aviso.TLabel").pack(side="left", fill="x", expand=True)
+        ttk.Button(bar, text=t("Baixar..."), command=lambda: self._open_release(info)).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text=t("Agora não"), command=self._hide_update).pack(side="left", padx=(6, 0))
+        ttk.Button(bar, text=t("Pular esta versão"), command=lambda: self._skip_update(info)).pack(side="left",
+                                                                                                 padx=(6, 0))
+        bar.pack(fill="x", before=self.nb)
+        self.log_write(t("nova versão disponível: {new} ({url})", new=info["version"], url=info["url"]))
+
+    def _open_release(self, info):
+        import webbrowser
+        webbrowser.open(info["url"])
+
+    def _hide_update(self):
+        self.update_bar.pack_forget()
+        self.update_info = None
+
+    def _skip_update(self, info):
+        self.cfg["skip_version"] = info["version"]
+        save_config(self.cfg)
+        self._hide_update()
 
     def _dark_style(self, st):
         """Dark theme: 'clam' recolored (the Windows 'vista' theme ignores colors)."""
@@ -369,6 +419,8 @@ class Loader(tk.Tk):
         cb.bind("<<ComboboxSelected>>", lambda e: self._switch_theme())
         ttk.Label(top_frame, text=t("Tema:")).pack(side="right", padx=(12, 4))
 
+        self.update_bar = ttk.Frame(self, padding=(10, 6, 10, 0))      # shown by _show_update
+        self.update_info = None
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=10, pady=8)
         self.lbl_aviso = ttk.Label(self, style="Aviso.TLabel", wraplength=1100)
@@ -623,7 +675,7 @@ class Loader(tk.Tk):
                            pedal=self.pedal.title_text))
         self.cfg["pedal"] = self.pedal.id
         save_config(self.cfg)
-        self.title(f"{TITLE_TEXT} - {self.pedal.title_text}")
+        self.title(f"{TITLE_TEXT} {VERSION} - {self.pedal.title_text}")
         self._show_notice()
         self.var_updater.set(str(fw.path))
         self.lbl_updater.configure(text=t("✓ {pedal} original conferido", pedal=self.pedal.title_text), style="Ok.TLabel")
@@ -1071,7 +1123,7 @@ class Loader(tk.Tk):
         if not folder:
             return t("nenhuma pasta escolhida")
         p = Path(folder).resolve()
-        if p == core.HERE.parent or core.HERE.parent in p.parents:
+        if core.inside_app(p):
             return t("a pasta fica dentro do projeto PedalForge")
         if p.exists() and not p.is_dir():
             return t("o caminho não é uma pasta")

@@ -1,0 +1,67 @@
+# Making a release / Gerar uma release
+
+[English](#english) · [Português](#português)
+
+---
+
+## English
+
+A release is a `.zip` with the loader as a Windows program (`Loader Zoom.exe`, no Python needed). It is built with PyInstaller from `pedalforge.spec`. The `.exe` is a small launcher (`pedalforge_exe.py`): the project's own `.py` files go inside the package as plain files and run from there, so they behave as they do from the source code. Only files tracked by git go in (no docs, nothing from Zoom, no IRs).
+
+### 1. Test the build on your PC
+
+1. Bump `VERSION` in `loader/version.py` (e.g. `1.0.0` → `1.1.0`) and commit it.
+2. Double-click **`Build exe.bat`** (it installs `requirements-build.txt` in `.venv` and runs PyInstaller). It writes:
+   - `dist\Loader Zoom\Loader Zoom.exe`: open it, build a `.bin`, and ideally send it to a pedal;
+   - `dist\PedalForge-<version>-win64.zip` and `.zip.sha256`.
+
+`dist\` and `build\` are in `.gitignore`.
+
+### 2. Publish
+
+Push a tag with the same version:
+
+```
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+The **release** workflow (`.github/workflows/release.yml`) runs on GitHub's Windows machine (free for public repositories): it checks that the tag matches `loader/version.py`, builds the `.exe`, zips it with its SHA-256 and creates a **draft** release. Open **Releases** on GitHub, review the notes and click **Publish release**.
+
+Only published releases count as new versions: loaders that are already installed show the "new version" bar from then on (`loader/updates.py` asks `api.github.com/repos/<repo>/releases/latest`).
+
+If the workflow fails (Actions tab), fix it, then delete the tag (`git tag -d v1.1.0` and `git push origin :refs/tags/v1.1.0`) and push it again.
+
+Without GitHub Actions, you can create the release by hand on the website and attach the two files from `dist\`.
+
+---
+
+## Português
+
+Uma release é um `.zip` com o loader como programa do Windows (`Loader Zoom.exe`, sem precisar de Python). Ela é montada pelo PyInstaller a partir do `pedalforge.spec`. O `.exe` é um iniciador pequeno (`pedalforge_exe.py`): os `.py` do próprio projeto vão dentro do pacote como arquivos normais e rodam de lá, então funcionam como pelo código-fonte. Só entram arquivos versionados no git (sem docs, nada da Zoom e nenhum IR).
+
+### 1. Testar o build no seu PC
+
+1. Aumente o `VERSION` em `loader/version.py` (por exemplo `1.0.0` → `1.1.0`) e faça o commit.
+2. Dê dois cliques no **`Build exe.bat`** (ele instala o `requirements-build.txt` no `.venv` e roda o PyInstaller). Ele gera:
+   - `dist\Loader Zoom\Loader Zoom.exe`: abra, gere um `.bin` e, se der, envie para um pedal;
+   - `dist\PedalForge-<versão>-win64.zip` e `.zip.sha256`.
+
+`dist\` e `build\` estão no `.gitignore`.
+
+### 2. Publicar
+
+Envie uma tag com a mesma versão:
+
+```
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+O workflow **release** (`.github/workflows/release.yml`) roda na máquina Windows do GitHub (grátis para repositórios públicos): ele confere se a tag bate com o `loader/version.py`, gera o `.exe`, zipa com o SHA-256 e cria a release como **rascunho**. Abra **Releases** no GitHub, revise as notas e clique em **Publish release**.
+
+Só releases publicadas contam como versão nova: a partir daí, os loaders já instalados mostram a faixa de "nova versão" (o `loader/updates.py` consulta `api.github.com/repos/<repo>/releases/latest`).
+
+Se o workflow falhar (aba Actions), corrija, apague a tag (`git tag -d v1.1.0` e `git push origin :refs/tags/v1.1.0`) e envie de novo.
+
+Sem o GitHub Actions, dá para criar a release à mão pelo site e anexar os dois arquivos de `dist\`.

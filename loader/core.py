@@ -387,6 +387,20 @@ def fit_cab(fw, swap, n_cab):
 
 
 # ---------------------------------------------------------------- project
+def app_dirs():
+    """Folders the output must stay out of: the project, and in the release .exe also the
+    program's folder (a new version replaces it)."""
+    dirs = [ROOT]
+    if getattr(sys, "frozen", False):
+        dirs.append(Path(sys.executable).resolve().parent)
+    return dirs
+
+
+def inside_app(path):
+    p = Path(path).resolve()
+    return any(p == d or d in p.parents for d in app_dirs())
+
+
 def _from_legacy(d):
     """Project dict in an old format (Portuguese keys and channel names) -> current keys."""
     def item(x):
@@ -467,7 +481,7 @@ def generate(fw, project, output, model=None, fits=None, log=print):
     pedal = fw.pedal
     model = model or fw.model()
     output = Path(output).resolve()
-    if ROOT == output or ROOT in output.parents:
+    if inside_app(output):
         raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto PedalForge"))
     if not project.irs and not project.cabs:
         raise ValueError(t("nada a fazer: adicione IRs ao CabIR ou troque algum CAB"))

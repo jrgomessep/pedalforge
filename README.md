@@ -13,24 +13,25 @@
 | **G3** (classic, firmware 2.10) | Working: a **CabIR** effect (cabinet IR, 1024-tap FIR, 5 IRs) replaces the Bomber effect. Flashed and tested on a real unit. See [`g3/`](g3/README.md). |
 | **G5** (firmware 1.20) | Working: the same **CabIR** in place of Bomber, with up to **14 IRs**, and IRs in place of CABs. Flashed and tested on a real unit. See [`g5/`](g5/README.md). |
 
-**The easy way:** `Loader Zoom.bat` opens a window that builds CabIR with your own IRs and sends it to the pedal. It recognizes the G3 or the G5 from the official updater you point it to. See [`loader/`](loader/README.md).
+**The easy way:** the **Loader Zoom** window builds CabIR with your own IRs and sends it to the pedal. It recognizes the G3 or the G5 from the official updater you point it to. See [`loader/`](loader/README.md).
 
 ### Installation
 
 You need a Windows PC, a USB cable for the pedal, and some cabinet IRs in `.wav` format.
 
-1. **Python 3.12 or newer:** install it from [python.org](https://www.python.org/downloads/windows/) with the default options (they include the `py` launcher and Tkinter, which the window uses).
-2. **This project:** download it as a ZIP (Code → Download ZIP) and extract it to a folder, or clone it with `git clone`. Avoid folders that need administrator rights, like `C:\Program Files`.
-3. **Zoom's official updater:** download it from Zoom's website and keep the `.exe` anywhere on the PC:
+1. **The loader**, in one of two ways:
+   - **Ready to use (recommended):** download `PedalForge-<version>-win64.zip` from [Releases](https://github.com/jrgomessep/pedalforge/releases/latest) and extract it to a folder of yours (for example `Documents\PedalForge`; avoid folders that need administrator rights, like `C:\Program Files`). Nothing else to install. The `.zip` contains no Zoom files. The `.exe` is not digitally signed, so the first time Windows may show "Windows protected your PC": click **More info → Run anyway**. The `.sha256` file next to the `.zip` lets you check the download.
+   - **From the source code:** install **Python 3.12 or newer** from [python.org](https://www.python.org/downloads/windows/) with the default options (they include the `py` launcher and Tkinter), then download this project as a ZIP (Code → Download ZIP) or clone it with `git clone`, again outside folders that need administrator rights. The first time you open `Loader Zoom.bat`, it creates the project's Python environment (`.venv`) and installs the dependencies (`requirements.txt`): this needs internet and takes a minute or two.
+2. **Zoom's official updater:** download it from Zoom's website and keep the `.exe` anywhere on the PC:
    - G3: `Zoom G3v2 G3X System v2.10 Updater.exe`
    - G5: `Zoom G5 System v1.20 Updater.exe`
-4. **Back up the flash** before your first flash ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/docs/hardware/backup-flash.md)).
+3. **Back up the flash** before your first flash ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/docs/hardware/backup-flash.md)).
 
-There is nothing else to install. The first time you open `Loader Zoom.bat`, it creates the project's Python environment (`.venv`) and installs the dependencies (`requirements.txt`). This needs internet and takes a minute or two.
+**New versions:** when the loader opens, it asks GitHub whether there is a newer release (nothing about you is sent) and, if there is, shows a bar with **Download...**, **Not now** and **Skip this version**. To update, extract the new `.zip` over the old folder (or into a new one); your settings are kept in `%APPDATA%\pedalforge`. To turn the check off, add `"check_updates": false` to `%APPDATA%\pedalforge\loader.json`.
 
 ### Usage
 
-1. Double-click **`Loader Zoom.bat`**. If the window doesn't open, run `Loader Zoom - debug.bat`: it opens the same window with a console that shows the error.
+1. Open **`Loader Zoom.exe`** (or, from the source code, **`Loader Zoom.bat`**; if that window doesn't open, `Loader Zoom - debug.bat` opens it with a console that shows the error).
 2. Pick the language at the top right (**Language**), if you want.
 3. Point it to the official updater. The loader checks it, recognizes whether it's the G3 or the G5 and remembers the path.
 4. **Add IRs...** and choose your `.wav` files. For each IR, adjust:
@@ -59,7 +60,8 @@ Ideas we plan to try. None of them is promised: each one depends on what the fir
 ### What is (and is not) here
 
 - **Included:** analysis scripts, the CabIR source code and the tools that build a modified image **from the official updater you download yourself**.
-- **Not included:** Zoom firmware, updaters, flash dumps or prebuilt images, and no third-party IRs. Everyone uses their own files (see `.gitignore`).
+- **Not included:** Zoom firmware, updaters, flash dumps or prebuilt images, and no third-party IRs. Everyone uses their own files (see `.gitignore`). The release `.zip` follows the same rule.
+- **Making a release:** see [`RELEASING.md`](RELEASING.md).
 
 ### Warning
 
@@ -84,24 +86,25 @@ Ferramentas **não oficiais** para estudar e modificar o firmware de pedaleiras 
 | **G3** (clássica, firmware 2.10) | Funcionando: efeito **CabIR** (IR de gabinete, FIR de 1024 pontos, 5 IRs) no lugar do Bomber. Gravado e testado num pedal real. Ver [`g3/`](g3/README.pt-BR.md). |
 | **G5** (firmware 1.20) | Funcionando: o mesmo **CabIR** no lugar do Bomber, com até **14 IRs**, e IRs no lugar de CABs. Gravado e testado num pedal real. Ver [`g5/`](g5/README.md#português). |
 
-**O jeito fácil:** o `Loader Zoom.bat` abre uma janela que monta o CabIR com os seus IRs e envia para a pedaleira. Ele reconhece a G3 ou a G5 pelo updater oficial que você indica. Ver [`loader/`](loader/README.pt-BR.md).
+**O jeito fácil:** a janela do **Loader Zoom** monta o CabIR com os seus IRs e envia para a pedaleira. Ela reconhece a G3 ou a G5 pelo updater oficial que você indica. Ver [`loader/`](loader/README.pt-BR.md).
 
 ### Instalação
 
 Você precisa de um PC com Windows, um cabo USB para a pedaleira e alguns IRs de gabinete em `.wav`.
 
-1. **Python 3.12 ou mais novo:** instale pelo [python.org](https://www.python.org/downloads/windows/) com as opções padrão (elas incluem o `py` e o Tkinter, que a janela usa).
-2. **Este projeto:** baixe como ZIP (Code → Download ZIP) e extraia numa pasta, ou clone com `git clone`. Evite pastas que pedem administrador, como `C:\Program Files`.
-3. **Updater oficial da Zoom:** baixe no site da Zoom e guarde o `.exe` em qualquer lugar do PC:
+1. **O loader**, de um destes dois jeitos:
+   - **Pronto para usar (recomendado):** baixe o `PedalForge-<versão>-win64.zip` em [Releases](https://github.com/jrgomessep/pedalforge/releases/latest) e extraia numa pasta sua (por exemplo `Documentos\PedalForge`; evite pastas que pedem administrador, como `C:\Program Files`). Não há mais nada para instalar. O `.zip` não tem nenhum arquivo da Zoom. O `.exe` não tem assinatura digital, então na primeira vez o Windows pode mostrar "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**. O arquivo `.sha256` ao lado do `.zip` serve para conferir o download.
+   - **Pelo código-fonte:** instale o **Python 3.12 ou mais novo** pelo [python.org](https://www.python.org/downloads/windows/) com as opções padrão (elas incluem o `py` e o Tkinter) e baixe este projeto como ZIP (Code → Download ZIP) ou clone com `git clone`, também fora de pastas que pedem administrador. Na primeira vez que você abre o `Loader Zoom.bat`, ele cria o ambiente Python do projeto (`.venv`) e instala as dependências (`requirements.txt`): isso precisa de internet e leva um ou dois minutos.
+2. **Updater oficial da Zoom:** baixe no site da Zoom e guarde o `.exe` em qualquer lugar do PC:
    - G3: `Zoom G3v2 G3X System v2.10 Updater.exe`
    - G5: `Zoom G5 System v1.20 Updater.exe`
-4. **Faça o backup da flash** antes da primeira gravação ([G3](g3/docs/hardware/backup-flash.pt-BR.md), [G5](g5/docs/hardware/backup-flash.pt-BR.md)).
+3. **Faça o backup da flash** antes da primeira gravação ([G3](g3/docs/hardware/backup-flash.pt-BR.md), [G5](g5/docs/hardware/backup-flash.pt-BR.md)).
 
-Não há mais nada para instalar. Na primeira vez que você abre o `Loader Zoom.bat`, ele cria o ambiente Python do projeto (`.venv`) e instala as dependências (`requirements.txt`). Isso precisa de internet e leva um ou dois minutos.
+**Versões novas:** ao abrir, o loader pergunta ao GitHub se existe uma release mais nova (nada sobre você é enviado) e, se existir, mostra uma faixa com **Baixar...**, **Agora não** e **Pular esta versão**. Para atualizar, extraia o `.zip` novo por cima da pasta antiga (ou numa pasta nova); as suas configurações ficam em `%APPDATA%\pedalforge`. Para desligar a verificação, acrescente `"check_updates": false` em `%APPDATA%\pedalforge\loader.json`.
 
 ### Uso
 
-1. Dê dois cliques em **`Loader Zoom.bat`**. Se a janela não abrir, rode o `Loader Zoom - debug.bat`: ele abre a mesma janela com um console que mostra o erro.
+1. Abra o **`Loader Zoom.exe`** (ou, pelo código-fonte, o **`Loader Zoom.bat`**; se essa janela não abrir, o `Loader Zoom - debug.bat` abre ela com um console que mostra o erro).
 2. Se quiser, escolha o idioma no canto superior direito (**Idioma**).
 3. Indique o updater oficial. O loader confere o arquivo, reconhece se é a G3 ou a G5 e lembra o caminho.
 4. Clique em **Adicionar IRs...** e escolha os seus `.wav`. Para cada IR, ajuste:
@@ -130,7 +133,8 @@ Ideias que pretendemos tentar. Nenhuma delas é garantida: cada uma depende do q
 ### O que este repositório tem (e o que não tem)
 
 - **Tem:** scripts de análise, o código do CabIR e as ferramentas que montam uma imagem modificada **a partir do updater oficial que você baixa**.
-- **Não tem:** firmware, updaters, dumps ou imagens prontas da Zoom, nem IRs de terceiros. Cada pessoa usa os próprios arquivos (ver `.gitignore`).
+- **Não tem:** firmware, updaters, dumps ou imagens prontas da Zoom, nem IRs de terceiros. Cada pessoa usa os próprios arquivos (ver `.gitignore`). O `.zip` da release segue a mesma regra.
+- **Gerar uma release:** ver [`RELEASING.md`](RELEASING.md#português).
 
 ### Aviso
 

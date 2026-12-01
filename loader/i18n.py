@@ -82,6 +82,17 @@ EN = {
     "Salvar projeto...": "Save project...",
     "Enviar para a pedaleira...": "Send to the pedal...",
     "Gerar .bin": "Build .bin",
+    # --- new version
+    "Nova versão {new} disponível (você está com a {current}).":
+        "Version {new} is available (you have {current}).",
+    "Nova versão {new} disponível (você está com a {current}). Atualize o código (git pull) "
+    "ou baixe a versão nova.":
+        "Version {new} is available (you have {current}). Update the code (git pull) "
+        "or download the new version.",
+    "Baixar...": "Download...",
+    "Agora não": "Not now",
+    "Pular esta versão": "Skip this version",
+    "nova versão disponível: {new} ({url})": "new version available: {new} ({url})",
     # --- Zoom Edit&Share
     "Instalar no Edit&Share...": "Install in Edit&Share...",
     "O Edit&Share já está com este banco de IRs.": "Edit&Share already has this IR bank.",

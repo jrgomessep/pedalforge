@@ -50,3 +50,7 @@ desktop.ini
 
 # Zoom Edit&Share resources (copied or generated from the installed program)
 *.zrc
+
+# release build (Build exe.bat / pedalforge.spec)
+/build/
+/dist/
