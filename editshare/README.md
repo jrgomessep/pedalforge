@@ -11,7 +11,7 @@ Zoom **Edit&Share 5.0** (Windows, 2012) edits the pedal's patches from the PC. C
 | Pedal | Edit&Share folder | Status |
 |---|---|---|
 | G3 (firmware 2.10) | `resources\G3X` (the same 117 effect numbers as firmware 2.10) | tested on a real G3 (01/12/2026) |
-| G5 (firmware 1.20) | `resources\G5` | **being tested** (branch `editshare-g5`) |
+| G5 (firmware 1.20) | `resources\G5` | tested on a real G5 (01/12/2026) |
 
 ### How Edit&Share finds an effect
 
@@ -49,7 +49,7 @@ O **Edit&Share 5.0** da Zoom (Windows, 2012) edita os patches do pedal pelo PC. 
 | Pedal | Pasta do Edit&Share | Situação |
 |---|---|---|
 | G3 (firmware 2.10) | `resources\G3X` (os mesmos 117 números de efeito do firmware 2.10) | testado numa G3 real (01/12/2026) |
-| G5 (firmware 1.20) | `resources\G5` | **em teste** (branch `editshare-g5`) |
+| G5 (firmware 1.20) | `resources\G5` | testado numa G5 real (01/12/2026) |
 
 ### Como o Edit&Share acha um efeito
 
