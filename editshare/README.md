@@ -11,7 +11,7 @@ Zoom **Edit&Share 5.0** (Windows, 2012) edits the pedal's patches from the PC. C
 | Pedal | Edit&Share folder | Status |
 |---|---|---|
 | G3 (firmware 2.10) | `resources\G3X` (the same 117 effect numbers as firmware 2.10) | tested on a real G3 (01/12/2026) |
-| G5 (firmware 1.20) | `resources\G5` | branch `editshare-g5`, not tested yet |
+| G5 (firmware 1.20) | `resources\G5` | **being tested** (branch `editshare-g5`) |
 
 ### How Edit&Share finds an effect
 
@@ -28,10 +28,10 @@ Edit&Share does not read the IR names from the pedal: they are fixed in the `.zr
 - **From the command line** (PowerShell opened as administrator, in the project folder):
 
   ```
-  .\.venv\Scripts\python.exe editshare\make_cabir_zrc.py --pedal g3 --project <loader project.json> --out <folder> --install
+  .\.venv\Scripts\python.exe editshare\make_cabir_zrc.py --pedal g3|g5 --project <loader project.json> --out <folder> --install
   ```
 
-The original `Module.xml` is kept as `Module.xml.orig`, and Bomber's `.zrc` is never changed. **To undo:** delete `G3X_CabIR.zrc` and rename `Module.xml.orig` back to `Module.xml`.
+The original `Module.xml` is kept as `Module.xml.orig`, and Bomber's `.zrc` is never changed. **To undo:** delete `G3X_CabIR.zrc` (G5: `G5\G5_CabIR.zrc`) and rename `Module.xml.orig` back to `Module.xml`.
 
 G3 v2 and G3X use the same folder, so on a PC with both pedals Edit&Share can only have one IR bank at a time.
 
@@ -49,7 +49,7 @@ O **Edit&Share 5.0** da Zoom (Windows, 2012) edita os patches do pedal pelo PC. 
 | Pedal | Pasta do Edit&Share | Situação |
 |---|---|---|
 | G3 (firmware 2.10) | `resources\G3X` (os mesmos 117 números de efeito do firmware 2.10) | testado numa G3 real (01/12/2026) |
-| G5 (firmware 1.20) | `resources\G5` | branch `editshare-g5`, ainda não testado |
+| G5 (firmware 1.20) | `resources\G5` | **em teste** (branch `editshare-g5`) |
 
 ### Como o Edit&Share acha um efeito
 
@@ -66,10 +66,10 @@ O Edit&Share não lê os nomes dos IRs do pedal: eles ficam fixos no `.zrc`. **S
 - **Pela linha de comando** (PowerShell aberto como administrador, na pasta do projeto):
 
   ```
-  .\.venv\Scripts\python.exe editshare\make_cabir_zrc.py --pedal g3 --project <projeto do loader.json> --out <pasta> --install
+  .\.venv\Scripts\python.exe editshare\make_cabir_zrc.py --pedal g3|g5 --project <projeto do loader.json> --out <pasta> --install
   ```
 
-O `Module.xml` original fica guardado como `Module.xml.orig`, e o `.zrc` do Bomber nunca é alterado. **Para desfazer:** apague o `G3X_CabIR.zrc` e renomeie o `Module.xml.orig` de volta para `Module.xml`.
+O `Module.xml` original fica guardado como `Module.xml.orig`, e o `.zrc` do Bomber nunca é alterado. **Para desfazer:** apague o `G3X_CabIR.zrc` (G5: `G5\G5_CabIR.zrc`) e renomeie o `Module.xml.orig` de volta para `Module.xml`.
 
 A G3 v2 e a G3X usam a mesma pasta, então num PC com os dois pedais o Edit&Share só pode ter um banco de IRs por vez.
 

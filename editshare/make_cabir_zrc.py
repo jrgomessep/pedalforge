@@ -11,7 +11,7 @@ This script writes, into an output folder:
     <model>/Module.xml           Bomber's entries renamed to CabIR, pointing to the file above
 
 Models: G3 with firmware 2.x uses the G3X folder (its Module.xml has the same 117
-effect numbers as firmware 2.10); the G5 would use G5 (see MODELS).
+effect numbers as firmware 2.10); the G5 uses G5.
 
     py make_cabir_zrc.py --pedal g3 --project project.json --out <folder>
     py make_cabir_zrc.py --pedal g5 --project project.json --out <folder> --install
@@ -36,9 +36,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import zfx  # noqa: E402
 
 DEFAULT_RES = Path(r"C:\Program Files (x86)\ZOOM\Edit_Share\resources")
-# pedal -> (folder, file prefix). Only the G3 is tested in Edit&Share so far; the G5 ("G5", "G5")
-# is on the branch editshare-g5 until it is tested.
-MODELS = {"g3": ("G3X", "G3X")}
+# pedal -> (folder, file prefix). The G5's Bomber .zrc is identical to the G3X one.
+MODELS = {"g3": ("G3X", "G3X"), "g5": ("G5", "G5")}
 BOMBER_ID = 9
 
 
