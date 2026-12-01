@@ -82,6 +82,30 @@ EN = {
     "Salvar projeto...": "Save project...",
     "Enviar para a pedaleira...": "Send to the pedal...",
     "Gerar .bin": "Build .bin",
+    # --- Zoom Edit&Share
+    "Instalar no Edit&Share...": "Install in Edit&Share...",
+    "O Edit&Share já está com este banco de IRs.": "Edit&Share already has this IR bank.",
+    "Instalar o CabIR no Zoom Edit&Share ({pedal}), com os nomes dos IRs deste .bin?\n\n"
+    "O Windows vai pedir permissão de administrador. O Module.xml original fica guardado "
+    "como Module.xml.orig.\n\nUse isto depois de gravar este .bin no pedal: o Edit&Share "
+    "deve mostrar os mesmos IRs que estão no pedal.":
+        "Install CabIR in Zoom Edit&Share ({pedal}), with the IR names of this .bin?\n\n"
+        "Windows will ask for administrator rights. The original Module.xml is kept as "
+        "Module.xml.orig.\n\nDo this after flashing this .bin to the pedal: Edit&Share "
+        "should show the same IRs as the pedal.",
+    "Edit&Share: erro: {error}": "Edit&Share: error: {error}",
+    "Não instalei no Edit&Share:\n{error}": "Not installed in Edit&Share:\n{error}",
+    "Edit&Share: CabIR instalado": "Edit&Share: CabIR installed",
+    "Instalado. Se o Edit&Share estiver aberto, feche e abra de novo.":
+        "Installed. If Edit&Share is open, close it and open it again.",
+    "instalando no Edit&Share...": "installing in Edit&Share...",
+    "Edit&Share não está instalado: arquivos do Edit&Share não gerados":
+        "Edit&Share is not installed: no Edit&Share files made",
+    "Edit&Share: já está com este banco de IRs": "Edit&Share: already has this IR bank",
+    "Edit&Share: arquivos gerados; use 'Instalar no Edit&Share...' para ele mostrar estes IRs":
+        "Edit&Share: files made; use 'Install in Edit&Share...' so it shows these IRs",
+    "Edit&Share: arquivos não gerados ({error})": "Edit&Share: files not made ({error})",
+    "Edit&Share: ainda não disponível para a {pedal}": "Edit&Share: not available for the {pedal} yet",
     "Trocar pasta...": "Change folder...",
     "Salvar em: {folder}": "Save to: {folder}",
     "Salvar em: (escolha ao gerar)": "Save to: (choose when building)",

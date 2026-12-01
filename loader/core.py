@@ -13,7 +13,9 @@ Used by the window (loader.py) and usable from the command line:
   - optionally fits IRs to the amps' CABs (g3_cab_fit, biquads only, 0 B in the section;
     the G5 has the same 23 CAB blocks);
   - generates the .bin with the pedal's builder (g3/g3_rebuild_image.py or
-    g5/g5_image.py), with their usual checks.
+    g5/g5_image.py), with their usual checks;
+  - if Zoom Edit&Share is installed, also writes <output>/Edit&Share with CabIR's
+    effect for it (IR knob with this bank's names; editshare/make_cabir_zrc.py).
 
 Command-line usage (project saved by the window):
     python core.py project.json <updater.exe> <output_dir>
@@ -31,7 +33,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-for _p in (HERE, ROOT / "g3", ROOT / "g3" / "cabir"):
+for _p in (HERE, ROOT / "g3", ROOT / "g3" / "cabir", ROOT / "editshare"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import pedals                                                   # noqa: E402
@@ -521,7 +523,36 @@ def generate(fw, project, output, model=None, fits=None, log=print):
     if r.returncode != 0:
         raise RuntimeError(t("{script} recusou a imagem (veja o registro)", script=pedal.builder.name))
     project.save(output / "loader_project.json")
+    if project.irs:
+        editshare_files(pedal, project, output, log)
     return output / "bin_resource_mod.bin"
+
+
+# ---------------------------------------------------------------- Zoom Edit&Share
+EDITSHARE_DIR = "Edit&Share"                # inside the output folder
+
+
+def editshare_files(pedal, project, output, log=print):
+    """CabIR files for Zoom Edit&Share (IR knob with this bank's names) in <output>/Edit&Share.
+    Never stops the .bin: if Edit&Share is missing or something fails, it only logs."""
+    import make_cabir_zrc as es
+    if pedal.id not in es.MODELS:
+        log(t("Edit&Share: ainda não disponível para a {pedal}", pedal=pedal.name))
+        return None
+    try:
+        if not es.find_resources():
+            log(t("Edit&Share não está instalado: arquivos do Edit&Share não gerados"))
+            return None
+        out = Path(output) / EDITSHARE_DIR
+        es.build(pedal.id, es.names_from_lines([ir.lines for ir in project.irs]), out)
+        if es.is_installed(pedal.id, out):
+            log(t("Edit&Share: já está com este banco de IRs"))
+        else:
+            log(t("Edit&Share: arquivos gerados; use 'Instalar no Edit&Share...' para ele mostrar estes IRs"))
+        return out
+    except Exception as e:                                       # noqa: BLE001
+        log(t("Edit&Share: arquivos não gerados ({error})", error=e))
+        return None
 
 
 def main():

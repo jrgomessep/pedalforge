@@ -395,6 +395,8 @@ class Loader(tk.Tk):
         self.btn_send.pack(side="right")
         self.btn_generate = ttk.Button(base, text=t("Gerar .bin"), command=self._generate)
         self.btn_generate.pack(side="right", padx=6)
+        self.btn_editshare = ttk.Button(base, text=t("Instalar no Edit&Share..."), command=self._install_editshare)
+        self.btn_editshare.pack(side="right", padx=(0, 6))
         ttk.Button(base, text=t("Trocar pasta..."), command=self._change_output).pack(side="right")
         self.lbl_output = ttk.Label(base, text="", foreground=COLOR["text2"])
         self.lbl_output.pack(side="right", padx=(10, 6))
@@ -977,6 +979,40 @@ class Loader(tk.Tk):
         self.btn_generate.configure(state="normal" if can else "disabled")
         self.btn_send.configure(state="normal" if (can or (self.last_bin and not self.dirty))
                                   and not self.occupied else "disabled")
+        self.btn_editshare.configure(state="normal" if self._editshare_dir() and not self.occupied
+                                     else "disabled")
+
+    def _editshare_dir(self):
+        """Edit&Share files of the last .bin, if it is current and has them."""
+        if not self.last_bin or self.dirty:
+            return None
+        d = Path(self.last_bin).parent / core.EDITSHARE_DIR
+        return d if d.is_dir() else None
+
+    def _install_editshare(self):
+        d = self._editshare_dir()
+        if not d:
+            return
+        import make_cabir_zrc as es
+        pedal = self.fw.pedal
+        if es.is_installed(pedal.id, d):
+            messagebox.showinfo(TITLE_TEXT, t("O Edit&Share já está com este banco de IRs."))
+            return
+        if not messagebox.askokcancel(TITLE_TEXT, t(
+                "Instalar o CabIR no Zoom Edit&Share ({pedal}), com os nomes dos IRs deste .bin?\n\n"
+                "O Windows vai pedir permissão de administrador. O Module.xml original fica guardado "
+                "como Module.xml.orig.\n\nUse isto depois de gravar este .bin no pedal: o Edit&Share "
+                "deve mostrar os mesmos IRs que estão no pedal.", pedal=pedal.name)):
+            return
+
+        def end(r, e):
+            if e:
+                self.log_write(t("Edit&Share: erro: {error}", error=e))
+                messagebox.showerror(TITLE_TEXT, t("Não instalei no Edit&Share:\n{error}", error=e))
+                return
+            self.log_write(t("Edit&Share: CabIR instalado"))
+            messagebox.showinfo(TITLE_TEXT, t("Instalado. Se o Edit&Share estiver aberto, feche e abra de novo."))
+        self._task(lambda: es.install_elevated(pedal.id, d), end, t("instalando no Edit&Share..."))
 
     # ------------------------------------------------------------ project
     def _save_project(self):
