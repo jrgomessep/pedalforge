@@ -55,7 +55,7 @@ To go back to the original firmware, run Zoom's official updater with the pedal 
 Ideas we plan to try. None of them is promised: each one depends on what the firmware and the DSP of each pedal allow.
 
 - **CabIR on the G1 FOUR / G1X FOUR, G3n and G5n:** bring the CabIR effect to Zoom's newer pedals. They use a different firmware, so the study starts from scratch (updater format, effect structure, space in the flash).
-- **NAM captures:** try to load [Neural Amp Modeler](https://www.neuralampmodeler.com/) captures (amps and pedals) on the pedal. The first step is finding out whether the pedal's DSP has enough processing power and memory to run a model, even a reduced one.
+- **NAM captures:** try to load [Neural Amp Modeler](https://www.neuralampmodeler.com/) captures (amps and pedals) on the pedal. The first step is finding out whether the pedal's DSP has enough processing power and memory to run a model, even a reduced one. **In progress on the G3:** a test image with one A2 Lite capture, not flashed yet ([`g3/nam/`](g3/nam/README.md)).
 
 ### What is (and is not) here
 
@@ -128,7 +128,7 @@ Para voltar ao firmware original, rode o updater oficial da Zoom com a pedaleira
 Ideias que pretendemos tentar. Nenhuma delas é garantida: cada uma depende do que o firmware e o DSP de cada pedaleira permitem.
 
 - **CabIR na G1 FOUR / G1X FOUR, G3n e G5n:** levar o efeito CabIR para as pedaleiras mais novas da Zoom. Elas usam outro firmware, então o estudo começa do zero (formato do updater, estrutura dos efeitos, espaço na flash).
-- **Capturas NAM:** tentar carregar capturas do [Neural Amp Modeler](https://www.neuralampmodeler.com/) (amps e pedais) na pedaleira. O primeiro passo é descobrir se o DSP da pedaleira tem processamento e memória para rodar um modelo, mesmo que reduzido.
+- **Capturas NAM:** tentar carregar capturas do [Neural Amp Modeler](https://www.neuralampmodeler.com/) (amps e pedais) na pedaleira. O primeiro passo é descobrir se o DSP da pedaleira tem processamento e memória para rodar um modelo, mesmo que reduzido. **Em andamento na G3:** uma imagem de teste com uma captura A2 Lite, ainda não gravada ([`g3/nam/`](g3/nam/README.pt-BR.md)).
 
 ### O que este repositório tem (e o que não tem)
 

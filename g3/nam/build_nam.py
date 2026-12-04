@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""
+build_nam.py - NAM A2 Lite capture as an effect of the Zoom G3 2.10 (feasibility test).
+
+Builds nam_g3.c with the A2 Lite kernel generated from a .nam capture and writes:
+  - <section>.bin for g3_rebuild_image.py --new-section C0108000=<section>.bin
+    (code and small tables);
+  - <output>.json for g3_rebuild_image.py --changes:
+      * the 1,871 weights (float32, bit for bit as in the .nam) in three chunks,
+        written in place over the audio routines of Z-Organ, M-Filter and Bomber;
+      * Bomber's entry (ID 9) = "NAM": Z-Organ's OnOff and descriptor (init
+        0xC0048D50, the CabIR setup), p24 -> nam_p24, 3 knobs (Input, Mix,
+        Level) and Z-Organ's image struct (3 boxes and its art);
+      * Z-Organ and M-Filter: p24 -> nam_empty (dry signal), names "Vazio" and
+        "Vazio2", because their code areas now hold weights.
+The image has no CabIR: the new section is the NAM's. To go back, flash CabIR
+(F14, or an image from the loader) or the official updater.
+
+The kernel comes from ZoomMultistompZDL (themanro, MIT): tools/nam_prototype
+(generate_block + exact_rings, the engine 0.26 block kernel without tone stack
+and gate). Point --zdl-repo (or the ZOOM_ZDL_REPO variable) to a clone.
+
+Usage:
+  python nam/build_nam.py capture.nam --zdl-repo <ZoomMultistompZDL>
+      --output nam/nam_changes.json --section nam/nam_section.bin
+  python g3_rebuild_image.py "<updater.exe>" output_nam
+      --changes nam/nam_changes.json --new-section C0108000=nam/nam_section.bin
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / "cabir"))
+from g3_map_effects import Mem                              # noqa: E402
+from build_cabir import elf_sections, symbol                # noqa: E402
+
+SECTIONS = Path(os.environ.get("G3_SECTIONS") or os.environ.get("G3_SECOES",
+                HERE.parent / "work" / "sections_2.10"))
+SEC_LO, SEC_SIZE = 0xC0108000, 10952                        # new AIS section (0xF3000 margin)
+N_WEIGHTS = 1871
+# In-place areas for the weights (safe ends from build_cabir.py; all were
+# overwritten in images flashed during the CabIR phases): (name, start, end)
+WEIGHT_AREAS = (("ZORGAN", 0xC001DEE0, 0xC001ECE0),          # Z-Organ p24 (CabIR F2-F10 code)
+                ("MFILTER", 0xC001FA60, 0xC0020760),         # M-Filter p24 (F5-F7 IR)
+                ("BOMBER", 0xC002CB40, 0xC002D380))          # Bomber p24 (CabIR F12-F14 code)
+ZORGAN_ONOFF = 0xC008ED08                                    # OnOff, descriptor (+40), knobs (+80..)
+ZORGAN_IMG = 0xC0067A48                                      # image struct of ID 2 (ID field)
+BOMBER_ONOFF, BOMBER_IMG = 0xC008C978, 0xC0067918
+MFILTER_ONOFF = 0xC008AA98
+# knobs: (name, Z-Organ record index, max, default)
+KNOBS = (("Input", 0, 100, 50), ("Mix", 1, 100, 100), ("Level", 5, 150, 100))
+
+
+def find_cgt(arg):
+    for p in ([arg] if arg else []) + [os.environ.get("C6000_CGT"),
+                                       Path.home() / "Downloads" / "ti-cgt-c6000_8.5.0.LTS"]:
+        if p and (Path(p) / "bin" / "cl6x.exe").exists():
+            return Path(p)
+    sys.exit("TI C6000 CGT not found: use --cgt or the C6000_CGT variable")
+
+
+def generate_kernel(repo, model, work):
+    """A2 Lite block kernel (engine 0.26, no tone stack/gate) + the weights, float32."""
+    sys.path.insert(0, str(repo / "tools" / "nam_prototype"))
+    from generate import load                                # noqa: E402
+    from generate_block import generate_block                # noqa: E402
+    import exact_rings                                       # noqa: E402
+    try:
+        root, m, pre, layers, head, bias, scale = load(model)
+    except (AssertionError, KeyError, TypeError) as e:
+        sys.exit(f"{model}: not an A2 Lite capture (3-channel WaveNet, 1,871 weights) ({e!r})")
+    generate_block(model, work)
+    exact_rings.apply(work, interleave=True, regacc=True)
+    # weight order of generate_compact.compact (the kernel's table)
+    w = list(pre)
+    for cw, b, mix, rw, rb in layers:
+        w.extend(cw.transpose(2, 0, 1).ravel())
+        w.extend(b); w.extend(mix); w.extend(rw.ravel()); w.extend(rb)
+    w.extend(head.ravel()); w.extend([bias, scale])
+    weights = np.asarray(w, dtype=np.float32)
+    if weights.size != N_WEIGHTS:
+        sys.exit(f"{model}: {weights.size} weights, expected {N_WEIGHTS} (A2 Lite)")
+
+    hdr_path = work / "nam_kernel_pedal.h"
+    hdr = hdr_path.read_text()
+    lit = re.search(r"static const float nam_weights\[\] = \{([^}]*)\};\n", hdr)
+    if not lit:
+        sys.exit("kernel: nam_weights table not found")
+    parsed = np.asarray([float(v.rstrip("f")) for v in lit.group(1).split(",")], dtype=np.float32)
+    if parsed.size != N_WEIGHTS or parsed.view(np.uint32).tolist() != weights.view(np.uint32).tolist():
+        sys.exit("kernel: the header's weights differ from the model's")
+    hdr = hdr.replace(lit.group(0), "")
+    for old, new in (("typedef struct { unsigned pos,pad;",
+                      "typedef struct { unsigned pos,pad; float wram[1872];"),
+                     ("const float * restrict w=nam_weights;", "const float * restrict w=s->wram;")):
+        if hdr.count(old) != 1:
+            sys.exit(f"kernel: expected one '{old}' (generator changed?)")
+        hdr = hdr.replace(old, new)
+    hdr_path.write_text(hdr)
+    meta = root.get("metadata") or {}
+    return weights, dict(sample_rate=root.get("sample_rate"), name=meta.get("name"),
+                         modeled_by=meta.get("modeled_by"), gear_make=meta.get("gear_make"),
+                         gear_model=meta.get("gear_model"))
+
+
+def write_weights(work, weights):
+    bits = weights.view(np.uint32).tolist()
+    total = sum(v ^ i for i, v in enumerate(bits)) & 0xFFFFFFFF      # = nam_copy_weights
+    chunks, at = [], 0
+    for name, lo, hi in WEIGHT_AREAS:
+        n = min((hi - lo) // 4, len(bits) - at)
+        chunks.append((name, bits[at:at + n]))
+        at += n
+    if at != len(bits) or any(not c for _, c in chunks):
+        sys.exit("the weights do not fit the areas")
+    h = [f"#define NAM_NWEIGHTS {len(bits)}u", f"#define NAM_WCHUNKS {len(chunks)}u",
+         f"#define NAM_WSUM 0x{total:08X}u"]
+    h += [f"extern const unsigned int nam_w{i}[{len(c)}];" for i, (_, c) in enumerate(chunks)]
+    h.append("static const unsigned int *const nam_wchunk[NAM_WCHUNKS] = { "
+             + ", ".join(f"nam_w{i}" for i in range(len(chunks))) + " };")
+    h.append("static const unsigned int nam_wchunk_n[NAM_WCHUNKS] = { "
+             + ", ".join(f"{len(c)}u" for _, c in chunks) + " };")
+    (work / "nam_weights_g3.h").write_text("\n".join(h) + "\n")
+    c = ['#include "nam_weights_g3.h"']
+    for i, (_, ch) in enumerate(chunks):
+        c += [f'#pragma DATA_SECTION(nam_w{i}, ".nam_w{i}")', f"#pragma DATA_ALIGN(nam_w{i}, 8)",
+              f"const unsigned int nam_w{i}[{len(ch)}] = {{",
+              ",\n".join(", ".join(f"0x{v:08X}u" for v in ch[k:k + 8]) for k in range(0, len(ch), 8)),
+              "};"]
+    (work / "nam_weights_g3.c").write_text("\n".join(c) + "\n")
+    return chunks, total
+
+
+def compile_link(cgt, work, source):
+    sources = [source, work / "nam_weights_g3.c"]
+    cl6x = cgt / "bin" / "cl6x.exe"
+    subprocess.run([str(cl6x), "--c99", "-mv6740", "--abi=eabi", "-O2", "--opt_for_speed=5",
+                    "--mem_model:data=far", "--mem_model:const=far",
+                    "--fp_mode=strict", "--fp_reassoc=off",
+                    f"--include_path={cgt / 'include'}", f"--include_path={work}",
+                    f"--obj_directory={work}", "--keep_asm", f"--asm_directory={work}", "-c"]
+                   + [str(f) for f in sources], check=True)
+    mem = [f"NEWSEC: o = 0x{SEC_LO:08X} l = 0x{SEC_SIZE:X}"]
+    mem += [f"{n}: o = 0x{lo:08X} l = 0x{hi - lo:X}" for n, lo, hi in WEIGHT_AREAS]
+    secs = [".text > NEWSEC, align(32)", ".const > NEWSEC, align(8)"]
+    secs += [f".nam_w{i} > {n}" for i, (n, _, _) in enumerate(WEIGHT_AREAS)]
+    cmd = work / "link.cmd"
+    cmd.write_text("MEMORY { " + "\n         ".join(mem) + " }\nSECTIONS { "
+                   + "\n           ".join(secs) + " }\n")
+    out = work / "nam.out"
+    subprocess.run([str(cl6x), "-z"] + [str(work / (Path(f).stem + ".obj")) for f in sources] +
+                   [str(cmd), f"--output_file={out}", f"--map_file={work / 'nam.map'}",
+                    "--entry_point=nam_p24", "--no_demangle", "--unused_section_elimination=off",
+                    f"--search_path={cgt / 'lib'}"], check=True)
+    return out.read_bytes()
+
+
+def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None):
+    """Patches to the original 2.10 image; each "before" is read from mem."""
+    alts = []
+
+    def alt(addr, new, desc):
+        alts.append(dict(addr=hex(addr), before=mem.raw(addr, len(new)).hex(), after=bytes(new).hex(), desc=desc))
+
+    for addr, data, desc in chunks_in_place:
+        alt(addr, data, desc)
+    zdesc = mem.raw(ZORGAN_ONOFF + 40, 40)
+    if zdesc[:8] != b"Z-Organ\0" or struct.unpack_from("<I", zdesc, 0x18)[0] != WEIGHT_AREAS[0][1]:
+        raise ValueError("Z-Organ descriptor does not match")
+    bdesc = mem.raw(BOMBER_ONOFF + 40, 40)
+    if bdesc[:8] != b"Bomber\0\0" or struct.unpack_from("<I", bdesc, 0x18)[0] != WEIGHT_AREAS[2][1]:
+        raise ValueError("Bomber descriptor does not match")
+    mdesc = mem.raw(MFILTER_ONOFF + 40, 40)
+    if mdesc[:8] != b"M-Filter" or struct.unpack_from("<I", mdesc, 0x18)[0] != WEIGHT_AREAS[1][1]:
+        raise ValueError("M-Filter descriptor does not match")
+
+    # Bomber entry -> NAM, with the CabIR setup (Z-Organ's OnOff and descriptor)
+    alt(BOMBER_ONOFF, mem.raw(ZORGAN_ONOFF, 40), "Bomber: OnOff record = Z-Organ's")
+    d = bytearray(zdesc)
+    d[0:8] = name.encode("ascii").ljust(8, b"\0")
+    struct.pack_into("<I", d, 0x18, sym["nam_p24"])
+    if cost is not None:
+        struct.pack_into("<f", d, 0x20, cost)
+    c = struct.unpack_from("<f", d, 0x20)[0]
+    alt(BOMBER_ONOFF + 40, d, f"Bomber: descriptor = Z-Organ's (init 0xC0048D50, cost {c:.2f}), "
+                              f"name {name}, p24 -> nam_p24={sym['nam_p24']:#x}")
+    for i, (kname, src, kmax, kdef) in enumerate(KNOBS):
+        r = bytearray(mem.raw(ZORGAN_ONOFF + 80 + 40 * src, 40))
+        r[0:8] = kname.encode("ascii").ljust(8, b"\0")
+        struct.pack_into("<HH", r, 0x0A, kmax, kdef)
+        flags = struct.unpack_from("<I", r, 0x24)[0]
+        last = i == len(KNOBS) - 1
+        struct.pack_into("<I", r, 0x24, (flags | 4) if last else (flags & ~4))
+        alt(BOMBER_ONOFF + 80 + 40 * i, r, f"NAM: knob {i} = {kname} (Z-Organ record {src}, max {kmax}, "
+                                          f"default {kdef}{', last' if last else ''})")
+    zi, bi = mem.raw(ZORGAN_IMG, 56), mem.raw(BOMBER_IMG, 56)
+    if struct.unpack_from("<I", zi, 0)[0] != 2 or struct.unpack_from("<I", bi, 0)[0] != 9:
+        raise ValueError("image structs do not match")
+    if struct.unpack_from("<I", zi, 16)[0] != 3:
+        raise ValueError("Z-Organ image struct with a box count other than 3")
+    alt(BOMBER_IMG + 4, zi[4:56], "NAM: image struct = Z-Organ's (3 boxes, Z-Organ art)")
+
+    # Z-Organ and M-Filter: their code areas hold weights now
+    for onoff, desc, new_name in ((ZORGAN_ONOFF, zdesc, "Vazio"), (MFILTER_ONOFF, mdesc, "Vazio2")):
+        d = bytearray(desc)
+        d[0:8] = new_name.encode("ascii").ljust(8, b"\0")
+        struct.pack_into("<I", d, 0x18, sym["nam_empty"])
+        alt(onoff + 40, d[:0x1C], f"{desc[:8].rstrip(bytes(1)).decode()}: name {new_name}, "
+                                  f"p24 -> nam_empty={sym['nam_empty']:#x} (its code area holds NAM weights)")
+    return alts
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("model", type=Path, help="A2 Lite capture (.nam)")
+    ap.add_argument("--zdl-repo", type=Path, default=os.environ.get("ZOOM_ZDL_REPO"),
+                    help="clone of ZoomMultistompZDL (or ZOOM_ZDL_REPO)")
+    ap.add_argument("--source", type=Path, default=HERE / "nam_g3.c")
+    ap.add_argument("--name", default="NAM", help="effect name (up to 7 characters)")
+    ap.add_argument("--cost", type=float, help="declared DSP cost (default: Z-Organ's 23.28)")
+    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--section", type=Path, required=True)
+    ap.add_argument("--cgt", type=Path)
+    a = ap.parse_args()
+    if not a.zdl_repo or not (Path(a.zdl_repo) / "tools" / "nam_prototype" / "generate_block.py").exists():
+        sys.exit("--zdl-repo: point to a clone of ZoomMultistompZDL (tools/nam_prototype)")
+    if not 1 <= len(a.name) <= 7 or not a.name.isascii():
+        sys.exit("--name: 1 to 7 ASCII characters")
+    cgt = find_cgt(a.cgt)
+    mem = Mem(SECTIONS)
+
+    work = Path(tempfile.mkdtemp(prefix="nam_g3_", dir=os.environ.get("NAM_TMP")))
+    weights, meta = generate_kernel(Path(a.zdl_repo), a.model.resolve(), work)
+    chunks, wsum = write_weights(work, weights)
+    data = compile_link(cgt, work, a.source.resolve())
+
+    secs = elf_sections(data)
+    alloc = [s for s in secs if s["flags"] & 2 and s["size"]]
+    allowed = {".text", ".const"} | {f".nam_w{i}" for i in range(len(WEIGHT_AREAS))}
+    bad = [s["name"] for s in alloc if s["name"] not in allowed or s["type"] == 8]
+    if bad:
+        sys.exit(f"sections not allowed: {bad}")
+    in_place, newsec = [], []
+    for s in alloc:
+        blob = data[s["off"]:s["off"] + s["size"]]
+        if s["name"].startswith(".nam_w"):
+            i = int(s["name"][6:])
+            n, lo, hi = WEIGHT_AREAS[i]
+            if s["addr"] != lo or s["addr"] + s["size"] > hi or len(blob) != 4 * len(chunks[i][1]):
+                sys.exit(f"{s['name']} outside {n}")
+            if list(struct.unpack(f"<{len(blob) // 4}I", blob)) != chunks[i][1]:
+                sys.exit(f"{s['name']} read back wrong")
+            in_place.append((lo, blob, f"NAM weights {sum(len(c) for _, c in chunks[:i])}.."
+                                       f"{sum(len(c) for _, c in chunks[:i + 1]) - 1} "
+                                       f"({len(blob)} B) in the {n} code area"))
+            print(f"  {s['name']:8s} {s['addr']:#x} {s['size']:5d} B ({n}, {hi - lo - s['size']} B to spare)")
+        else:
+            newsec.append(s)
+    end = max(s["addr"] + s["size"] for s in newsec)
+    if min(s["addr"] for s in newsec) < SEC_LO or end > SEC_LO + SEC_SIZE:
+        sys.exit(f"new section outside the region: ends at {end:#x}")
+    sec = bytearray((end - SEC_LO + 3) // 4 * 4)
+    for s in newsec:
+        o = s["addr"] - SEC_LO
+        sec[o:o + s["size"]] = data[s["off"]:s["off"] + s["size"]]
+        print(f"  {s['name']:8s} {s['addr']:#x} {s['size']:5d} B (new section)")
+    sym = {n: symbol(data, secs, n) for n in ("nam_p24", "nam_empty")}
+    a.section.write_bytes(bytes(sec))
+    print(f"  section {SEC_LO:#x}..{SEC_LO + len(sec):#x} ({len(sec)} of {SEC_SIZE} B) -> {a.section}")
+
+    alts = entry_changes(mem, sym, in_place, name=a.name, cost=a.cost)
+    a.output.write_text(json.dumps(alts, indent=1), encoding="utf-8")
+    report = dict(model=a.model.name, model_sha256=hashlib.sha256(a.model.read_bytes()).hexdigest(),
+                  **meta, weights=N_WEIGHTS, weight_sum=f"{wsum:#010x}",
+                  section_bytes=len(sec), section_sha256=hashlib.sha256(sec).hexdigest(),
+                  symbols={k: hex(v) for k, v in sym.items()}, patches=len(alts))
+    a.output.with_suffix(".report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    print(f"{len(alts)} patches -> {a.output}; temporary files in {work}")
+
+
+if __name__ == "__main__":
+    main()

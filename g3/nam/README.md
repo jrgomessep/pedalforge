@@ -1,0 +1,56 @@
+# NAM on the G3 (feasibility test)
+
+[Português](README.pt-BR.md)
+
+**Experimental.** This builds a G3 2.10 image with one [Neural Amp Modeler](https://www.neuralampmodeler.com/) capture as an effect, to find out whether the G3's DSP can run a NAM model in real time. It is not a loader yet: one capture per image, and the image has **no CabIR**.
+
+## What it does
+
+- **Capture format:** A2 Lite only (WaveNet, 3 channels, 1,871 weights), the same format as the [ZoomMultistompZDL](https://github.com/themanro/ZoomMultistompZDL) NAM Loader. A `SlimmableContainer` `.nam` is accepted if its first submodel is the Lite one. Larger networks and LSTM are refused.
+- **Kernel:** generated from the capture by ZoomMultistompZDL's `tools/nam_prototype` (block kernel with exact rings, engine 0.26, without its tone stack and gate). It played at full rate on an MS-70CDR, using 194 of the ~228 units of that pedal's DSP. Whether it fits on the G3 is what this test finds out.
+- **Effect:** "NAM" in place of **Bomber** (ID 9), with the setup CabIR uses. Knobs:
+
+  | Knob | Range | |
+  |---|---|---|
+  | Input | 0–100 | 50 = unity. Below 50 the gain falls fast (25 ≈ −12 dB, 10 ≈ −28 dB), for high-gain captures. Up to 2× at 100. |
+  | Mix | 0–100 | 0 = dry only (the network stops), 100 = capture only. |
+  | Level | 0–150 | 100 = capture output unchanged. |
+
+  Mono: (L+R)/2 → network → both outputs. A 48 kHz capture runs at the G3's 44.1 kHz without rate conversion, as on the MultiStomp, so the tone shifts slightly. After it is turned on, the effect stays dry for about 0.2 s while the network warms up.
+- **Where it goes:**
+  - code and small tables: the new AIS section at `0xC0108000` (about 8 KB of 10,952 B);
+  - weights (float32, bit for bit as in the `.nam`): split over the old audio routines of **Z-Organ**, **M-Filter** and **Bomber**, then copied to the slot's work memory (SDRAM) when the effect loads, with a checksum. If the checksum fails, the effect passes the dry signal;
+  - network state (~88 KB): the slot's work memory (441,000 B).
+- **What you lose in this image:** CabIR, Bomber, Z-Organ and M-Filter. Z-Organ and M-Filter show up as **"Vazio"** and **"Vazio2"** and only pass the signal. Patches that used them play those instead.
+- **Declared DSP cost:** 23.28 (Z-Organ's), on purpose. The pedal does not refuse a chain with NAM, so the test can find NAM's real cost by adding effects until the sound crackles. The real value goes into the descriptor afterwards (`--cost`).
+
+## Building
+
+You need the TI C6000 compiler (`C6000_CGT` or `--cgt`), the project's Python environment, a clone of [ZoomMultistompZDL](https://github.com/themanro/ZoomMultistompZDL) (`--zdl-repo` or `ZOOM_ZDL_REPO`), the extracted 2.10 sections (`g3/work/sections_2.10`) and an A2 Lite `.nam` (for example from [TONE3000](https://www.tone3000.com/)).
+
+```sh
+cd g3
+python nam/build_nam.py <capture.nam> --zdl-repo <ZoomMultistompZDL> \
+  --output <out>/nam_changes.json --section <out>/nam_section.bin
+python g3_rebuild_image.py "<updater.exe>" <out>/image \
+  --changes <out>/nam_changes.json --new-section C0108000=<out>/nam_section.bin
+```
+
+`build_nam.py` also writes `nam_changes.report.json` (capture, weight checksum, sizes). Flash `bin_resource_mod.bin` as described in the [G3 README](../README.md#flashing). To go back, flash CabIR again (from the loader) or the official updater.
+
+## Test plan
+
+Back up your patches first. In each step, note what you hear.
+
+1. **Boot and look:** the pedal starts, "NAM" is in Bomber's place, and "Vazio"/"Vazio2" pass the dry signal.
+2. **NAM alone** in a patch, Input 50, Mix 100, Level 100: the capture's sound, with no crackles or dropouts. Compare with Mix 0. Turn it off and on.
+3. **Real-time check:** if it crackles alone, the G3 cannot run the full-rate network (the next step would be the "Eco" kernel, which runs 6 of every 8 samples).
+4. **Headroom:** if it is clean alone, add effects with known costs one at a time (the cost column in [`g3_effects_map_2.10.md`](../docs/g3_effects_map_2.10.md)) and note the total where the crackling starts. NAM's real cost ≈ that total − 23.28.
+5. **Saving:** save a patch with NAM, power off and on.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `nam_g3.c` | The G3 effect: knobs, warm-up, weight copy, mix and the on/off ramp. Includes the generated kernel. |
+| `build_nam.py` | Generates the kernel from the `.nam`, splits the weights, compiles, links and writes the patches. |

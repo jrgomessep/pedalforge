@@ -30,6 +30,7 @@ irs/
 **/cabir/f[0-9]*_secao.bin
 **/cabir/*_bank.bin
 **/cabir/*_banco.bin
+**/nam/*_changes*.json
 analysis/
 **/analysis/
 report.json

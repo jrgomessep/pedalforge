@@ -1139,3 +1139,16 @@ Scripts e para que servem:
 - **29/11: commit inicial do stompsmith** (`e5df43f`, 33 arquivos). Licença MIT, README bilíngue, diário fora do repositório, coautor Claude no commit. Ainda não publicado no GitHub.
 - **29/11: stompsmith, 2º commit:** `g3/docs/hardware/backup-flash.md` + 3 fotos de `Pontos na placa/` (134212 anotada, 134237, 134240), em JPEG 1050x1400, sem EXIF. As de `Fotos dos Cis/` ficaram fora.
 - **PRÓXIMO (combinado em 29/11 para o dia seguinte):** interface gráfica no stompsmith para fazer tudo em um lugar: extrair o updater, escolher os IRs e os nomes, gerar a imagem e gravar. Falta decidir a tecnologia e o escopo.
+- **04/12: NAM na G3, fase de viabilidade (imagem gerada, NÃO gravada).** Pedido: "captura NAM v2 line" = capturas **A2 Lite** (WaveNet de 3 canais, 1.871 pesos), começando pela G3, só viabilidade.
+  - Base: engine 0.26 do NAM Loader do ZoomMultistompZDL (commit `e91fd48`): `tools/nam_prototype` (`generate_block` + `exact_rings`, interleave + regacc), sem tone stack e gate. Na MS-70CDR: ~15.100 ciclos emulados por callback de 8 amostras, contra ~18.600 disponíveis; custo declarado 194 de ~228.
+  - **[VERIFICADO] Tamanhos (cl6x -mv6740):** engine completa = 10.656 B de código + 7.484 B de pesos + ~3,7 KB de tabelas (tone stack 3.060, gate 404); só o núcleo = 7.040 B de código + 7.760 B de constantes. Estado ~88 KB.
+  - **[VERIFICADO] Não cabe junto com o CabIR:** a seção nova (10.952 B) está cheia com a F14. A área do HD Reverb na L2 (`0x1180F7C0`) só é exclusiva até `0x11810FC0` (~6 KB): `0x11810FC0` é chamada pelos dois motores de amp (`0x11812218` e `0x11812538`).
+  - **Decisão (usuário): imagem de teste sem o CabIR.** `g3/nam/nam_g3.c` + `g3/nam/build_nam.py`:
+    - entrada do Bomber (ID 9) = "NAM" com a configuração do CabIR (OnOff/descritor/init do Z-Organ, custo 23,28 de propósito); knobs Input (50 = unitário), Mix, Level (100 = saída da rede);
+    - código + tabelas na seção nova (8.156 B no teste com modelo sintético);
+    - pesos float32 (bit a bit iguais aos do `.nam`) em 3 pedaços: Z-Organ `0xC001DEE0` (896), M-Filter `0xC001FA60` (832), Bomber `0xC002CB40` (143); copiados para a memória de trabalho do slot no carregamento, com soma; se falhar, sinal limpo;
+    - Z-Organ e M-Filter → "Vazio"/"Vazio2", p24 → `nam_empty` (sinal limpo com o ganho do THRU);
+    - estado (`NamState`, com os pesos) na memória de trabalho (SDRAM, 441.000 B). **Ponto aberto:** na MS-70CDR o estado cabia no cache L2; aqui a velocidade da SDRAM é o principal risco.
+  - **[VERIFICADO]** Com um modelo sintético: build sem chamadas externas (só `knob01` e `nam_copy_weights`, internas), loops do kernel com software pipelining; `g3_rebuild_image.py` aceita as 11 alterações e completa a imagem até 0xF3000.
+  - **[NÃO TESTADO]** Execução real: não há compilador C no host nem o emulador (Ziddle) da referência. A única mudança no kernel validado é ler os pesos de `s->wram` em vez de `.const`.
+  - **PRÓXIMO:** gerar a imagem com uma captura A2 Lite de verdade e seguir o plano de teste de `g3/nam/README.pt-BR.md` (boot, NAM sozinho, folga somando efeitos de custo conhecido). Se estalar sozinho: kernel Eco (6/8) ou estado na L2.

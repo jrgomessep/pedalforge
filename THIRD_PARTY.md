@@ -12,6 +12,8 @@ Partes deste projeto que vêm do trabalho coberto pelo MIT:
 | `g3/cabir/zoom_rle.py` | Formato RLE das telas da Zoom, conforme `tools/cover_art.js`. |
 | `g3/cabir/make_art.py` | Fonte 3x5 (a mesma de `tools/cover_editor.html`). |
 
+O NAM da G3 (`g3/nam/`) não copia código de lá, mas usa os geradores de `tools/nam_prototype` (`generate.py`, `generate_compact.py`, `generate_block.py`, `exact_rings.py`) a partir de um clone que cada pessoa baixa: eles escrevem o kernel A2 Lite que o `g3/nam/build_nam.py` compila. O kernel segue o layout da rede do [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) (Steven Atkinson, MIT). O `g3/nam/nam_g3.c` foi escrito para a G3; a lei do knob Input e o aquecimento imitam o comportamento do NAMLite descrito em `docs/NAM-LOADER.md`.
+
 A ideia de um CabIR (carregador de IR de gabinete) para pedais Zoom e a abordagem híbrida FIR curto + biquads (testada em `g3/g3_cabir_sim.py`) também vêm desse projeto, a partir dos documentos em `docs/`.
 
 Texto da licença (a parte MIT; a seção "SCOPE" completa está no repositório original):

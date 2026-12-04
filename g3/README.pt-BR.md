@@ -98,6 +98,7 @@ A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --new-section` j
 | `g3_cabir_sim.py` / `g3_compare_cabs.py` | Simulam CAB original × IR convertido em CAB × CabIR (FIR). |
 | `g3_measure.py` | Mede a resposta do pedal com um sweep gravado pela interface USB. |
 | `cabir/` | Código do CabIR (C para C674x), build, geradores de header de IR, filtros e arte. |
+| [`nam/`](nam/README.pt-BR.md) | Captura NAM A2 Lite como efeito (teste de viabilidade, imagem sem o CabIR). |
 
 ## Documentação
 
