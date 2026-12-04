@@ -31,6 +31,8 @@ irs/
 **/cabir/*_bank.bin
 **/cabir/*_banco.bin
 **/nam/*_changes*.json
+midi/patches/
+*.syx
 analysis/
 **/analysis/
 report.json
