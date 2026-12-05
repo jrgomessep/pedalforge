@@ -1,5 +1,5 @@
 @echo off
-rem Builds the release .exe on this PC: dist\Loader Zoom\Loader Zoom.exe and
+rem Builds the release .exe on this PC: dist\Loader Zoom\PedalForge.exe and
 rem dist\PedalForge-<version>-win64.zip (+ .sha256), the files that go into a GitHub release.
 rem Uses the project's .venv (created by "Loader Zoom.bat") and installs requirements-build.txt in it.
 setlocal
@@ -20,7 +20,7 @@ rem the .zip (with LEIA-ME.txt) and its .sha256: release\package.py, the same as
 "%PY%" release\package.py || goto error
 echo.
 echo Pronto / done:
-echo   dist\Loader Zoom\Loader Zoom.exe   (teste antes / test it first)
+echo   dist\Loader Zoom\PedalForge.exe   (teste antes / test it first)
 echo   %ZIP%
 echo   %ZIP%.sha256
 pause

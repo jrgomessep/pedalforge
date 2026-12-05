@@ -1,7 +1,8 @@
 """apply_update.py - replaces the installed loader with a new version (step 2 of updates.py).
 
 Runs with the NEW version's Loader Zoom.exe, from the staging folder made by
-updates.download(), started by the OLD loader just before it closes:
+updates.download(), started by the OLD program just before it closes (a 1.x loader
+or a 2.x PedalForge: both start it the same way):
 
     <staging>\\new\\Loader Zoom\\Loader Zoom.exe  <...>\\apply_update.py
         --pid <old loader's PID> --target <installed "Loader Zoom" folder>
@@ -11,7 +12,8 @@ updates.download(), started by the OLD loader just before it closes:
 2. renames the installed folder to "<folder>.old" (retrying for a while: an Explorer
    window or an antivirus may hold it for a moment);
 3. copies the new version into the installed folder's place;
-4. opens the new loader there (PEDALFORGE_UPDATED_FROM tells it to clean up and say so).
+4. opens the new program there: PedalForge.exe (2.0 on), or Loader Zoom.exe if the folder has
+   no PedalForge.exe (PEDALFORGE_UPDATED_FROM tells it to clean up and say so).
 If 2 fails, nothing was changed: the old loader is opened again. If 3 fails, the
 partial copy is removed, "<folder>.old" is renamed back and the old loader is opened.
 Errors go to <staging>\\update_error.txt and to a message box.
@@ -26,7 +28,8 @@ import sys
 import time
 from pathlib import Path
 
-EXE_NAME = "Loader Zoom.exe"
+EXE_NAME = "Loader Zoom.exe"             # every release has it (1.x loaders look for it)
+APP_EXE = "PedalForge.exe"                # the program opened after the update, from 2.0 on
 
 
 def wait_pid(pid, timeout_s=120):
@@ -55,7 +58,10 @@ def retry(func, tries=40, pause=0.5):
 def launch(folder, env_extra=None):
     env = dict(os.environ)
     env.update(env_extra or {})
-    subprocess.Popen([str(Path(folder) / EXE_NAME)], cwd=str(folder), env=env, close_fds=True)
+    exe = Path(folder) / APP_EXE
+    if not exe.is_file():
+        exe = Path(folder) / EXE_NAME
+    subprocess.Popen([str(exe)], cwd=str(folder), env=env, close_fds=True)
 
 
 def message(text, error=False):

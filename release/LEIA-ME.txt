@@ -1,18 +1,21 @@
-PedalForge - loader de IRs para Zoom G3 e G5
-============================================
+PedalForge - editor de patches e IRs para Zoom G3 e G5
+======================================================
 
 >>> ANTES DE ABRIR: EXTRAIA O .ZIP INTEIRO <<<
 
-Não abra o "Loader Zoom.exe" de dentro do .zip: o Windows extrai só o .exe e ele
+Não abra o "PedalForge.exe" de dentro do .zip: o Windows extrai só o .exe e ele
 para com o erro "Failed to load Python DLL ... python312.dll / LoadLibrary".
 
 1. Clique com o botão direito no .zip e escolha "Extrair Tudo...".
 2. Escolha uma pasta sua, por exemplo Documentos\PedalForge. Evite pastas que
    pedem administrador, como C:\Arquivos de Programas.
 3. Abra a pasta extraída, entre em "Loader Zoom" e dê dois cliques em
-   "Loader Zoom.exe".
+   "PedalForge.exe".
 
-O "Loader Zoom.exe" precisa ficar junto da pasta "_internal". Para ter um ícone
+A pasta continua com o nome "Loader Zoom" para as versões 1.x conseguirem se
+atualizar sozinhas; o "Loader Zoom.exe" dentro dela é o mesmo programa.
+
+O "PedalForge.exe" precisa ficar junto da pasta "_internal". Para ter um ícone
 na área de trabalho, crie um atalho (botão direito no .exe > Enviar para >
 Área de trabalho (criar atalho)) em vez de copiar o .exe.
 
@@ -20,15 +23,18 @@ Na primeira vez, o Windows pode mostrar "O Windows protegeu o computador" (o
 programa não tem assinatura digital): clique em "Mais informações" e depois em
 "Executar assim mesmo".
 
-Você também vai precisar do updater oficial da Zoom (baixe no site da Zoom):
+Para gravar o firmware com IRs você também vai precisar do updater oficial da
+Zoom (baixe no site da Zoom):
   G3: Zoom G3v2 G3X System v2.10 Updater.exe
   G5: Zoom G5 System v1.20 Updater.exe
-e de fazer o backup da flash antes da primeira gravação.
+e de fazer o backup da flash antes da primeira gravação. O editor de patches
+não precisa deles.
 
-Versões novas: o loader avisa quando sair uma. Clique em "Atualizar": ele baixa,
-confere e abre de novo já atualizado. Se a pasta do programa não puder ser
-alterada, extraia o .zip novo por cima da pasta antiga. As suas configurações
-ficam em %APPDATA%\pedalforge.
+Versões novas: o PedalForge avisa quando sair uma (Configurações > Geral).
+Clique em "Atualizar": ele baixa, confere e abre de novo já atualizado. Se a
+pasta do programa não puder ser alterada, extraia o .zip novo por cima da pasta
+antiga. As suas configurações ficam em %APPDATA%\pedalforge e os backups de
+patches em Documentos\PedalForge\Backups (ou na pasta que você escolher).
 
 Instruções completas, avisos e código-fonte:
   https://github.com/jrgomessep/pedalforge
@@ -37,36 +43,42 @@ Modificar o firmware pode inutilizar o pedal. Use por sua conta e risco.
 "Zoom" é marca da Zoom Corporation; este projeto não tem ligação com a Zoom.
 
 
-PedalForge - IR loader for the Zoom G3 and G5
-=============================================
+PedalForge - patch and IR editor for the Zoom G3 and G5
+=======================================================
 
 >>> BEFORE OPENING: EXTRACT THE WHOLE .ZIP <<<
 
-Do not open "Loader Zoom.exe" from inside the .zip: Windows extracts only the
+Do not open "PedalForge.exe" from inside the .zip: Windows extracts only the
 .exe, and it stops with "Failed to load Python DLL ... python312.dll / LoadLibrary".
 
 1. Right-click the .zip and choose "Extract All...".
 2. Pick a folder of yours, e.g. Documents\PedalForge. Avoid folders that need
    administrator rights, like C:\Program Files.
 3. Open the extracted folder, go into "Loader Zoom" and double-click
-   "Loader Zoom.exe".
+   "PedalForge.exe".
 
-"Loader Zoom.exe" must stay next to the "_internal" folder. For a desktop icon,
+The folder keeps the name "Loader Zoom" so that 1.x versions can update
+themselves; the "Loader Zoom.exe" in it is the same program.
+
+"PedalForge.exe" must stay next to the "_internal" folder. For a desktop icon,
 create a shortcut (right-click the .exe > Send to > Desktop (create shortcut))
 instead of copying the .exe.
 
 The first time, Windows may show "Windows protected your PC" (the program is not
 digitally signed): click "More info", then "Run anyway".
 
-You also need Zoom's official updater (download it from Zoom's website):
+To flash firmware with IRs you also need Zoom's official updater (download it
+from Zoom's website):
   G3: Zoom G3v2 G3X System v2.10 Updater.exe
   G5: Zoom G5 System v1.20 Updater.exe
-and to back up the flash before your first flash.
+and to back up the flash before your first flash. The patch editor does not
+need them.
 
-New versions: the loader tells you when one is out. Click "Update": it
-downloads, checks and opens again already updated. If the program's folder
-cannot be changed, extract the new .zip over the old folder. Your settings are
-kept in %APPDATA%\pedalforge.
+New versions: PedalForge tells you when one is out (Configurações > Geral).
+Click "Atualizar" (Update): it downloads, checks and opens again already
+updated. If the program's folder cannot be changed, extract the new .zip over
+the old folder. Your settings are kept in %APPDATA%\pedalforge and patch
+backups in Documents\PedalForge\Backups (or the folder you choose).
 
 Full instructions, warnings and source code:
   https://github.com/jrgomessep/pedalforge

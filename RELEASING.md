@@ -6,13 +6,13 @@
 
 ## English
 
-A release is a `.zip` with the loader as a Windows program (`Loader Zoom.exe`, no Python needed). It is built with PyInstaller from `pedalforge.spec`. The `.exe` is a small launcher (`pedalforge_exe.py`): the project's own `.py` files go inside the package as plain files and run from there, so they behave as they do from the source code. Only files tracked by git go in (no docs, nothing from Zoom, no IRs).
+A release is a `.zip` with PedalForge as a Windows program (`PedalForge.exe`, no Python needed; the folder keeps the name `Loader Zoom` and also has a `Loader Zoom.exe`, the same program, because 1.x loaders update only to a `.zip` with `Loader Zoom\Loader Zoom.exe`). It is built with PyInstaller from `pedalforge.spec`. The `.exe` is a small launcher (`pedalforge_exe.py`): the project's own `.py` files go inside the package as plain files and run from there, so they behave as they do from the source code. Only files tracked by git go in (no docs, nothing from Zoom, no IRs).
 
 ### 1. Test the build on your PC
 
 1. Bump `VERSION` in `loader/version.py` (e.g. `1.0.0` → `1.1.0`) and commit it.
 2. Double-click **`Build exe.bat`** (it installs `requirements-build.txt` in `.venv` and runs PyInstaller). It writes:
-   - `dist\Loader Zoom\Loader Zoom.exe`: open it, build a `.bin`, and ideally send it to a pedal;
+   - `dist\Loader Zoom\PedalForge.exe`: open it, edit a patch, build an image, and ideally send it to a pedal;
    - `dist\PedalForge-<version>-win64.zip` and `.zip.sha256` (made by `release/package.py`, also used by the workflow). The `.zip` has `release\LEIA-ME.txt` (Portuguese and English: extract everything before opening, SmartScreen, the official updaters) next to the `Loader Zoom` folder.
 
 `dist\` and `build\` are in `.gitignore`.
@@ -38,13 +38,13 @@ Without GitHub Actions, you can create the release by hand on the website and at
 
 ## Português
 
-Uma release é um `.zip` com o loader como programa do Windows (`Loader Zoom.exe`, sem precisar de Python). Ela é montada pelo PyInstaller a partir do `pedalforge.spec`. O `.exe` é um iniciador pequeno (`pedalforge_exe.py`): os `.py` do próprio projeto vão dentro do pacote como arquivos normais e rodam de lá, então funcionam como pelo código-fonte. Só entram arquivos versionados no git (sem docs, nada da Zoom e nenhum IR).
+Uma release é um `.zip` com o PedalForge como programa do Windows (`PedalForge.exe`, sem precisar de Python; a pasta continua com o nome `Loader Zoom` e tem também um `Loader Zoom.exe`, o mesmo programa, porque os loaders 1.x só se atualizam para um `.zip` com `Loader Zoom\Loader Zoom.exe`). Ela é montada pelo PyInstaller a partir do `pedalforge.spec`. O `.exe` é um iniciador pequeno (`pedalforge_exe.py`): os `.py` do próprio projeto vão dentro do pacote como arquivos normais e rodam de lá, então funcionam como pelo código-fonte. Só entram arquivos versionados no git (sem docs, nada da Zoom e nenhum IR).
 
 ### 1. Testar o build no seu PC
 
 1. Aumente o `VERSION` em `loader/version.py` (por exemplo `1.0.0` → `1.1.0`) e faça o commit.
 2. Dê dois cliques no **`Build exe.bat`** (ele instala o `requirements-build.txt` no `.venv` e roda o PyInstaller). Ele gera:
-   - `dist\Loader Zoom\Loader Zoom.exe`: abra, gere um `.bin` e, se der, envie para um pedal;
+   - `dist\Loader Zoom\PedalForge.exe`: abra, edite um patch, gere uma imagem e, se der, envie para um pedal;
    - `dist\PedalForge-<versão>-win64.zip` e `.zip.sha256` (feitos pelo `release/package.py`, usado também pelo workflow). O `.zip` leva o `release\LEIA-ME.txt` (português e inglês: extrair tudo antes de abrir, SmartScreen, os updaters oficiais) ao lado da pasta `Loader Zoom`.
 
 `dist\` e `build\` estão no `.gitignore`.

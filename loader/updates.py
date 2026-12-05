@@ -36,8 +36,9 @@ from version import REPO, VERSION
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 PAGE = f"https://github.com/{REPO}/releases/latest"
 UA = {"User-Agent": "PedalForge-Loader"}
-APP_FOLDER = "Loader Zoom"                 # folder inside the release .zip
-EXE_NAME = "Loader Zoom.exe"
+APP_FOLDER = "Loader Zoom"                 # folder inside the release .zip (2.x keeps the name: 1.x
+EXE_NAME = "Loader Zoom.exe"               # loaders update only to a .zip with Loader Zoom\Loader Zoom.exe;
+                                           # 2.x also has PedalForge.exe there, the one opened)
 UPDATED_ENV = "PEDALFORGE_UPDATED_FROM"    # set by apply_update.py for the new loader
 
 

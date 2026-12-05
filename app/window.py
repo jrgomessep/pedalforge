@@ -81,7 +81,12 @@ class MainWindow(QMainWindow):
         else:
             self.root.setCurrentWidget(self.start)
             self.start.detect()
-        if self.cfg["check_updates"]:
+        import updates                           # loader/ (on sys.path through device)
+        old = updates.cleanup_after_update()     # after an update: the old folder goes away
+        if old:
+            from version import VERSION
+            self.statusBar().showMessage(f"PedalForge atualizado: versão {old} → {VERSION}.", 15000)
+        elif self.cfg["check_updates"]:
             QTimer.singleShot(3000, lambda: self.settings_page.check_updates(quiet=True))
 
     def _header(self):
@@ -151,7 +156,8 @@ class MainWindow(QMainWindow):
                                 "pedaleira no modo de atualização.")
             e.ignore()
             return
-        if self.firmware_page.dirty and self.firmware_page.project.irs and QMessageBox.question(
+        if not getattr(self, "updating", False) and self.firmware_page.dirty and self.firmware_page.project.irs \
+                and QMessageBox.question(
                 self, "PedalForge", "O banco de IRs tem alterações que não foram salvas nem gravadas. Sair mesmo "
                 "assim?") != QMessageBox.Yes:
             e.ignore()

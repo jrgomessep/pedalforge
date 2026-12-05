@@ -401,6 +401,12 @@ class SettingsPage(QWidget):
         r.addWidget(self._check("Procurar atualizações ao abrir", "check_updates"))
         self.update_state = label(f"PedalForge {VERSION}", "muted")
         r.addWidget(self.update_state)
+        self.update_info = None
+        self.btn_update = QPushButton("Atualizar")
+        self.btn_update.setObjectName("primary")
+        self.btn_update.clicked.connect(self._update)
+        self.btn_update.hide()
+        r.addWidget(self.btn_update)
         b = QPushButton("Procurar agora")
         b.clicked.connect(self.check_updates)
         r.addWidget(b)
@@ -744,6 +750,53 @@ class SettingsPage(QWidget):
                      "O Edit&Share voltou ao original. Se ele estiver aberto, feche e abra de novo.")
 
     # ------------------------------------------------------------ general
+    def _update(self):
+        """Downloads and checks the new version, then closes: apply_update.py swaps the folders and
+        opens the new one (the same updater as the 1.x loader, loader/updates.py)."""
+        info = self.update_info
+        if info is None:
+            return
+        if updates.can_self_update(info) is not None:          # from the source code, or a read-only folder
+            import webbrowser
+            webbrowser.open(info["url"])
+            return
+        fw = self.win.firmware_page
+        if fw.flashing:
+            QMessageBox.warning(self, "PedalForge", "Espere a gravação na pedaleira terminar.")
+            return
+        if QMessageBox.question(self, "PedalForge", f"Atualizar para a versão {info['version']}?\n\nO PedalForge "
+                                "baixa a versão nova do GitHub, confere o arquivo (SHA-256), fecha e abre de novo já "
+                                "atualizado. A versão atual fica guardada até a nova abrir.") != QMessageBox.Yes:
+            return
+        if fw.dirty and fw.project.irs and QMessageBox.question(
+                self, "PedalForge", "O banco de IRs tem alterações que não foram salvas nem gravadas. Atualizar "
+                "mesmo assim?") != QMessageBox.Yes:
+            return
+        self.btn_update.setEnabled(False)
+        self.update_state.setText(f"PedalForge {VERSION} · baixando a versão {info['version']}...")
+        task = Task(lambda: updates.download(info, log=lambda p: None), self)
+        self.tasks.append(task)
+
+        def ok(staging):
+            self.tasks.remove(task)
+            try:
+                updates.start_apply(staging)
+            except Exception as e:                              # noqa: BLE001
+                bad(e)
+                return
+            self.win.updating = True                            # close without asking again
+            self.win.close()
+
+        def bad(e):
+            if task in self.tasks:
+                self.tasks.remove(task)
+            self.btn_update.setEnabled(True)
+            self.update_state.setText(f"PedalForge {VERSION} · versão {info['version']} disponível")
+            QMessageBox.critical(self, "PedalForge", f"A atualização não foi feita (nada mudou):\n{e}")
+        task.done.connect(ok)
+        task.failed.connect(bad)
+        task.start()
+
     def check_updates(self, quiet=False):
         self.update_state.setText(f"PedalForge {VERSION} · procurando...")
         def fn():
@@ -757,8 +810,12 @@ class SettingsPage(QWidget):
             self.tasks.remove(task)
             if info:
                 ver = info["version"]
+                self.update_info = info
                 self.update_state.setText(f"PedalForge {VERSION} · versão {ver} disponível")
                 restyle(self.update_state, "warn")
+                self.btn_update.setText(f"Atualizar para {ver}" if updates.can_self_update(info) is None
+                                        else "Baixar...")
+                self.btn_update.show()
                 if quiet:
                     self.win.statusBar().showMessage(f"PedalForge {ver} disponível (Configurações > Geral)", 15000)
             else:

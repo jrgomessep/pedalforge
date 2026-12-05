@@ -15,42 +15,36 @@
 
 **MIDI control:** [`midi/`](midi/README.md) switches effects, knobs and patches of a G3 from the PC over USB.
 
-**The easy way:** the **Loader Zoom** window builds CabIR with your own IRs and sends it to the pedal. It recognizes the G3 or the G5 from the official updater you point it to. See [`loader/`](loader/README.md).
+**The easy way:** the **PedalForge** program edits the G3's patches from the PC (live, over USB) and builds CabIR with your own IRs and sends it to the pedal. It recognizes the G3 or the G5. The program is in [`app/`](app/); the 1.x window (**Loader Zoom**) is still in [`loader/`](loader/README.md).
 
 ### Installation
 
 You need a Windows PC, a USB cable for the pedal, and some cabinet IRs in `.wav` format.
 
-1. **The loader**, in one of two ways:
+1. **The program**, in one of two ways:
    - **Ready to use (recommended):** download `PedalForge-<version>-win64.zip` from [Releases](https://github.com/jrgomessep/pedalforge/releases/latest) and extract it to a folder of yours (for example `Documents\PedalForge`; avoid folders that need administrator rights, like `C:\Program Files`). Nothing else to install. The `.zip` contains no Zoom files. The `.exe` is not digitally signed, so the first time Windows may show "Windows protected your PC": click **More info → Run anyway**. The `.sha256` file next to the `.zip` lets you check the download.
-   - **From the source code:** install **Python 3.12 or newer** from [python.org](https://www.python.org/downloads/windows/) with the default options (they include the `py` launcher and Tkinter), then download this project as a ZIP (Code → Download ZIP) or clone it with `git clone`, again outside folders that need administrator rights. The first time you open `Loader Zoom.bat`, it creates the project's Python environment (`.venv`) and installs the dependencies (`requirements.txt`): this needs internet and takes a minute or two.
-2. **Zoom's official updater:** download it from Zoom's website and keep the `.exe` anywhere on the PC:
+   - **From the source code:** install **Python 3.12 or newer** from [python.org](https://www.python.org/downloads/windows/) with the default options (they include the `py` launcher), then download this project as a ZIP (Code → Download ZIP) or clone it with `git clone`, again outside folders that need administrator rights. The first time you open `PedalForge.bat`, it creates the project's Python environment (`.venv`) and installs the dependencies (`requirements.txt`): this needs internet and takes a minute or two.
+2. **Zoom's official updater** (only to flash IRs; the patch editor does not need it): download it from Zoom's website and keep the `.exe` anywhere on the PC:
    - G3: `Zoom G3v2 G3X System v2.10 Updater.exe`
    - G5: `Zoom G5 System v1.20 Updater.exe`
 3. **Back up the flash** before your first flash ([G3](g3/docs/hardware/backup-flash.md), [G5](g5/docs/hardware/backup-flash.md)).
 
-**New versions:** when the loader opens, it asks GitHub whether there is a newer release (nothing about you is sent) and, if there is, shows a bar with **Update**, **What's new...**, **Not now** and **Skip this version**. **Update** downloads the new version, checks its SHA-256, closes the loader and opens it again already updated (the old version is kept until the new one opens, and is put back if anything fails). It needs the program in a folder you can write to; otherwise (e.g. `C:\Program Files`) the bar offers **Download...** instead: extract the new `.zip` over the old folder. Your settings are kept in `%APPDATA%\pedalforge`. To turn the check off, add `"check_updates": false` to `%APPDATA%\pedalforge\loader.json`.
+**New versions:** when PedalForge opens, it asks GitHub whether there is a newer release (nothing about you is sent; turn it off in **Configurações**). If there is, **Configurações → Geral** shows **Atualizar para X**: it downloads the new version, checks its SHA-256, closes PedalForge and opens it again already updated (the old version is kept until the new one opens, and is put back if anything fails). It needs the program in a folder you can write to; otherwise (e.g. `C:\Program Files`) the button is **Baixar...**: extract the new `.zip` over the old folder. 1.x loaders update to 2.x by themselves too. Your settings are kept in `%APPDATA%\pedalforge`, patch backups in `Documents\PedalForge\Backups` (or the folder you choose).
 
 ### Usage
 
-1. Open **`Loader Zoom.exe`** (or, from the source code, **`Loader Zoom.bat`**; if that window doesn't open, `Loader Zoom - debug.bat` opens it with a console that shows the error).
-2. Pick the language at the top right (**Language**), if you want.
-3. Point it to the official updater. The loader checks it, recognizes whether it's the G3 or the G5 and remembers the path.
-4. **Add IRs...** and choose your `.wav` files. For each IR, adjust:
-   - the order (= position on the CabIR **IR** knob), with **▲ Up** / **▼ Down**;
-   - the 3-line name shown on the display (up to 6, 5 and 6 characters, no accents);
-   - the taps (1024 sounds most like the original IR; 512 or 256 take less space), the channel, volume matching and trimming of the leading silence.
-   The meter shows how much space is left: the G3 takes 4 IRs of 1024 taps (+1 of 512), the G5 takes 14.
-5. Optional, **IR in place of a CAB** tab: replaces one of the amps' 22 cabinets with an approximation of an IR.
-6. **Build .bin**: the first time, choose a folder outside the project for the output files.
-7. **Send to the pedal**: put the pedal in update mode and click **Write**. The loader writes over USB by itself (Zoom's updater does not open) and shows the progress:
-   - G3: with the power off, hold both PATCH SELECT (▼ ▲) and plug in the USB cable;
-   - G5: with the power off and USB connected, hold foot switches **1 and 2** and turn the power on.
+1. Open **`PedalForge.exe`** (in the `Loader Zoom` folder of the `.zip`; from the source code, **`PedalForge.bat`**) and pick your pedal. The program is in Portuguese.
+2. **Patches** (G3): the pedal goes into editor mode and the patch on it shows up as a pedalboard.
+   - Click a pedal to edit its knobs (mouse wheel turns them), its footswitch turns it on and off, drag it to another place to swap; the library on the right changes the effect. With **Mudanças tocam na hora** (on by default) every change plays on the pedal at once.
+   - **Salvar no pedal** stores the patch. **Salvar automaticamente** (on by default): leaving an edited patch, in the program or on the pedal's footswitch, keeps the changes; off, the program asks.
+   - The list on the left numbers the patches as the pedal does (A0..J9). Drag a patch between two others to move it, onto another to swap them, with Ctrl to copy it over. Right click (or Ctrl+C / Ctrl+V / Del) copies, pastes and deletes patches and pedals. Every write to the pedal's memory is backed up first; **Backup de todos os patches...** and **Restaurar backup...** save and restore all 100.
+3. **Firmware**: point **Configurações** to Zoom's official updater, then:
+   - **CabIR**: **Adicionar IRs...** and choose your `.wav` files; each one gets a position on the CabIR **IR** knob, a 3-line name for the display, its taps (1024 sounds most like the IR; 512 or 256 take less space) and channel. The bar shows the space left: the G3 takes 4 IRs of 1024 taps (+1 of 512), the G5 takes 14.
+   - **IR no lugar de um CAB**: replaces any of the amps' 22 cabinets with an approximation of an IR (no new effect).
+   - **Gerar imagem**, put the pedal in update mode and **Gravar**: PedalForge writes over USB by itself (Zoom's updater does not open), block by block, and checks each one. G3: with the power off, hold both PATCH SELECT (▼ ▲) and plug in the USB cable; G5: with the power off and USB connected, hold foot switches **1 and 2** and turn the power on. It writes nothing if the pedal is not the one the image was built for.
+4. On the pedal, the **CabIR** effect takes Bomber's place. The **IR** knob picks the IR, and the other knobs are HPF, LPF and Level.
 
-   The loader asks the pedal which model it is and writes nothing if it is not the pedal the image was built for.
-8. On the pedal, the **CabIR** effect takes Bomber's place. The **IR** knob picks the IR, and the other knobs are HPF, LPF and Level.
-
-To go back to the original firmware, run Zoom's official updater with the pedal in update mode (if that fails, see [`recovery/`](recovery/README.md)). **Save project** keeps the IR list for next time. More details in [`loader/`](loader/README.md).
+To go back to the original firmware, use **Voltar ao firmware original** on the Firmware page, or Zoom's official updater with the pedal in update mode (if that fails, see [`recovery/`](recovery/README.md)).
 
 ### Possible future features
 
@@ -90,42 +84,36 @@ Ferramentas **não oficiais** para estudar e modificar o firmware de pedaleiras 
 
 **Controle por MIDI:** [`midi/`](midi/README.pt-BR.md) liga e desliga efeitos, mexe em knobs e troca patches da G3 pelo PC, via USB.
 
-**O jeito fácil:** a janela do **Loader Zoom** monta o CabIR com os seus IRs e envia para a pedaleira. Ela reconhece a G3 ou a G5 pelo updater oficial que você indica. Ver [`loader/`](loader/README.pt-BR.md).
+**O jeito fácil:** o programa **PedalForge** edita os patches da G3 pelo PC (ao vivo, pela USB) e monta o CabIR com os seus IRs e envia para a pedaleira. Ele reconhece a G3 ou a G5. O programa está em [`app/`](app/); a janela da 1.x (**Loader Zoom**) continua em [`loader/`](loader/README.pt-BR.md).
 
 ### Instalação
 
 Você precisa de um PC com Windows, um cabo USB para a pedaleira e alguns IRs de gabinete em `.wav`.
 
-1. **O loader**, de um destes dois jeitos:
+1. **O programa**, de um destes dois jeitos:
    - **Pronto para usar (recomendado):** baixe o `PedalForge-<versão>-win64.zip` em [Releases](https://github.com/jrgomessep/pedalforge/releases/latest) e extraia numa pasta sua (por exemplo `Documentos\PedalForge`; evite pastas que pedem administrador, como `C:\Program Files`). Não há mais nada para instalar. O `.zip` não tem nenhum arquivo da Zoom. O `.exe` não tem assinatura digital, então na primeira vez o Windows pode mostrar "O Windows protegeu o computador": clique em **Mais informações → Executar assim mesmo**. O arquivo `.sha256` ao lado do `.zip` serve para conferir o download.
-   - **Pelo código-fonte:** instale o **Python 3.12 ou mais novo** pelo [python.org](https://www.python.org/downloads/windows/) com as opções padrão (elas incluem o `py` e o Tkinter) e baixe este projeto como ZIP (Code → Download ZIP) ou clone com `git clone`, também fora de pastas que pedem administrador. Na primeira vez que você abre o `Loader Zoom.bat`, ele cria o ambiente Python do projeto (`.venv`) e instala as dependências (`requirements.txt`): isso precisa de internet e leva um ou dois minutos.
-2. **Updater oficial da Zoom:** baixe no site da Zoom e guarde o `.exe` em qualquer lugar do PC:
+   - **Pelo código-fonte:** instale o **Python 3.12 ou mais novo** pelo [python.org](https://www.python.org/downloads/windows/) com as opções padrão (elas incluem o `py`) e baixe este projeto como ZIP (Code → Download ZIP) ou clone com `git clone`, também fora de pastas que pedem administrador. Na primeira vez que você abre o `PedalForge.bat`, ele cria o ambiente Python do projeto (`.venv`) e instala as dependências (`requirements.txt`): isso precisa de internet e leva um ou dois minutos.
+2. **Updater oficial da Zoom** (só para gravar IRs; o editor de patches não precisa dele): baixe no site da Zoom e guarde o `.exe` em qualquer lugar do PC:
    - G3: `Zoom G3v2 G3X System v2.10 Updater.exe`
    - G5: `Zoom G5 System v1.20 Updater.exe`
 3. **Faça o backup da flash** antes da primeira gravação ([G3](g3/docs/hardware/backup-flash.pt-BR.md), [G5](g5/docs/hardware/backup-flash.pt-BR.md)).
 
-**Versões novas:** ao abrir, o loader pergunta ao GitHub se existe uma release mais nova (nada sobre você é enviado) e, se existir, mostra uma faixa com **Atualizar**, **Ver novidades...**, **Agora não** e **Pular esta versão**. **Atualizar** baixa a versão nova, confere o SHA-256, fecha o loader e abre de novo já atualizado (a versão antiga fica guardada até a nova abrir e volta se algo falhar). Isso precisa do programa numa pasta em que você pode gravar; se não (por exemplo `C:\Program Files`), a faixa oferece **Baixar...**: extraia o `.zip` novo por cima da pasta antiga. As suas configurações ficam em `%APPDATA%\pedalforge`. Para desligar a verificação, acrescente `"check_updates": false` em `%APPDATA%\pedalforge\loader.json`.
+**Versões novas:** ao abrir, o PedalForge pergunta ao GitHub se existe uma release mais nova (nada sobre você é enviado; dá para desligar em **Configurações**). Se existir, **Configurações → Geral** mostra **Atualizar para X**: ele baixa a versão nova, confere o SHA-256, fecha e abre de novo já atualizado (a versão antiga fica guardada até a nova abrir e volta se algo falhar). Isso precisa do programa numa pasta em que você pode gravar; se não (por exemplo `C:\Program Files`), o botão vira **Baixar...**: extraia o `.zip` novo por cima da pasta antiga. Os loaders 1.x também se atualizam sozinhos para a 2.x. As suas configurações ficam em `%APPDATA%\pedalforge` e os backups de patches em `Documentos\PedalForge\Backups` (ou na pasta que você escolher).
 
 ### Uso
 
-1. Abra o **`Loader Zoom.exe`** (ou, pelo código-fonte, o **`Loader Zoom.bat`**; se essa janela não abrir, o `Loader Zoom - debug.bat` abre ela com um console que mostra o erro).
-2. Se quiser, escolha o idioma no canto superior direito (**Idioma**).
-3. Indique o updater oficial. O loader confere o arquivo, reconhece se é a G3 ou a G5 e lembra o caminho.
-4. Clique em **Adicionar IRs...** e escolha os seus `.wav`. Para cada IR, ajuste:
-   - a ordem (= posição no knob **IR** do CabIR), com **▲ Subir** / **▼ Descer**;
-   - o nome de 3 linhas que aparece no display (até 6, 5 e 6 caracteres, sem acentos);
-   - os pontos (1024 fica mais parecido com o IR original; 512 ou 256 ocupam menos), o canal, a igualação de volume e o corte do silêncio inicial.
-   O medidor mostra quanto espaço sobra: a G3 cabe 4 IRs de 1024 pontos (+1 de 512) e a G5 cabe 14.
-5. Opcional, aba **IR no lugar de um CAB**: troca um dos 22 gabinetes dos amps por uma aproximação de um IR.
-6. **Gerar .bin**: na primeira vez, escolha uma pasta fora do projeto para os arquivos gerados.
-7. **Enviar para a pedaleira**: coloque a pedaleira em modo de atualização e clique em **Gravar**. O próprio loader grava pela USB (o updater da Zoom não abre) e mostra o progresso:
-   - G3: com ela desligada, segure os dois PATCH SELECT (▼ ▲) e ligue o cabo USB;
-   - G5: com ela desligada e o USB conectado, segure os footswitches **1 e 2** e ligue.
+1. Abra o **`PedalForge.exe`** (na pasta `Loader Zoom` do `.zip`; pelo código-fonte, o **`PedalForge.bat`**) e escolha a sua pedaleira.
+2. **Patches** (G3): a pedaleira entra no modo editor e o patch dela aparece como um pedalboard.
+   - Clique num pedal para mexer nos knobs (a roda do mouse gira), o footswitch dele liga e desliga, arraste para outro lugar para trocar; a biblioteca à direita troca o efeito. Com **Mudanças tocam na hora** (ligado de fábrica) cada mudança toca na hora na pedaleira.
+   - **Salvar no pedal** grava o patch. **Salvar automaticamente** (ligado de fábrica): ao sair de um patch editado, pelo programa ou pela chave da pedaleira, as mudanças ficam gravadas; desligado, o programa pergunta.
+   - A lista à esquerda numera os patches como a pedaleira (A0..J9). Arraste um patch entre dois outros para mudar a posição, em cima de outro para trocar os dois de lugar, com Ctrl para copiar por cima. O botão direito (ou Ctrl+C / Ctrl+V / Del) copia, cola e apaga patches e pedais. Toda gravação na memória da pedaleira tem backup antes; **Backup de todos os patches...** e **Restaurar backup...** guardam e restauram os 100.
+3. **Firmware**: indique o updater oficial da Zoom em **Configurações** e então:
+   - **CabIR**: **Adicionar IRs...** e escolha os seus `.wav`; cada um ganha uma posição no knob **IR** do CabIR, um nome de 3 linhas para o display, os pontos (1024 fica mais parecido com o IR; 512 ou 256 ocupam menos) e o canal. A barra mostra o espaço que sobra: a G3 cabe 4 IRs de 1024 pontos (+1 de 512) e a G5 cabe 14.
+   - **IR no lugar de um CAB**: troca qualquer um dos 22 gabinetes dos amps por uma aproximação de um IR (sem efeito novo).
+   - **Gerar imagem**, coloque a pedaleira em modo de atualização e **Gravar**: o PedalForge grava pela USB sozinho (o updater da Zoom não abre), bloco a bloco, e confere cada um. G3: com ela desligada, segure os dois PATCH SELECT (▼ ▲) e ligue o cabo USB; G5: com ela desligada e o USB conectado, segure os footswitches **1 e 2** e ligue. Ele não grava nada se a pedaleira não for a da imagem.
+4. Na pedaleira, o efeito **CabIR** fica no lugar do Bomber. O knob **IR** escolhe o IR, e os outros knobs são HPF, LPF e Level.
 
-   O loader pergunta à pedaleira qual é o modelo e não grava nada se não for a pedaleira para a qual a imagem foi feita.
-8. Na pedaleira, o efeito **CabIR** fica no lugar do Bomber. O knob **IR** escolhe o IR, e os outros knobs são HPF, LPF e Level.
-
-Para voltar ao firmware original, rode o updater oficial da Zoom com a pedaleira em modo de atualização (se não der certo, veja [`recovery/`](recovery/README.pt-BR.md)). **Salvar projeto** guarda a lista de IRs para a próxima vez. Mais detalhes em [`loader/`](loader/README.pt-BR.md).
+Para voltar ao firmware original, use **Voltar ao firmware original** na página Firmware, ou o updater oficial da Zoom com a pedaleira em modo de atualização (se não der certo, veja [`recovery/`](recovery/README.pt-BR.md)).
 
 ### Possíveis recursos futuros
 
