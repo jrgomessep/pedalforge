@@ -1,12 +1,14 @@
 """Patches page: the patch loaded on the pedal, live. Every change goes to the pedal at once
 (editor mode); it is kept only with "Salvar no pedal" (store)."""
+from pathlib import Path
+
 from PySide6.QtCore import QEasingCurve, QRegularExpression, QPoint, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRegularExpressionValidator
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyledItemDelegate,
                                QVBoxLayout, QWidget)
 
-from . import effects, settings, theme
+from . import effects, patch, settings, theme
 from .board import Board
 from .patch import NAME_LEN, SLOTS
 
@@ -307,13 +309,15 @@ class ChainStrip(QFrame):
 
 class WheelSlider(QSlider):
     """One step per wheel notch (Qt's default is 3), the same step as the knobs on the board."""
+    invert = False                                   # Configurações: scrolling down raises
 
     def __init__(self):
         super().__init__(Qt.Horizontal)
 
     def wheelEvent(self, e):
         if e.angleDelta().y():
-            self.setValue(self.value() + (1 if e.angleDelta().y() > 0 else -1) * self.singleStep())
+            d = 1 if e.angleDelta().y() > 0 else -1
+            self.setValue(self.value() + (-d if WheelSlider.invert else d) * self.singleStep())
         e.accept()
 
 
@@ -398,6 +402,7 @@ class EditorPage(QWidget):
         self.live.patches_swapped.connect(self._patches_swapped)
         self.live.patch_named.connect(self._named)
         self.live.read_all_done.connect(self._read_all_done)
+        self.live.written.connect(self._written)
         self.live.failed.connect(lambda msg: QMessageBox.critical(self, "PedalForge", msg))
         self._set_enabled(False)
         self._fill_patches()
@@ -427,6 +432,18 @@ class EditorPage(QWidget):
                                      "patch) e guarda todos num arquivo .syx.")
         self.btn_read_all.clicked.connect(self._read_all)
         v.addWidget(self.btn_read_all)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.btn_export = QPushButton("Exportar...")
+        self.btn_export.setToolTip("Salva o patch aberto (como está na tela) num arquivo .syx")
+        self.btn_export.clicked.connect(self._export)
+        row.addWidget(self.btn_export)
+        self.btn_import = QPushButton("Importar...")
+        self.btn_import.setToolTip("Abre um .syx: um patch vai para o patch aberto; um backup restaura os patches "
+                                   "que ele tem")
+        self.btn_import.clicked.connect(self._import)
+        row.addWidget(self.btn_import)
+        v.addLayout(row)
         v.addWidget(label("Arraste um patch sobre outro para trocá-los de lugar.", "faint", wrap=True))
         return side
 
@@ -671,6 +688,8 @@ class EditorPage(QWidget):
         self.patches.drag_enabled = on
         self.chain.drag_enabled = on
         self.btn_read_all.setEnabled(on)
+        self.btn_export.setEnabled(on)
+        self.btn_import.setEnabled(on)
         self.patch_name.setEnabled(on)
         for cell, *_ in self.k_rows:
             cell.setEnabled(on)
@@ -716,6 +735,7 @@ class EditorPage(QWidget):
     # ------------------------------------------------------------ messages from the pedal
     def _patch_loaded(self, n, p):
         self.patch = p
+        self.held = False
         names = self._names()
         if n < 0:                                               # number unknown: guess it from the names seen
             match = [int(k) for k, v in names.items() if v == p.name]
@@ -773,6 +793,9 @@ class EditorPage(QWidget):
         if name == self.patch.name:
             return
         self.patch.name = name
+        if not self.playing:
+            self.held = True
+            return
         self.live.send_patch(self.patch)
         self.win.statusBar().showMessage("Nome trocado na pedaleira. Use Salvar no pedal para gravar.", 6000)
 
@@ -797,6 +820,61 @@ class EditorPage(QWidget):
     def _named(self, n, name):
         self._set_name(n, name, save=False)
 
+    def _export(self):
+        if self.patch is None or not self.live.is_connected:
+            return
+        n = f"{self.program:02d} " if self.program >= 0 else ""
+        safe = "".join(c if c.isalnum() or c in " -_.+" else "_" for c in self.patch.name).strip() or "patch"
+        start = Path(self.win.cfg.get("syx_folder") or Path.home()) / f"{n}{safe}.syx"
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar patch", str(start), "SysEx (*.syx)")
+        if not path:
+            return
+        Path(path).write_bytes(self.patch.to_message(self.live.model))
+        self.win.cfg["syx_folder"] = str(Path(path).parent)
+        settings.save(self.win.cfg)
+        self.win.statusBar().showMessage(f"Patch exportado: {path}", 8000)
+
+    def _import(self):
+        if not self.live.is_connected:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Importar .syx", self.win.cfg.get("syx_folder", ""),
+                                              "SysEx (*.syx);;Todos os arquivos (*)")
+        if not path:
+            return
+        self.win.cfg["syx_folder"] = str(Path(path).parent)
+        settings.save(self.win.cfg)
+        items, other = patch.read_syx(Path(path).read_bytes(), self.live.model)
+        if not items:
+            QMessageBox.warning(self, "PedalForge", f"Nenhum patch da {self.live.found.name} neste arquivo"
+                                + (f" ({other} mensagem(ns) de outra pedaleira ou com erro)." if other else "."))
+            return
+        if len(items) == 1:
+            p = items[0][1]
+            where = f"patch {self.program:02d}" if self.program >= 0 else "patch aberto"
+            if QMessageBox.question(self, "PedalForge", f"Carregar \"{p.name}\" no {where}?\n\nEle toca na hora, mas "
+                                    "só fica gravado na pedaleira quando você clicar em \"Salvar no pedal\".") \
+                    != QMessageBox.Yes:
+                return
+            self.live.send_patch(p)
+            return
+        if any(n is None for n, _ in items):
+            QMessageBox.warning(self, "PedalForge", "Este arquivo tem vários patches sem número; não sei onde gravar "
+                                "cada um.")
+            return
+        nums = sorted(n for n, _ in items)
+        names = ", ".join(f"{n:02d} {p.name}" for n, p in items[:6]) + (" ..." if len(items) > 6 else "")
+        if QMessageBox.question(self, "PedalForge", f"Restaurar {len(items)} patches ({nums[0]:02d} a {nums[-1]:02d}) "
+                                f"deste arquivo na pedaleira?\n\n{names}\n\nOs patches com esses números são "
+                                f"substituídos. Antes, o PedalForge guarda um backup de todos em "
+                                f"{settings.DIR / 'backups'}.") != QMessageBox.Yes:
+            return
+        self.live.write_patches(items, settings.DIR / "backups")
+
+    def _written(self, count, path):
+        settings.save(self.win.cfg)
+        QMessageBox.information(self, "PedalForge", f"{count} patch(es) gravado(s) na pedaleira.\n\nBackup de antes: "
+                                f"{path}")
+
     def _read_all_done(self, path, cancelled):
         self.reading_all = False
         settings.save(self.win.cfg)
@@ -819,7 +897,7 @@ class EditorPage(QWidget):
             if self.live.is_connected:
                 self.banner.hide()
         for w in (self.board_scroll, self.library, self.btn_store, self.btn_discard, self.btn_reload, self.patches,
-                  self.btn_read_all, self.chain, self.patch_name):
+                  self.btn_read_all, self.chain, self.patch_name, self.btn_export, self.btn_import):
             w.setEnabled(not text)
 
     def _patches_swapped(self, a, b, name_a, name_b):
@@ -836,12 +914,27 @@ class EditorPage(QWidget):
             self._refresh_knobs()
             self._refresh_library()
 
+    # ------------------------------------------------------------ settings
+    @property
+    def playing(self):
+        """Configurações > "Mudanças tocam na hora": off, changes stay on screen until stored."""
+        return bool(self.win.cfg["live_edit"])
+
+    def _step(self, mx):
+        return 1 if self.win.cfg["wheel_step"] == "fine" else step_of(mx)
+
+    def _param(self, slot, p, value):
+        if self.playing:
+            self.live.set_param(slot, p, value)
+        else:
+            self.held = True
+
     def _toggle(self, slot):
         if self.patch is None:
             return
         s = self.patch.slots[slot]
         s.on = not s.on
-        self.live.set_param(slot, 0, int(s.on))
+        self._param(slot, 0, int(s.on))
         self._refresh_slot(slot)
         if slot == self.sel:
             self._refresh_knobs()
@@ -855,7 +948,7 @@ class EditorPage(QWidget):
         if value == s.knobs[k]:
             return
         s.knobs[k] = value
-        self.live.set_param(slot, 2 + k, value)
+        self._param(slot, 2 + k, value)
         self.active = (slot, k)
         self._refresh_slot(slot)
 
@@ -863,8 +956,10 @@ class EditorPage(QWidget):
         if self.patch is None:
             return
         e = self.catalogue[self.patch.slots[slot].effect]
+        if self.win.cfg["wheel_invert"]:
+            direction = -direction
         if k < len(e.params):
-            self._set_knob(slot, k, self.patch.slots[slot].knobs[k] + direction * step_of(e.params[k][1]))
+            self._set_knob(slot, k, self.patch.slots[slot].knobs[k] + direction * self._step(e.params[k][1]))
             if slot != self.sel:
                 self._select(slot)
             else:
@@ -887,7 +982,7 @@ class EditorPage(QWidget):
         e = self.catalogue[eid]
         s.effect = eid
         s.knobs = [d for _, _, d in e.params] + [0] * (8 - len(e.params))
-        self.live.set_param(self.sel, 1, eid)
+        self._param(self.sel, 1, eid)
         self.active = None
         self._refresh_all()
 
@@ -908,8 +1003,11 @@ class EditorPage(QWidget):
             seq.append((k, 1, s.effect))
             seq += [(k, 2 + i, s.knobs[i]) for i in range(len(e.params))]
             seq.append((k, 0, int(s.on)))
-        self.live.send_sequence(seq)
-        self.live.reload()                                      # read back what the pedal really has
+        if self.playing:
+            self.live.send_sequence(seq)
+            self.live.reload()                                  # read back what the pedal really has
+        else:
+            self.held = True
         if self.sel in (a, b):
             self.sel = b if self.sel == a else a
         self.active = None
@@ -926,10 +1024,14 @@ class EditorPage(QWidget):
     def _store(self):
         if self.program < 0 or self.patch is None:
             return
-        if QMessageBox.question(self, "PedalForge", f"Salvar as mudanças no patch {self.program:02d} "
-                                f"({self.patch.name}) da pedaleira? O patch salvo antes é substituído.") \
-                == QMessageBox.Yes:
-            self.live.store(self.program)
+        if self.win.cfg["confirm_store"] and QMessageBox.question(
+                self, "PedalForge", f"Salvar as mudanças no patch {self.program:02d} ({self.patch.name}) da "
+                "pedaleira? O patch salvo antes é substituído.") != QMessageBox.Yes:
+            return
+        if getattr(self, "held", False):                        # changes kept on screen: send them first
+            self.live.send_patch(self.patch)
+            self.held = False
+        self.live.store(self.program)
 
     def _set_filter(self, cid):
         self.filter = cid
@@ -967,7 +1069,7 @@ class EditorPage(QWidget):
                  for s in self.patch.slots if s.effect != effects.THRU]
         total = sum(c for c, _, _ in parts)
         self.dsp_total.setText(fmt(total))
-        name = "dspBad" if total > effects.DSP_LIMIT else "dspWarn" if total > 180 else "dspNum"
+        name = "dspBad" if total >= effects.DSP_BAD else "dspWarn" if total >= effects.DSP_WARN else "dspNum"
         restyle(self.dsp_total, name)
         self.dsp_free.setText(f"de ~{effects.DSP_LIMIT:.0f} · " + (f"passa {fmt(total - effects.DSP_LIMIT)}"
                               if total > effects.DSP_LIMIT else f"sobram {fmt(effects.DSP_LIMIT - total)}"))
@@ -990,7 +1092,7 @@ class EditorPage(QWidget):
                 pn, mx, _ = e.params[k]
                 name.setText(pn)
                 slider.setRange(0, mx)
-                slider.setSingleStep(step_of(mx))
+                slider.setSingleStep(self._step(mx))
                 slider.setPageStep(max(step_of(mx), mx // 10))
                 slider.setValue(min(s.knobs[k], mx))
                 slider.setAccessibleName(pn)

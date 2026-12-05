@@ -121,6 +121,37 @@ def parse_memory(msg, model):
     return msg[7], Patch.from_dump(dump)
 
 
+def read_syx(data, model):
+    """Patches in a .syx file: [(n, Patch)], n = the patch number for 08 messages (a backup of
+    the memory) or None for 28 dumps (one patch, no number). Messages for other pedals or that
+    fail the checksum are counted in the second value."""
+    out, other = [], 0
+    i = 0
+    while (i := data.find(0xF0, i)) >= 0:
+        j = data.find(0xF7, i)
+        if j < 0:
+            break
+        msg = bytes(data[i:j + 1])
+        i = j + 1
+        if len(msg) < 20 or msg[1:3] != b"\x52\x00":
+            continue
+        if msg[3] != model:
+            other += 1
+            continue
+        if msg[4] == MEMORY_DATA:
+            got = parse_memory(msg, model)
+            if got is None:
+                other += 1
+            else:
+                out.append(got)
+        elif msg[4] == DUMP_CMD:
+            try:
+                out.append((None, Patch.from_dump(msg)))
+            except ValueError:
+                other += 1
+    return out, other
+
+
 def is_dump(msg, model):
     return len(msg) > 6 and msg[:4] == bytes([0xF0, 0x52, 0x00, model]) and msg[4] == DUMP_CMD
 

@@ -18,8 +18,8 @@ effect numbers as firmware 2.10); the G5 uses G5.
     py make_cabir_zrc.py --pedal g3 --install-only <folder>       (files made earlier)
 
 --install copies the files into the Edit&Share folder (needs a prompt opened as
-administrator) and keeps the original Module.xml as Module.xml.orig. To undo,
-put Module.xml.orig back; the original Bomber .zrc is never touched.
+administrator) and keeps the original Module.xml as Module.xml.orig. --uninstall FOLDER
+puts it back and removes the CabIR .zrc; the original Bomber .zrc is never touched.
 
 The loader (loader/core.py) calls build() after each .bin and install_elevated()
 from its "Install in Edit&Share" button (Windows asks for administrator rights).
@@ -308,10 +308,65 @@ def install(pedal, out, resources=None):
     return res
 
 
+def installed_names(pedal, resources=None):
+    """IR names of the CabIR installed in Edit&Share, [] if Module.xml still points to Bomber,
+    None if Edit&Share is not found."""
+    resources = resources_in(resources) if resources else find_resources()
+    if not resources:
+        return None
+    folder, prefix = MODELS[pedal]
+    res = resources / folder
+    if f">{prefix}_CabIR<".encode() not in (res / "Module.xml").read_bytes():
+        return []
+    try:
+        x = zfx.get(zfx.read(res / f"{prefix}_CabIR.zrc"), "EfxType.xml").decode("utf-8-sig")
+    except (OSError, KeyError, ValueError):
+        return ["?"]
+    m = re.search(r"<PrmName>IR</PrmName>.*?<PrmTable>(.*?)</PrmTable>", x, re.S)
+    return [html_unescape(v) for v in re.findall(r"<String>(.*?)</String>", m[1])] if m else ["?"]
+
+
+def html_unescape(s):
+    return s.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def uninstall(pedal, resources=None):
+    """Puts Edit&Share back as it was: Module.xml.orig over Module.xml, the CabIR .zrc removed
+    (needs administrator rights)."""
+    resources = resources_in(resources) if resources else find_resources()
+    if not resources:
+        raise FileNotFoundError("Edit&Share is not installed")
+    folder, prefix = MODELS[pedal]
+    res = resources / folder
+    orig = res / "Module.xml.orig"
+    if orig.exists():
+        shutil.copy2(orig, res / "Module.xml")
+        orig.unlink()
+    elif f">{prefix}_CabIR<".encode() in (res / "Module.xml").read_bytes():
+        data = (res / "Module.xml").read_bytes()
+        (res / "Module.xml").write_bytes(data.replace(f'name="CabIR" EfxNoOnMachine="{BOMBER_ID}">{prefix}_CabIR<'.encode(),
+                                                      f'name="Bomber" EfxNoOnMachine="{BOMBER_ID}">{prefix}_Bomber<'.encode()))
+    (res / f"{prefix}_CabIR.zrc").unlink(missing_ok=True)
+    return res
+
+
 def install_elevated(pedal, out, resources=None, timeout_ms=120000):
     """install() in a new process started with "Run as administrator" (Windows shows the UAC
     prompt) and waits for it. Raises if the user refuses or the copy fails.
     resources: an Edit&Share folder the user chose (else it is looked up as usual)."""
+    _elevated(["--pedal", pedal, "--install-only", str(out)], out, resources, timeout_ms)
+    if not is_installed(pedal, out, resources):
+        raise RuntimeError("the files in Edit&Share are not the new ones")
+
+
+def uninstall_elevated(pedal, work, resources=None, timeout_ms=120000):
+    """uninstall() as administrator. work: a folder the user can write (for the error text)."""
+    _elevated(["--pedal", pedal, "--uninstall", str(work)], work, resources, timeout_ms)
+    if installed_names(pedal, resources):
+        raise RuntimeError("Edit&Share still has CabIR")
+
+
+def _elevated(args, out, resources, timeout_ms):
     import ctypes
     from ctypes import wintypes
 
@@ -323,9 +378,10 @@ def install_elevated(pedal, out, resources=None, timeout_ms=120000):
                     ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY), ("dwHotKey", wintypes.DWORD),
                     ("hIcon", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
 
+    Path(out).mkdir(parents=True, exist_ok=True)
     err_file = Path(out) / "install_error.txt"
     err_file.unlink(missing_ok=True)
-    args = [str(Path(__file__).resolve()), "--pedal", pedal, "--install-only", str(out)]
+    args = [str(Path(__file__).resolve()), *args]
     if resources:
         args += ["--resources", str(resources)]
     params = subprocess.list2cmdline(args)
@@ -341,8 +397,6 @@ def install_elevated(pedal, out, resources=None, timeout_ms=120000):
     if code.value != 0:
         detail = err_file.read_text(encoding="utf-8") if err_file.exists() else f"exit code {code.value}"
         raise RuntimeError(detail.strip())
-    if not is_installed(pedal, out, resources):
-        raise RuntimeError("the files in Edit&Share are not the new ones")
 
 
 def main():
@@ -353,8 +407,16 @@ def main():
     ap.add_argument("--resources", help="Edit&Share resources folder (default: from the registry)")
     ap.add_argument("--install", action="store_true", help="also copy into Edit&Share (administrator)")
     ap.add_argument("--install-only", metavar="FOLDER", help="only install files made earlier in FOLDER")
+    ap.add_argument("--uninstall", metavar="FOLDER", help="put Edit&Share back as it was (errors go to FOLDER)")
     a = ap.parse_args()
 
+    if a.uninstall:
+        try:
+            print("restored", uninstall(a.pedal, a.resources))
+        except Exception as e:                                   # noqa: BLE001
+            Path(a.uninstall, "install_error.txt").write_text(f"{type(e).__name__}: {e}", encoding="utf-8")
+            sys.exit(1)
+        return
     if a.install_only:
         try:
             print("installed in", install(a.pedal, a.install_only, a.resources))

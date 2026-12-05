@@ -122,4 +122,25 @@ QPushButton#chainItem[off="true"] {{ color: {TEXT3}; }}
 QPushButton#chainItem[drop="true"] {{ border: 2px dashed {ACCENT}; background: {ACCENT_BG}; }}
 QPushButton#chainItem[lifted="true"] {{ color: transparent; border: 1px dashed #555862; background: transparent; }}
 QToolTip {{ background: {PANEL2}; color: {TEXT}; border: 1px solid {BORDER2}; }}
+QLabel#sideTitle {{ color: {TEXT2}; font-size: 9pt; letter-spacing: 1px; padding: 0 10px 8px 10px; }}
+QPushButton#sideItem {{ text-align: left; padding: 10px; border: none; border-radius: 8px; background: transparent; color: #c5c8cf; }}
+QPushButton#sideItem:hover {{ background: #1d1f24; }}
+QPushButton#sideItem:checked {{ background: #262830; color: {TEXT}; }}
+QScrollArea#pageScroll {{ background: {BG}; }}
+QLabel#h3 {{ font-weight: 600; }}
+QLabel#warn {{ color: {ACCENT}; }}
+QLabel#path {{ font-family: Consolas, monospace; color: #c5c8cf; padding: 7px 10px; border-radius: 6px; background: {PANEL2}; border: 1px solid {BORDER2}; }}
+QFrame#subcard {{ background: #1a1b20; border: 1px solid #2a2c33; border-radius: 10px; }}
+QFrame#okBox {{ background: #14231a; border: 1px solid #2c4a37; border-radius: 10px; }}
+QLabel#okText {{ color: #b9d8c4; }}
+QPushButton#danger {{ border: 1px solid #4a2a26; background: #221615; color: #ff9a8c; }}
+QPushButton#danger:hover {{ background: #2c1a18; }}
+QRadioButton#option {{ padding: 12px 14px; border-radius: 10px; border: 1px solid #2c2e35; background: #1a1b20; spacing: 12px; }}
+QRadioButton#option:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
+QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 8px; border: 2px solid #5b5f6a; background: transparent; }}
+QRadioButton::indicator:checked {{ border: 5px solid {ACCENT}; width: 8px; height: 8px; }}
+QPushButton#modeCard {{ text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid #2c2e35; background: #1a1b20; color: {TEXT}; }}
+QPushButton#modeCard:hover {{ border-color: #4a4d56; }}
+QPushButton#modeCard:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
+QDoubleSpinBox {{ background: {PANEL2}; border: 1px solid {BORDER2}; border-radius: 8px; padding: 7px; color: {TEXT}; }}
 """

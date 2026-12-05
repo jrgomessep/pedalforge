@@ -101,4 +101,4 @@ class ResponsePlot(QWidget):
             x += w + 44
         if self.note:
             p.setPen(QColor(theme.TEXT3))
-            p.drawText(QRectF(r.left(), r.top() + 3, r.width() - 8, 16), Qt.AlignRight, self.note)
+            p.drawText(QRectF(r.left(), r.bottom() - 20, r.width() - 8, 16), Qt.AlignRight, self.note)

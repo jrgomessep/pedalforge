@@ -67,6 +67,7 @@ class Live(QObject):
     failed = Signal(str)
     patch_named = Signal(int, str)         # read_all: patch n is called name
     read_all_done = Signal(object, bool)   # backup file (Path) or None, cancelled
+    written = Signal(int, object)          # write_patches: how many, backup file of the whole memory
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -119,6 +120,10 @@ class Live(QObject):
         self.cancel_read = False
         self.out.put(("read_all", (backup_dir, count)))
 
+    def write_patches(self, items, backup_dir):
+        """[(n, Patch)] written straight to memory (08). The whole memory is backed up first."""
+        self.out.put(("write", (items, backup_dir)))
+
     def select_patch(self, n):
         self.out.put(("program", n))
 
@@ -131,7 +136,7 @@ class Live(QObject):
     # ---------------------------------------------------------------- port thread
     def _run(self):
         try:
-            port = LivePort("ZOOM")
+            port = LivePort(getattr(self, "port_name", "ZOOM"))
         except zoom_usb.FlashError as e:
             self.disconnected.emit(str(e))
             return
@@ -220,6 +225,13 @@ class Live(QObject):
                     self._read_all(port, *arg)
                 finally:
                     self.busy.emit("")
+            elif kind == "write":
+                try:
+                    self._write_patches(port, *arg)
+                except SwapError as e:
+                    self.failed.emit(str(e))
+                finally:
+                    self.busy.emit("")
             elif kind == "dump":
                 self._dump(port)
             elif kind == "store":
@@ -292,6 +304,32 @@ class Live(QObject):
         self.patches_swapped.emit(a, b, pb.name, pa.name)
         if self.program in (a, b):                       # the open patch moved: follow it
             self._select(port, b if self.program == a else a)
+            self._dump(port, wait_change=True)
+
+    def _write_patches(self, port, items, backup_dir):
+        self.busy.emit("Guardando um backup de todos os patches antes de gravar...")
+        raw = []
+        for n in range(100):
+            got = self._read_mem(port, n)
+            if got is None:
+                raise SwapError(f"A pedaleira não mandou o patch {n:02d}. Nada foi gravado.")
+            raw.append(got[0])
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        path = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_todos_100_patches_antes_de_importar.syx"
+        path.write_bytes(b"".join(raw))
+        for k, (n, p) in enumerate(items):
+            self.busy.emit(f"Gravando os patches: {k + 1} de {len(items)}...")
+            if not self._write_mem(port, n, p):
+                raise SwapError(f"A pedaleira recusou o patch {n:02d}. Backup de antes: {path}")
+            got = self._read_mem(port, n)
+            if got is None or not got[1].same_content(p):
+                raise SwapError(f"O patch {n:02d} não ficou como deveria. Backup de antes: {path}")
+            if getattr(self, "memory", None) is not None:
+                self.memory[n] = got[1]
+            self.patch_named.emit(n, got[1].name)
+        self.written.emit(len(items), path)
+        if self.program in {n for n, _ in items}:              # the open patch changed: show the new one
+            self._select(port, self.program)
             self._dump(port, wait_change=True)
 
     def _read_all(self, port, backup_dir, count):

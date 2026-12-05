@@ -1,12 +1,16 @@
-"""Firmware page: CabIR's IR bank (list, names, taps, response plot, space) and the
-build + USB write. The work is done by loader/core.py and loader/zoom_usb.py."""
+"""Firmware page. What goes in the image (left): CabIR's IR bank (list, names, taps, response
+plot, space), IRs in place of the amps' CABs, or the original firmware; and the build + write
+(right), over USB or with Zoom's updater. The work is done by loader/core.py, update.py and
+zoom_usb.py."""
+import shutil
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QRegularExpression, Qt
-from PySide6.QtGui import QRegularExpressionValidator
+from PySide6.QtGui import QColor, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
-                               QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+                               QProgressBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import device, settings, theme  # noqa: F401  (device puts loader/ on sys.path)
 from .plot import ResponsePlot
@@ -20,6 +24,8 @@ PEDALS = {p.id: p for p in pedals.PEDALS}
 CHANNELS = [("left", "Esquerdo"), ("right", "Direito"), ("average", "Média dos dois")]
 OTHER_COLOURS = {256: "#6f8fd8", 512: "#5fb3a1", 768: "#b07fd0", 1024: "#d88f6f"}
 NAME_CHARS = QRegularExpression(r'[ !#-\[\]-~]*')             # printable ASCII without " and \
+MODES = [("cabir", "CabIR", "IRs no lugar do Bomber"), ("cab", "IR no lugar de um CAB", "aproxima o IR num gabinete"),
+         ("original", "Firmware original", "a pedaleira como saiu da Zoom")]
 
 
 def card(title=None):
@@ -115,30 +121,176 @@ class FirmwarePage(QWidget):
         self.flashing = False
         self.cancel_flag = False
         self.loading = False                 # filling the detail widgets: no change events
+        self.mode = "cabir"
+        self.fits = {}                       # n_cab -> core.fit_cab() result
+        self.fitting = set()
+        self.sel_cab = None
 
-        outer = QVBoxLayout(self)
+        page = QHBoxLayout(self)
+        page.setContentsMargins(0, 0, 0, 0)
+        page.setSpacing(0)
+        page.addWidget(self._mode_column())
+        body = QWidget()
+        outer = QVBoxLayout(body)
         outer.setContentsMargins(24, 18, 24, 18)
         outer.setSpacing(12)
         top = QHBoxLayout()
-        top.addWidget(label("Firmware · CabIR", "h1"))
+        self.title = label("CabIR", "h1")
+        top.addWidget(self.title)
         top.addSpacing(12)
         self.subtitle = label("", "muted")
         top.addWidget(self.subtitle)
         top.addStretch(1)
+        self.project_btns = []
         for text, fn in (("Abrir projeto...", self._open_project), ("Salvar projeto...", self._save_project)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             top.addWidget(b)
+            self.project_btns.append(b)
         outer.addLayout(top)
 
         cols = QHBoxLayout()
         cols.setSpacing(14)
-        cols.addWidget(self._list_column(), 3)
-        cols.addWidget(self._detail_column(), 5)
+        self.stack = QStackedWidget()
+        irs = QWidget()
+        ir_cols = QHBoxLayout(irs)
+        ir_cols.setContentsMargins(0, 0, 0, 0)
+        ir_cols.setSpacing(14)
+        ir_cols.addWidget(self._list_column(), 3)
+        ir_cols.addWidget(self._detail_column(), 5)
+        self.stack.addWidget(irs)
+        self.stack.addWidget(self._cab_page())
+        self.stack.addWidget(self._original_page())
+        cols.addWidget(self.stack, 8)
         cols.addWidget(self._flash_column(), 3)
         outer.addLayout(cols, 1)
+        page.addWidget(body, 1)
 
     # ------------------------------------------------------------ layout
+    def _mode_column(self):
+        side = QFrame()
+        side.setObjectName("side")
+        side.setFixedWidth(250)
+        v = QVBoxLayout(side)
+        v.setContentsMargins(14, 20, 14, 20)
+        v.setSpacing(8)
+        v.addWidget(label("O QUE VAI NA IMAGEM", "sideTitle"))
+        self.modes = QButtonGroup(self)
+        self.mode_btns = {}
+        for i, (key, title, sub) in enumerate(MODES):
+            b = QPushButton()
+            b.setObjectName("modeCard")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.key = key
+            b.title, b.sub = title, sub
+            self.modes.addButton(b, i)
+            self.mode_btns[key] = b
+            v.addWidget(b)
+        self.modes.idClicked.connect(lambda i: self._set_mode(MODES[i][0]))
+        self.mode_btns["cabir"].setChecked(True)
+        v.addWidget(label("CabIR e CABs trocados vão juntos na mesma imagem.", "faint", wrap=True))
+        v.addSpacing(10)
+        base = QFrame()
+        base.setObjectName("subcard")
+        bv = QVBoxLayout(base)
+        bv.setContentsMargins(12, 10, 12, 10)
+        bv.setSpacing(6)
+        bv.addWidget(label("Base da imagem", "faint"))
+        self.updater_lbl = label("", "faint", wrap=True)
+        bv.addWidget(self.updater_lbl)
+        go = label(f'<a href="#" style="color:{theme.ACCENT}; text-decoration:none">Updater, gravação e Edit&amp;Share '
+                   'ficam em Configurações</a>', wrap=True)
+        go.linkActivated.connect(lambda _: self.win._go(2))
+        bv.addWidget(go)
+        v.addWidget(base)
+        v.addStretch(1)
+        return side
+
+    def _cab_page(self):
+        w = QWidget()
+        cols = QHBoxLayout(w)
+        cols.setContentsMargins(0, 0, 0, 0)
+        cols.setSpacing(14)
+        f, v = card("Gabinetes dos amps")
+        v.addWidget(label("Troca a resposta de um dos 22 gabinetes (CAB) por uma aproximação do seu IR. Não ocupa "
+                          "espaço nem DSP, mas o CAB só tem 6 filtros: compare as curvas antes de usar.", "faint",
+                          wrap=True))
+        self.cab_list = QListWidget()
+        self.cab_list.setObjectName("irList")
+        self.cab_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.cab_list.setTextElideMode(Qt.ElideRight)
+        self.cab_list.currentRowChanged.connect(self._select_cab)
+        v.addWidget(self.cab_list, 1)
+        cols.addWidget(f, 3)
+
+        f, v = card()
+        head = QHBoxLayout()
+        self.c_title = label("Escolha um CAB", "h2")
+        head.addWidget(self.c_title)
+        head.addStretch(1)
+        v.addLayout(head)
+        g = QGridLayout()
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(8)
+        g.addWidget(label("IR", "muted"), 0, 0)
+        r = QHBoxLayout()
+        self.c_file = label("nenhum (CAB original)", "faint")
+        r.addWidget(self.c_file, 1)
+        self.c_pick = QPushButton("Escolher IR...")
+        self.c_pick.setObjectName("primary")
+        self.c_pick.clicked.connect(self._pick_cab_ir)
+        r.addWidget(self.c_pick)
+        self.c_clear = QPushButton("Desfazer troca")
+        self.c_clear.clicked.connect(self._clear_cab)
+        r.addWidget(self.c_clear)
+        g.addLayout(r, 0, 1)
+        g.addWidget(label("Canal", "muted"), 1, 0)
+        r = QHBoxLayout()
+        self.c_channel = QComboBox()
+        for key, text in CHANNELS:
+            self.c_channel.addItem(text, key)
+        self.c_channel.currentIndexChanged.connect(self._edit_cab)
+        r.addWidget(self.c_channel)
+        r.addStretch(1)
+        g.addLayout(r, 1, 1)
+        g.addWidget(label("Rótulo", "muted"), 2, 0)
+        r = QHBoxLayout()
+        self.c_relabel = QCheckBox("Trocar o nome no display:")
+        self.c_relabel.toggled.connect(self._edit_cab)
+        r.addWidget(self.c_relabel)
+        self.c_label = []
+        for _ in range(3):
+            cb = QComboBox()
+            cb.setEditable(True)
+            cb.setMinimumWidth(110)
+            cb.currentTextChanged.connect(self._edit_cab)
+            r.addWidget(cb)
+            self.c_label.append(cb)
+        r.addStretch(1)
+        g.addLayout(r, 2, 1)
+        g.setColumnStretch(1, 1)
+        v.addLayout(g)
+        v.addWidget(label("O rótulo só pode usar textos que já existem no firmware (nomes de efeitos, CABs etc.).",
+                          "faint"))
+        self.c_plot = ResponsePlot()
+        v.addWidget(self.c_plot, 1)
+        self.c_stats = label("", "faint", wrap=True)
+        v.addWidget(self.c_stats)
+        self.cab_widgets = [self.c_pick, self.c_clear, self.c_channel, self.c_relabel, *self.c_label]
+        cols.addWidget(f, 5)
+        return w
+
+    def _original_page(self):
+        f, v = card("Firmware original")
+        self.orig_text = label("", "muted", wrap=True)
+        v.addWidget(self.orig_text)
+        v.addWidget(label("Use para tirar o CabIR e as trocas de CAB, ou se quiser devolver a pedaleira como ela era. "
+                          "Os patches não são apagados: ficam em outra parte da memória. Patches que usam o CabIR "
+                          "passam a mostrar o Bomber nesse slot.", "faint", wrap=True))
+        v.addStretch(1)
+        return f
+
     def _list_column(self):
         f, v = card("IRs no knob")
         v.addWidget(label("A ordem é a posição no knob IR. Arraste para reordenar.", "faint", wrap=True))
@@ -231,25 +383,8 @@ class FirmwarePage(QWidget):
 
     def _flash_column(self):
         f, v = card("Gravar na pedaleira")
-        v.addWidget(label("Updater oficial (fonte do firmware original)", "muted"))
-        up = QHBoxLayout()
-        self.updater_lbl = label("", "faint", wrap=True)
-        self.updater_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        up.addWidget(self.updater_lbl, 1)
-        b = QPushButton("Procurar...")
-        b.clicked.connect(self._pick_updater)
-        up.addWidget(b)
-        v.addLayout(up)
-        v.addWidget(label("Pasta das imagens geradas", "muted"))
-        out = QHBoxLayout()
-        self.output_lbl = label("", "faint", wrap=True)
-        self.output_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        out.addWidget(self.output_lbl, 1)
-        b = QPushButton("Trocar...")
-        b.clicked.connect(self._pick_output)
-        out.addWidget(b)
-        v.addLayout(out)
-
+        self.summary = label("", "muted", wrap=True)
+        v.addWidget(self.summary)
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         line.setObjectName("sep")
@@ -260,6 +395,7 @@ class FirmwarePage(QWidget):
         self.btn_build.clicked.connect(self._build)
         v.addWidget(self.btn_build)
         self.step2 = label("2  Gravar pela USB", "step")
+        self.step2.setWordWrap(True)
         v.addWidget(self.step2)
         self.mode_hint = label("", "faint", wrap=True)
         v.addWidget(self.mode_hint)
@@ -302,17 +438,16 @@ class FirmwarePage(QWidget):
         p = self.pedal
         if self.fw is not None and self.fw.pedal is not p:
             self.fw = None
-        self.subtitle.setText(f"{p.name} · firmware {p.firmware} · até {self.model().nir_max} IRs")
+        self._subtitle()
         self.mode_hint.setText("Antes de gravar, coloque a pedaleira no modo de atualização. " + p.update_mode_steps())
+        self.orig_text.setText(f"Grava de novo o firmware {p.firmware} da {p.name}, exatamente o que vem dentro do "
+                               "updater oficial da Zoom (conferido pelo SHA-256).")
         path = self.win.cfg.get("updater", {}).get(p.id, "")
         if self.fw is None and path and not self.fw_task:
             self._load_updater(path)
         elif not path:
             self.updater_lbl.setText(f"Nenhum. Indique o updater da {p.name} {p.firmware}.")
             restyle(self.updater_lbl, "error")
-        out = self.win.cfg.get("output", "")
-        self.output_lbl.setText(short_path(out) if out else "Escolhida na primeira vez que gerar")
-        self.output_lbl.setToolTip(out)
         self._update_all()
 
     def _load_updater(self, path):
@@ -333,7 +468,8 @@ class FirmwarePage(QWidget):
                 restyle(self.updater_lbl, "error")
                 return
             self.fw = fw
-            self.updater_lbl.setText(f"✓ {fw.pedal.name} {fw.pedal.firmware} · {Path(path).name}")
+            self._fill_cabs()
+            self.updater_lbl.setText(f"✓ {fw.pedal.name} {fw.pedal.firmware} original")
             self.updater_lbl.setToolTip(path)
             restyle(self.updater_lbl, "ok")
             self._update_all()
@@ -366,8 +502,6 @@ class FirmwarePage(QWidget):
             return False
         self.win.cfg["output"] = path
         settings.save(self.win.cfg)
-        self.output_lbl.setText(short_path(path))
-        self.output_lbl.setToolTip(path)
         return True
 
     # ------------------------------------------------------------ IR list
@@ -403,7 +537,10 @@ class FirmwarePage(QWidget):
             files = files[:max(room, 0)]
         first = len(self.project.irs)
         for path in files:
-            self.project.irs.append(core.IR(path=path, lines=core.fit_lines(core.suggested_name(path))))
+            c = self.win.cfg
+            self.project.irs.append(core.IR(path=path, lines=core.fit_lines(core.suggested_name(path)),
+                                            taps=int(c["ir_taps"]), normalize=bool(c["ir_normalize"]),
+                                            trim_start=bool(c["ir_trim"])))
         self._changed()
         self._fill_list(first)
 
@@ -545,11 +682,225 @@ class FirmwarePage(QWidget):
         self.btn_add.setEnabled(n < m.nir_max and not self.flashing)
         self.btn_remove.setEnabled(self.current() is not None and not self.flashing)
         bad = next((e for ir in self.project.irs if (e := core.validate_lines(ir.lines))), None)
-        ready = self.fw is not None and n > 0 and not full and not bad and not self.flashing
-        self.btn_build.setEnabled(ready and not self.tasks_running())
-        self.btn_build.setToolTip(bad or ("" if self.fw else "Indique o updater oficial primeiro"))
+        bad = bad or self._label_error()
+        original = self.mode == "original"
+        has = n > 0 or bool(self.project.cabs)
+        ready = self.fw is not None and not self.flashing and (original or (has and not full and not bad))
+        self.btn_build.setEnabled(ready and not original and not self.tasks_running())
+        self.btn_build.setToolTip(bad or ("" if self.fw else "Indique o updater oficial em Configurações"))
         self.btn_flash.setEnabled(ready and not self.tasks_running())
-        restyle(self.step1, "stepDone" if self.last_bin else "step")
+        restyle(self.step1, "stepDone" if self.last_bin and not original else "step")
+        self.step1.setVisible(not original)
+        self.btn_build.setVisible(not original)
+        official = self.win.cfg["flash_method"] == "official"
+        self.step2.setText(("2  " if not original else "") + ("Abrir o updater da Zoom" if official else
+                                                              "Gravar pela USB"))
+        if not self.flashing and self.btn_flash.text() != "Tentar de novo":
+            self.btn_flash.setText(("Gravar firmware original" if original else "Gravar na pedaleira")
+                                   if not official else "Abrir o updater da Zoom")
+        self.summary.setText(self._summary_text())
+        for key, b in self.mode_btns.items():
+            sub = b.sub
+            if key == "cabir":
+                sub = f"{n} de {m.nir_max} IRs" if n else b.sub
+            elif key == "cab" and self.project.cabs:
+                sub = f"{len(self.project.cabs)} CAB(s) trocado(s)"
+            b.setText(f"{b.title}\n{sub}")
+        for b in self.project_btns:
+            b.setVisible(not original)
+
+    # ------------------------------------------------------------ mode and summary
+    def _set_mode(self, key):
+        self.mode = key
+        self.mode_btns[key].setChecked(True)
+        self.stack.setCurrentIndex([k for k, _, _ in MODES].index(key))
+        self.title.setText(dict((k, t) for k, t, _ in MODES)[key])
+        if self.btn_flash.text() == "Tentar de novo":
+            self.btn_flash.setText("")
+        self._subtitle()
+        self._update_all()
+
+    def _subtitle(self):
+        p = self.pedal
+        extra = {"cabir": f"até {self.model().nir_max} IRs", "cab": "22 gabinetes", "original": "sem modificações"}
+        self.subtitle.setText(f"{p.name} · firmware {p.firmware} · {extra[self.mode]}")
+
+    def _summary_text(self):
+        if self.mode == "original":
+            return f"Vai gravar: firmware {self.pedal.firmware} original da Zoom."
+        parts = []
+        if self.project.irs:
+            parts.append(f"CabIR com {len(self.project.irs)} IR(s)")
+        if self.project.cabs:
+            parts.append("CAB " + ", ".join(str(n) for n in sorted(self.project.cabs)) + " trocado(s)")
+        return "Vai gravar: " + (" + ".join(parts) if parts else "nada ainda (adicione IRs ou troque um CAB)")
+
+    def _label_error(self):
+        if self.fw is None:
+            return None
+        for n, swap in self.project.cabs.items():
+            if swap.label:
+                error = core.validate_lines(swap.label, core.LABEL_LIMITS)
+                missing = [x for x in swap.label if x and not self.fw.text_exists(x)]
+                if error or missing:
+                    return f"Rótulo do CAB {n}: " + (error or "textos que não existem no firmware: " + ", ".join(missing))
+        return None
+
+    # ------------------------------------------------------------ IR in place of a CAB
+    def _fill_cabs(self):
+        row = self.cab_list.currentRow()
+        self.cab_list.blockSignals(True)
+        self.cab_list.clear()
+        names = self.fw.cab_names() if self.fw is not None else [("", "", "")] * core.N_CABS
+        for k in range(core.N_CABS):
+            orig = " ".join(x for x in names[k] if x) or "—"
+            swap = self.project.cabs.get(k)
+            text = f"CAB {k:<3} {orig}"
+            if swap:
+                adj = self.fits.get(k)
+                err = f" · erro {adj['rms_error_db']:.1f} dB" if core.fit_still_valid(adj, swap) else ""
+                text += f"\n          ← {Path(swap.path).name}{err}"
+            it = QListWidgetItem(text)
+            it.setForeground(QColor(theme.ACCENT if swap else theme.TEXT))
+            self.cab_list.addItem(it)
+        self.cab_list.blockSignals(False)
+        self.cab_list.setCurrentRow(row if row >= 0 else 0)
+        if self.fw is not None:
+            texts = self.fw.firmware_texts()
+            for cb in self.c_label:
+                cur = cb.currentText()
+                cb.blockSignals(True)
+                cb.clear()
+                cb.addItem("")
+                cb.addItems(texts)
+                cb.setCurrentText(cur)
+                cb.blockSignals(False)
+        self._select_cab(self.cab_list.currentRow())
+
+    def _select_cab(self, row):
+        self.sel_cab = row if 0 <= row < core.N_CABS else None
+        has_fw = self.fw is not None
+        swap = self.project.cabs.get(self.sel_cab) if self.sel_cab is not None else None
+        self.loading = True
+        for w in self.cab_widgets:
+            w.setEnabled(has_fw and self.sel_cab is not None and not self.flashing)
+        self.c_clear.setEnabled(swap is not None and not self.flashing)
+        for w in (self.c_channel, self.c_relabel, *self.c_label):
+            w.setEnabled(swap is not None and not self.flashing)
+        if self.sel_cab is None or not has_fw:
+            self.c_title.setText("Indique o updater oficial em Configurações" if not has_fw else "Escolha um CAB")
+            self.c_plot.set_curves(None, [], "")
+            self.loading = False
+            return
+        orig = self.fw.cab_names()[self.sel_cab]
+        self.c_title.setText(f"CAB {self.sel_cab} · " + (" ".join(x for x in orig if x) or "—"))
+        self.c_file.setText(Path(swap.path).name if swap else "nenhum (CAB original)")
+        self.c_file.setToolTip(swap.path if swap else "")
+        self.c_channel.setCurrentIndex([k for k, _ in CHANNELS].index(swap.channel if swap else "left"))
+        self.c_relabel.setChecked(bool(swap and swap.label))
+        lines = (swap.label if swap and swap.label else list(orig))
+        for cb, text in zip(self.c_label, lines):
+            cb.setCurrentText(text)
+            cb.setEnabled(bool(swap and swap.label) and not self.flashing)
+        self.loading = False
+        self._show_cab()
+
+    def _pick_cab_ir(self):
+        if self.sel_cab is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, f"IR para o CAB {self.sel_cab}", self.win.cfg.get("ir_folder", ""),
+                                              "IRs (*.wav)")
+        if not path:
+            return
+        self.win.cfg["ir_folder"] = str(Path(path).parent)
+        settings.save(self.win.cfg)
+        self.project.cabs[self.sel_cab] = core.CabSwap(path, channel=self.c_channel.currentData() or "left")
+        self.fits.pop(self.sel_cab, None)
+        self._changed()
+        self._fill_cabs()
+        self._update_all()
+
+    def _clear_cab(self):
+        if self.sel_cab in self.project.cabs:
+            del self.project.cabs[self.sel_cab]
+            self.fits.pop(self.sel_cab, None)
+            self._changed()
+            self._fill_cabs()
+            self._update_all()
+
+    def _edit_cab(self, *_):
+        swap = self.project.cabs.get(self.sel_cab)
+        if swap is None or self.loading:
+            return
+        channel = self.c_channel.currentData()
+        if channel != swap.channel:
+            swap.channel = channel
+            self.fits.pop(self.sel_cab, None)
+        for cb in self.c_label:
+            cb.setEnabled(self.c_relabel.isChecked())
+        swap.label = [cb.currentText().strip() for cb in self.c_label] if self.c_relabel.isChecked() else None
+        self._changed()
+        self._show_cab()
+        self._update_all()
+
+    def _show_cab(self):
+        n = self.sel_cab
+        swap = self.project.cabs.get(n)
+        if swap is None:
+            self.c_plot.set_curves(None, [], "Escolha um IR para aproximar neste CAB")
+            self.c_stats.setText("")
+            return
+        adj = self.fits.get(n)
+        if not core.fit_still_valid(adj, swap):
+            self._fit(n, swap)
+            self.c_plot.set_curves(None, [], "ajustando o CAB ao IR (uns segundos)...")
+            self.c_stats.setText("")
+            return
+        self.c_plot.set_curves(adj["tap_grid"], [(adj["target_curve"], "#c9ccd4", 1.4, True, "IR"),
+                                                 (adj["fit_curve"], theme.ACCENT, 2.4, False, "CAB ajustado"),
+                                                 (adj["original_curve"], "#6f8fd8", 1.0, False, "CAB original")])
+        err = self._label_error()
+        self.c_stats.setText(br(f"Erro da aproximação: {adj['rms_error_db']:.2f} dB RMS, {adj['max_error_db']:.1f} dB "
+                                f"no pior ponto · estabilidade {adj['max_pole_radius']:.4f}") + (f"\n✗ {err}" if err else ""))
+        restyle(self.c_stats, "error" if err else "faint")
+
+    def _fit(self, n, swap):
+        key = (n, swap.path, swap.channel)
+        if key in self.fitting:
+            return
+        self.fitting.add(key)
+        fw, probe = self.fw, core.CabSwap(swap.path, swap.channel)
+        task = Task(lambda: core.fit_cab(fw, probe, n), self)
+        self.tasks.append(task)
+
+        def end(result):
+            self.fitting.discard(key)
+            self.tasks.remove(task)
+            if isinstance(result, Exception):
+                self.log_write(f"CAB {n}: {result}")
+                if self.sel_cab == n:
+                    self.c_plot.set_curves(None, [], "")
+                    self.c_stats.setText(f"✗ {result}")
+                    restyle(self.c_stats, "error")
+                return
+            cur = self.project.cabs.get(n)
+            if cur is not None and core.fit_still_valid(result, cur):
+                self.fits[n] = result
+                self._fill_cabs() if self.sel_cab != n else self._refresh_cab_row(n)
+                if self.sel_cab == n:
+                    self._show_cab()
+        task.done.connect(end)
+        task.failed.connect(end)
+        task.start()
+
+    def _refresh_cab_row(self, n):
+        swap, adj = self.project.cabs.get(n), self.fits.get(n)
+        it = self.cab_list.item(n)
+        if it is None or swap is None:
+            return
+        orig = " ".join(x for x in self.fw.cab_names()[n] if x) or "—"
+        err = f" · erro {adj['rms_error_db']:.1f} dB" if core.fit_still_valid(adj, swap) else ""
+        it.setText(f"CAB {n:<3} {orig}\n          ← {Path(swap.path).name}{err}")
 
     def tasks_running(self):
         return getattr(self, "_building", False)
@@ -567,14 +918,14 @@ class FirmwarePage(QWidget):
             return
         missing = [ir.file_name() for ir in pr.irs if not Path(ir.path).exists()]
         self.project = core.Project(irs=pr.irs[:self.model().nir_max], cabs=pr.cabs)
+        self.fits = {}
+        missing += [Path(s.path).name for s in pr.cabs.values() if not Path(s.path).exists()]
         self.win.cfg["project"] = path
         settings.save(self.win.cfg)
         self._changed()
         self._fill_list(0)
-        self.log_write(f"projeto aberto: {path}")
-        if pr.cabs:
-            self.log_write(f"(o projeto troca {len(pr.cabs)} CAB(s); a aba de CABs ainda não está no app, "
-                           "mas a troca vai junto na imagem)")
+        self._fill_cabs()
+        self.log_write(f"projeto aberto: {path}" + (f" ({len(pr.cabs)} CAB(s) trocado(s))" if pr.cabs else ""))
         if missing:
             QMessageBox.warning(self, "PedalForge", "Estes IRs não foram encontrados:\n" + "\n".join(missing))
 
@@ -602,7 +953,8 @@ class FirmwarePage(QWidget):
         self.log_write("gerando a imagem...")
         fw, project = self.fw, core.Project(irs=list(self.project.irs), cabs=dict(self.project.cabs))
         task = Task(None, self)
-        task.fn = lambda: core.generate(fw, project, out, log=task.message.emit)
+        fits = dict(self.fits)
+        task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit)
         task.message.connect(self.log_write)
 
         def ok(path):
@@ -624,23 +976,41 @@ class FirmwarePage(QWidget):
         self.tasks.append(task)
         task.start()
 
+    def _original_bin(self):
+        """The original firmware from the updater, written next to the other images."""
+        out = Path(self.win.cfg.get("output") or settings.DIR / "imagens") / "original"
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"{self.pedal.id}_{self.pedal.firmware}_original.bin"
+        if not path.exists() or path.read_bytes() != self.fw.blob:
+            path.write_bytes(self.fw.blob)
+        return path
+
     def _flash(self):
-        if not self.last_bin or not self.last_bin.exists():
+        original = self.mode == "original"
+        if original:
+            image = self._original_bin()
+        elif not self.last_bin or not self.last_bin.exists():
             self._build(then=self._flash)
             return
+        else:
+            image = self.last_bin
         import update as upd
         try:
-            firmware, secs, _exe, _mode, pedal = upd.prepare(self.last_bin, self.fw.path)
+            firmware, secs, exe, _mode, pedal = upd.prepare(image, self.fw.path)
         except Exception as e:                                       # noqa: BLE001
             QMessageBox.critical(self, "PedalForge", f"Imagem recusada:\n{e}")
             return
-        warn = "" if self.model().tested else ("\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num pedal "
+        if self.win.cfg["flash_method"] == "official":
+            self._open_official(upd, firmware, exe, pedal, image)
+            return
+        self.flashed_image = image
+        warn = "" if original or self.model().tested else ("\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num pedal "
                                                "real. Tenha o backup da flash antes de continuar.")
         box = QMessageBox(QMessageBox.Question, f"Gravar na {pedal.name}",
                           f"1. Coloque a pedaleira no modo de atualização.\n{pedal.update_mode_steps()}\n\n"
                           f"2. Clique em Gravar. Não desconecte o USB durante a gravação. Se algo der errado, a "
                           f"pedaleira continua no modo de atualização e basta gravar de novo.{warn}", parent=self)
-        box.setDetailedText(upd.summary(self.last_bin, firmware, secs, pedal))
+        box.setDetailedText(upd.summary(image, firmware, secs, pedal))
         go = box.addButton("Gravar", QMessageBox.AcceptRole)
         box.addButton("Cancelar", QMessageBox.RejectRole)
         box.exec()
@@ -659,9 +1029,12 @@ class FirmwarePage(QWidget):
         restyle(self.flash_status, "muted")
         self._update_all()
         self.log_write(f"gravando na {pedal.name} pela USB...")
+        self.flash_lines = [time.strftime("%d/%m/%Y %H:%M:%S"), f"imagem: {image}",
+                            upd.summary(image, firmware, secs, pedal), ""]
+        port = self.win.cfg.get("midi_port") or "ZOOM"
         task = Task(None, self)
         task.fn = lambda: zoom_usb.write(firmware, pedal, progress=task.progress.emit, log=task.message.emit,
-                                         cancelled=lambda: self.cancel_flag)
+                                         cancelled=lambda: self.cancel_flag, port_name=port)
         task.message.connect(self._flash_log)
         task.progress.connect(self._flash_progress)
         task.done.connect(lambda _: self._flash_end(None, pedal))
@@ -669,8 +1042,43 @@ class FirmwarePage(QWidget):
         self.tasks.append(task)
         task.start()
 
+    def _open_official(self, upd, firmware, exe, pedal, image):
+        box = QMessageBox(QMessageBox.Question, "Updater da Zoom",
+                          f"O PedalForge vai abrir uma cópia do updater oficial com a sua imagem.\n\n"
+                          f"1. Coloque a pedaleira no modo de atualização.\n{pedal.update_mode_steps()}\n\n"
+                          f"2. No updater, clique em Execute e espere terminar.", parent=self)
+        go = box.addButton("Abrir o updater", QMessageBox.AcceptRole)
+        box.addButton("Cancelar", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is not go:
+            return
+        self.win.live.disconnect()             # the updater needs the MIDI port
+        dest = upd.open_updater(firmware, exe, pedal)
+        self.log_write(f"updater aberto: {dest}")
+        self._keep_image(image)
+        self.flash_status.setText("Updater da Zoom aberto. Clique em Execute nele.")
+        restyle(self.flash_status, "muted")
+
+    def _keep_image(self, image):
+        """Configurações > "Guardar cada imagem gravada": a dated copy in <output>/gravadas."""
+        if not self.win.cfg["keep_images"] or not self.win.cfg.get("output"):
+            return
+        dest = Path(self.win.cfg["output"]) / "gravadas"
+        dest.mkdir(parents=True, exist_ok=True)
+        what = "original" if self.mode == "original" else f"{len(self.project.irs)}irs_{len(self.project.cabs)}cabs"
+        shutil.copy2(image, dest / f"{time.strftime('%Y%m%d-%H%M%S')}_{self.pedal.id}_{what}.bin")
+
+    def _save_flash_log(self, result):
+        try:
+            settings.LOGS.mkdir(parents=True, exist_ok=True)
+            (settings.LOGS / "ultima_gravacao.txt").write_text(
+                "\n".join(getattr(self, "flash_lines", []) + ["", result]), encoding="utf-8")
+        except OSError:
+            pass
+
     def _flash_log(self, text):
         self.log_write(text)
+        getattr(self, "flash_lines", []).append(text)
         if not self.progress.maximum() > 1:
             self.flash_status.setText(text)
 
@@ -684,13 +1092,17 @@ class FirmwarePage(QWidget):
         self.flashing = False
         self.win.set_busy(False)
         self.btn_cancel.hide()
+        self._save_flash_log("resultado: ok" if error is None else f"resultado: ERRO {error}")
         if error is None:
+            self._keep_image(self.flashed_image)
             self.log_write(f"gravado na {pedal.name}.")
             self.flash_status.setText("✓ Gravação concluída!")
             restyle(self.flash_status, "ok")
             restyle(self.step2, "stepDone")
+            after = ("A pedaleira volta a ter o Bomber." if self.mode == "original" else
+                     "O CabIR fica no lugar do Bomber." if self.project.irs else "Os CABs trocados já valem.")
             QMessageBox.information(self, "PedalForge", "Gravação concluída! Quando o display mostrar \"Complete!\", "
-                                    "desligue e ligue a pedaleira. O CabIR fica no lugar do Bomber.")
+                                    f"desligue e ligue a pedaleira. {after}")
         else:
             self.progress.hide()
             nothing = isinstance(error, zoom_usb.FlashError) and "Nada foi gravado" in str(error)

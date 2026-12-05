@@ -9,6 +9,8 @@ THRU = 107
 CABIR_ID = 9                     # Bomber on the original firmware, CabIR on a PedalForge one
 DSP_LIMIT = 200.0                # measured on the G3 between 190 and 222 (phase F4)
 DSP_SCALE = 222.0
+DSP_WARN = 180.0                 # amber from here, red from DSP_BAD (Configurações)
+DSP_BAD = 200.0
 
 CATS = {
     "dyn": ("Dinâmica", "#5b6270"), "flt": ("Filtro", "#7d8a2a"), "drv": ("Drive", "#c7781e"),
