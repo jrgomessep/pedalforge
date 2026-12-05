@@ -1,4 +1,7 @@
 """Colours and the Qt style sheet, the same look as the mockup (dark panels, amber accent)."""
+from pathlib import Path
+
+CHECK = (Path(__file__).parent / "assets" / "check.svg").as_posix()
 
 BG = "#101114"
 PANEL = "#17181c"
@@ -48,9 +51,10 @@ QLabel#pill {{ border: 1px solid #2c4a37; background: #14231a; border-radius: 13
 QLabel#pillOff {{ border: 1px solid {BORDER2}; background: {PANEL2}; border-radius: 13px; padding: 4px 12px; font-size: 9pt; color: {TEXT2}; }}
 
 QCheckBox {{ spacing: 8px; margin-left: 10px; }}
+QFrame#irCard QCheckBox {{ spacing: 6px; margin-left: 0; color: #c5c8cf; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid #5b5f6a; border-radius: 4px; background: {PANEL2}; }}
 QCheckBox::indicator:hover {{ border-color: {ACCENT}; }}
-QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url(none); }}
+QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url({CHECK}); }}
 QLineEdit, QComboBox, QPlainTextEdit, QListWidget {{ background: {PANEL2}; border: 1px solid {BORDER2}; border-radius: 6px; padding: 5px 8px; selection-background-color: {ACCENT_BG}; }}
 QLineEdit:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
 QLineEdit:disabled, QComboBox:disabled {{ color: {TEXT3}; }}
@@ -70,8 +74,13 @@ QPushButton#seg:checked {{ background: {ACCENT}; color: #1a1305; border-color: {
 QProgressBar {{ background: #24262c; border: none; border-radius: 5px; }}
 QProgressBar#meter::chunk {{ background: {OK}; border-radius: 5px; }}
 QProgressBar#meterFull::chunk {{ background: #e5534b; border-radius: 5px; }}
-QProgressBar#flashBar {{ min-height: 20px; color: #1a1305; text-align: center; font-weight: 600; }}
-QProgressBar#flashBar::chunk {{ background: {ACCENT}; border-radius: 5px; }}
+QProgressBar#flashBar, QProgressBar#flashBarDone, QProgressBar#flashBarStop {{ background: #23252b; border: none; border-radius: 4px; }}
+QProgressBar#flashBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
+QProgressBar#flashBarDone::chunk {{ background: {OK}; border-radius: 4px; }}
+QProgressBar#flashBarStop::chunk {{ background: #c9563f; border-radius: 4px; }}
+QProgressBar#fitBar {{ background: #23252b; border: none; border-radius: 3px; }}
+QProgressBar#fitBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
+QLabel#fitText {{ font-size: 8.5pt; color: #a9acb5; }}
 QLabel#step {{ font-weight: 700; color: {TEXT}; margin-top: 4px; }}
 QLabel#stepDone {{ font-weight: 700; color: {OK_TEXT}; margin-top: 4px; }}
 QFrame#sep {{ color: {BORDER}; background: {BORDER}; max-height: 1px; border: none; }}
@@ -142,5 +151,37 @@ QRadioButton::indicator:checked {{ border: 5px solid {ACCENT}; width: 8px; heigh
 QPushButton#modeCard {{ text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid #2c2e35; background: #1a1b20; color: {TEXT}; }}
 QPushButton#modeCard:hover {{ border-color: #4a4d56; }}
 QPushButton#modeCard:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
+QFrame#sideRight {{ background: #141519; border-left: 1px solid {BORDER}; }}
+QFrame#irCard {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 12px; }}
+QFrame#graphPanel {{ background: #111216; border: 1px solid #2a2c33; border-radius: 10px; }}
+QFrame#dropZone {{ background: #15161a; border: 2px dashed #3a3d45; border-radius: 12px; }}
+QFrame#warnBox {{ background: #241a10; border: 1px solid #5a4520; border-radius: 12px; }}
+QLabel#warnText {{ color: #f1d9ad; }}
+QFrame#dangerBox {{ background: #221615; border: 1px solid #4a2a26; border-radius: 10px; }}
+QLabel#dangerText {{ color: #f0c2ba; }}
+QLabel#lcd {{ background: #0b2a1d; border: 2px solid #1f5a3e; border-radius: 6px; color: #7ff0b0; font-family: Consolas, monospace; font-size: 8pt; }}
+QLabel#irPos {{ font-family: Consolas, monospace; font-size: 14pt; color: {ACCENT}; }}
+QLabel#tiny {{ color: {TEXT2}; font-size: 8pt; }}
+QLabel#mono {{ font-family: Consolas, monospace; }}
+QLabel#badge {{ font-size: 9pt; padding: 3px 8px; border-radius: 10px; background: {ACCENT_BG}; color: {ACCENT}; border: 1px solid #5a4520; }}
+QPushButton#arrow {{ min-width: 40px; max-width: 44px; min-height: 26px; max-height: 28px; padding: 0; border-radius: 6px; }}
+QPushButton#tap {{ min-width: 52px; min-height: 34px; padding: 0 6px; border-radius: 8px; font-family: Consolas, monospace; }}
+QPushButton#tap:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
+QPushButton#graphBtn {{ min-height: 34px; padding: 0 12px; border-radius: 8px; }}
+QPushButton#graphBtn:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
+QPushButton#remove {{ min-width: 40px; max-width: 40px; min-height: 40px; max-height: 40px; padding: 0; border-radius: 8px; border: 1px solid #4a2a26; background: #221615; color: #ff9a8c; }}
+QPushButton#resOpt {{ text-align: left; padding: 6px 12px; min-height: 58px; border-radius: 8px; border: 1px solid {BORDER2}; background: #1a1b20; }}
+QPushButton#resOpt:checked {{ background: #1f1c14; }}
+QLabel#errPill {{ font-family: Consolas, monospace; font-size: 8.5pt; padding: 1px 7px; border-radius: 9px; color: #7fe0a3; border: 1px solid #2c4a37; background: #14231a; }}
+QLabel#errPillBad {{ font-family: Consolas, monospace; font-size: 8.5pt; padding: 1px 7px; border-radius: 9px; color: {ACCENT}; border: 1px solid #5a4520; background: #241a10; }}
+QFrame#filterBox {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QPushButton#filter {{ border: none; border-radius: 7px; background: transparent; color: #c5c8cf; padding: 0 12px; min-height: 34px; }}
+QPushButton#filter:checked {{ background: #2e2512; color: {ACCENT}; font-weight: 600; }}
+QLabel#stepBadge {{ border-radius: 14px; background: #262830; color: {TEXT2}; font-weight: 700; }}
+QLabel#stepBadgeOn {{ border-radius: 14px; background: {ACCENT}; color: #1a1305; font-weight: 700; }}
+QLabel#stepText {{ color: {TEXT2}; }}
+QLabel#stepStatus {{ color: {TEXT2}; font-weight: 600; }}
+QLabel#stepOk {{ color: {OK_TEXT}; font-weight: 600; }}
+QLabel#stepWarn {{ color: {ACCENT}; font-weight: 600; }}
 QDoubleSpinBox {{ background: {PANEL2}; border: 1px solid {BORDER2}; border-radius: 8px; padding: 7px; color: {TEXT}; }}
 """

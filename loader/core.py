@@ -358,11 +358,53 @@ def fit_still_valid(adj, swap):
     return bool(adj) and adj.get("ir") == swap.path and adj.get("channel") == swap.channel
 
 
-def fit_cab(fw, swap, n_cab):
-    """Fits the IR to a CAB's biquads (g3_cab_fit). Returns the block and the curves."""
+FIT_CACHE_VERSION = 1                  # bump when the fit (target, restarts, block) changes its result
+
+
+def fit_cache_key(fw, path, channel):
+    """Key of a CAB fit: the IR's bytes (not its name: a renamed or moved file still hits), the
+    channel, the firmware (reference level and neutral CAB) and the fit's version. The CAB number
+    is not in it: the same IR fits every CAB the same way, only the 'original' curve changes."""
+    import hashlib
+    h = hashlib.sha256(Path(path).read_bytes())
+    h.update(f"|{channel}|{fw.pedal.id}|{RESTARTS_CAB}|{FIT_CACHE_VERSION}".encode())
+    return h.hexdigest()[:32]
+
+
+def fit_cab(fw, swap, n_cab, progress=None, pool=None, cache_dir=None):
+    """Fits the IR to a CAB's biquads (g3_cab_fit). Returns the block and the curves.
+    progress(done, total) after each restart; pool: executor for the restarts (same result);
+    cache_dir: folder of earlier fits, read before fitting and written after (a hit takes ms)."""
     import g3_cab_fit as cf
     from g3_cab_response import response
     path, channel = swap.path, swap.channel                 # read once: the window may edit the swap meanwhile
+    ptrs, cabs = fw.cabs()
+    cached = None
+    if cache_dir is not None:
+        key = fit_cache_key(fw, path, channel)
+        cached = Path(cache_dir) / f"{key}.json"
+        try:
+            adj = json.loads(cached.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        else:
+            return dict(adj, cab=n_cab, ir=path, channel=channel, cached=True,
+                        original_curve=response(cabs[n_cab], cf.GRID, FS)[0].tolist())
+    adj = _fit_cab(cf, response, fw, path, channel, progress, pool)
+    if cached is not None:
+        try:
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cached.with_suffix(".tmp")
+            tmp.write_text(json.dumps(adj), encoding="utf-8")
+            tmp.replace(cached)
+        except OSError:
+            pass                                            # a cache that can't be written only costs time
+    return dict(adj, cab=n_cab, ir=path, channel=channel,
+                original_curve=response(cabs[n_cab], cf.GRID, FS)[0].tolist())
+
+
+def _fit_cab(cf, response, fw, path, channel, progress, pool):
+    """The fit itself, without the CAB-specific parts (cab, ir, original curve)."""
     ir = IR(path, taps=1024, channel=channel, trim_start=True)
     _, _, s = _signal(ir)
     n = 1 << int(np.ceil(np.log2(max(len(s), 4096) * 2)))
@@ -374,16 +416,15 @@ def fit_cab(fw, swap, n_cab):
     ptrs, cabs = fw.cabs()
     ref = cf.reference_level(cabs)
     target = target - np.mean(target[cf.BAND]) + ref
-    secs, rms, mx = cf.fit(target, restarts=RESTARTS_CAB)
+    secs, rms, mx = cf.fit(target, restarts=RESTARTS_CAB, progress=progress, pool=pool)
     blk = cf.build_block(cabs[22], secs)
     radius = cf.check_stable(blk)
     if radius >= 0.9999:
         raise ValueError(t("ajuste instavel (raio {radius:.5f}); tente outro IR", radius=radius))
-    return dict(cab=n_cab, ir=path, channel=channel, rms_error_db=round(rms, 2), max_error_db=round(mx, 2),
+    return dict(rms_error_db=round(rms, 2), max_error_db=round(mx, 2),
                 max_pole_radius=round(radius, 5), block_hex=struct.pack("<55f", *blk).hex(),
                 tap_grid=cf.GRID.tolist(), target_curve=target.tolist(),
-                fit_curve=response(blk, cf.GRID, FS)[0].tolist(),
-                original_curve=response(cabs[n_cab], cf.GRID, FS)[0].tolist())
+                fit_curve=response(blk, cf.GRID, FS)[0].tolist())
 
 
 # ---------------------------------------------------------------- project

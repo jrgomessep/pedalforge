@@ -72,22 +72,50 @@ def cascade_db(secs, gain_db, freqs, fs=FS):
     return 20 * np.log10(np.abs(h) + 1e-12)
 
 
-def fit(target_db, restarts=12, seed=1):
+LO = [np.log10(20), 0.4, np.log10(1500), 0.4] + [np.log10(60), 0.3, -18] * 4 + [-40]
+HI = [np.log10(300), 2.0, np.log10(15000), 2.5] + [np.log10(12000), 8.0, 18] * 4 + [40]
+
+
+def starts(target_db, restarts=12, seed=1):
+    """The starting points of the restarts, drawn in the same order as always (same seed, same fit)."""
     rng = np.random.default_rng(seed)
-    lo = [np.log10(20), 0.4, np.log10(1500), 0.4] + [np.log10(60), 0.3, -18] * 4 + [-40]
-    hi = [np.log10(300), 2.0, np.log10(15000), 2.5] + [np.log10(12000), 8.0, 18] * 4 + [40]
-    best = None
-    for r in range(restarts):
+    out = []
+    for _ in range(restarts):
         p0 = [np.log10(70), 0.7, np.log10(5000), 0.8]
         for f in (120, 500, 2000, 4000):
             p0 += [np.log10(f * rng.uniform(0.6, 1.6)), rng.uniform(0.7, 2.5), 0.0]
         p0 += [float(np.mean(target_db[BAND]))]
-        p0 = np.clip(p0, np.array(lo) + 1e-6, np.array(hi) - 1e-6)
-        res = least_squares(lambda p: cascade_db(*unpack(p), GRID) - target_db, p0,
-                            bounds=(lo, hi), loss="soft_l1", f_scale=2.0, max_nfev=4000)
-        if best is None or res.cost < best.cost:
-            best = res
-    secs, g = unpack(best.x)
+        out.append(np.clip(p0, np.array(LO) + 1e-6, np.array(HI) - 1e-6))
+    return out
+
+
+def solve(target_db, p0):
+    """One restart: (cost, parameters)."""
+    res = least_squares(lambda p: cascade_db(*unpack(p), GRID) - target_db, p0,
+                        bounds=(LO, HI), loss="soft_l1", f_scale=2.0, max_nfev=4000)
+    return float(res.cost), res.x
+
+
+def fit(target_db, restarts=12, seed=1, progress=None, pool=None):
+    """Best of `restarts` least-squares fits. progress(done, total) after each restart.
+    pool: an optional concurrent.futures executor to run the restarts side by side; the result is
+    the same as running them in order (lowest cost, the earlier restart on a tie)."""
+    p0s = starts(target_db, restarts, seed)
+    results = [None] * len(p0s)
+    if pool is None:
+        for k, p0 in enumerate(p0s):
+            results[k] = solve(target_db, p0)
+            if progress:
+                progress(k + 1, len(p0s))
+    else:
+        from concurrent.futures import as_completed
+        futs = {pool.submit(solve, target_db, p0): k for k, p0 in enumerate(p0s)}
+        for done, fut in enumerate(as_completed(futs), 1):
+            results[futs[fut]] = fut.result()
+            if progress:
+                progress(done, len(p0s))
+    best = min(range(len(results)), key=lambda k: (results[k][0], k))
+    secs, g = unpack(results[best][1])
     secs[0] = [c * 10 ** (g / 20) if i < 3 else c for i, c in enumerate(secs[0])]   # gain in the 1st biquad
     err = cascade_db(secs, 0.0, GRID) - target_db
     return secs, float(np.sqrt(np.mean(err**2))), float(np.max(np.abs(err)))

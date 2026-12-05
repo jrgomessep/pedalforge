@@ -1,5 +1,7 @@
 """Patches page: the patch loaded on the pedal, live. Every change goes to the pedal at once
 (editor mode); it is kept only with "Salvar no pedal" (store)."""
+import re
+import unicodedata
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QRegularExpression, QPoint, QRectF, QSize, Qt, QVariantAnimation, Signal
@@ -15,6 +17,22 @@ from .patch import NAME_LEN, SLOTS
 N_PATCHES = 100
 CHIPS = [("all", "Todos"), ("amp", "Amp"), ("cab", "IR"), ("drv", "Drive"), ("dyn", "Dinâmica"), ("flt", "Filtro"),
          ("mod", "Modulação"), ("dly", "Delay"), ("rev", "Reverb")]
+
+
+def fold(text):
+    """Lower case, no accents: "Modulação" and "modulacao" match."""
+    return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(c) != "Mn")
+
+
+def matches(query, e):
+    """True if every word of the query is in the effect's name or category; also without spaces
+    and dashes, so "tscream" finds "TS Scream" and "z wild" finds "ZWild"."""
+    q = fold(query).split()
+    if not q:
+        return True
+    hay = fold(f"{e.name} {e.cat_label}")
+    flat = re.sub(r"[\s\-_.]", "", hay)
+    return all(w in hay or re.sub(r"[\-_.]", "", w) in flat for w in q) or "".join(q) in flat
 
 
 def label(text="", name=None, wrap=False):
@@ -627,6 +645,15 @@ class EditorPage(QWidget):
         v.setContentsMargins(18, 14, 18, 14)
         v.setSpacing(10)
         v.addWidget(label("Biblioteca de efeitos", "h2"))
+        self.fx_search = QLineEdit()
+        self.fx_search.setObjectName("search")
+        self.fx_search.setPlaceholderText("Buscar efeito (nome ou tipo)")
+        self.fx_search.setClearButtonEnabled(True)
+        self.fx_search.setToolTip("Enter coloca o primeiro resultado no slot selecionado · ↓ vai para a lista · Esc limpa")
+        self.fx_search.textChanged.connect(lambda _t: self._refresh_library())
+        self.fx_search.returnPressed.connect(self._use_first_effect)
+        self.fx_search.installEventFilter(self)
+        v.addWidget(self.fx_search)
         chips = QHBoxLayout()
         chips.setSpacing(6)
         self.chip_group = QButtonGroup(self)
@@ -647,6 +674,9 @@ class EditorPage(QWidget):
         self.library.itemActivated.connect(self._use_effect)
         self.library.itemClicked.connect(self._use_effect)
         v.addWidget(self.library, 1)
+        self.fx_none = label("", "faint", wrap=True)
+        self.fx_none.hide()
+        v.addWidget(self.fx_none)
         v.addWidget(label("Clique num efeito para colocá-lo no slot selecionado. O custo fica vermelho quando o "
                           "efeito passaria do limite de DSP.", "faint", wrap=True))
         return f
@@ -1033,6 +1063,21 @@ class EditorPage(QWidget):
             self.held = False
         self.live.store(self.program)
 
+    def eventFilter(self, obj, e):
+        if obj is getattr(self, "fx_search", None) and e.type() == e.Type.KeyPress:
+            if e.key() == Qt.Key_Escape and obj.text():
+                obj.clear()
+                return True
+            if e.key() == Qt.Key_Down and self.library.count():
+                self.library.setFocus()
+                self.library.setCurrentRow(0)
+                return True
+        return super().eventFilter(obj, e)
+
+    def _use_first_effect(self):
+        if self.library.count() and self.library.isEnabled():
+            self._use_effect(self.library.item(0))
+
     def _set_filter(self, cid):
         self.filter = cid
         self._refresh_library()
@@ -1108,11 +1153,17 @@ class EditorPage(QWidget):
         cur = self.patch.slots[self.sel]
         base = getattr(self, "_dsp_total", 0) - (self.catalogue[cur.effect].cost if cur.effect != effects.THRU else 0)
         self.library.clear()
+        query = self.fx_search.text().strip()
         items = sorted((e for e in self.catalogue.values()
-                        if e.id != effects.THRU and (self.filter == "all" or e.cat == self.filter)),
+                        if e.id != effects.THRU and (self.filter == "all" or e.cat == self.filter) and matches(query, e)),
                        key=lambda e: (list(effects.CATS).index(e.cat), e.name.lower()))
         empty = self.catalogue[effects.THRU]
-        for e in [empty] + items if self.filter == "all" else items:
+        show_empty = self.filter == "all" and (not query or matches(query, empty))
+        if query and not items and not show_empty:
+            chip = next(t for c, t in CHIPS if c == self.filter)
+            self.fx_none.setText(f"Nenhum efeito com “{query}”" + (f" em {chip}." if self.filter != "all" else "."))
+        self.fx_none.setVisible(bool(query) and not items and not show_empty)
+        for e in [empty] + items if show_empty else items:
             over = e.id != effects.THRU and base + e.cost > effects.DSP_LIMIT
             cost = "" if e.id == effects.THRU else fmt(e.cost)
             tag = "  · PedalForge" if e.custom else ""

@@ -1,7 +1,9 @@
 """Configurações, as in the mockup: pedal and connection, firmware writing, Edit&Share, patch
 editor, IRs and general. Everything is saved at once in app.json (settings.py)."""
+import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -23,8 +25,28 @@ import zoom_usb                                               # noqa: E402
 from version import VERSION                                   # noqa: E402
 
 SECTIONS = [("conexao", "Pedaleira e conexão"), ("gravacao", "Gravação do firmware"), ("editshare", "Edit&Share"),
-            ("editor", "Editor de patches"), ("irs", "IRs"), ("geral", "Geral")]
+            ("editor", "Editor de patches"), ("irs", "IRs"), ("geral", "Geral"), ("dados", "Dados locais")]
 AUTO_PORT = "Detectar sozinho (ZOOM)"
+# Dados locais: (key, title, note, checked by default). Backups and settings start unchecked.
+LOCAL_DATA = [
+    ("cab_fits", "Cache dos ajustes de IR no lugar de um CAB",
+     "Deixa a troca de CAB instantânea para IRs já usados. Se apagar, o próximo uso de cada IR leva uns segundos.", True),
+    ("patch_names", "Nomes dos patches lembrados", "A lista de patches mostra os nomes de novo depois de ler a pedaleira.", True),
+    ("logs", "Registros das gravações", "Usados no diagnóstico.", True),
+    ("editshare", "Arquivos de trabalho do Edit&Share",
+     "O que já está instalado no Edit&Share não muda e ainda pode ser removido.", True),
+    ("backups", "Backups de patches (.syx)", "Cópias feitas antes de gravar ou trocar patches. Não dá para desfazer.", False),
+    ("settings", "Configurações",
+     "Pedaleira, porta MIDI, caminhos do updater e das pastas, preferências (também as do Loader antigo).", False),
+]
+LOCAL_DIRS = {"cab_fits": "cab_fits", "logs": "logs", "editshare": "editshare", "backups": "backups"}
+
+
+def human_size(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}".replace(".", ",")
+        n /= 1024
 
 
 def label(text="", name=None, wrap=False):
@@ -94,7 +116,7 @@ class SettingsPage(QWidget):
         col.addWidget(label("Configurações", "h1"))
         col.addWidget(label("O que se ajusta uma vez. Tudo é salvo na hora, neste computador.", "muted"))
         self.cards = [self._connection(), self._flashing(), self._editshare(), self._editor(), self._irs(),
-                      self._general()]
+                      self._general(), self._local_data()]
         for c in self.cards:
             col.addWidget(c)
         col.addStretch(1)
@@ -367,6 +389,115 @@ class SettingsPage(QWidget):
         v.addLayout(r)
         return f
 
+    def _local_data(self):
+        f, v = self._card("Dados locais", "O que o PedalForge guarda neste computador, em %APPDATA%\\pedalforge. Imagens "
+                          "geradas, projetos e IRs nas suas pastas nunca são apagados por aqui.")
+        self.data_checks = {}
+        for key, title, note, on in LOCAL_DATA:
+            box = QVBoxLayout()
+            box.setSpacing(1)
+            c = QCheckBox(title.replace("&", "&&"))
+            c.setChecked(on)
+            c.toggled.connect(self._data_selection)
+            box.addWidget(c)
+            n = label(note, "warnText" if key in ("backups", "settings") else "faint", wrap=True)
+            n.setContentsMargins(26, 0, 0, 0)
+            box.addWidget(n)
+            v.addLayout(box)
+            self.data_checks[key] = c
+        r = QHBoxLayout()
+        self.clear_btn = QPushButton("Limpar selecionados...")
+        self.clear_btn.setObjectName("danger")
+        self.clear_btn.clicked.connect(self._clear_data)
+        r.addWidget(self.clear_btn)
+        b = QPushButton("Abrir a pasta")
+        b.clicked.connect(lambda: self._open_folder(settings.DIR))
+        r.addWidget(b)
+        self.data_total = label("", "muted")
+        r.addWidget(self.data_total)
+        r.addStretch(1)
+        v.addLayout(r)
+        return f
+
+    def _data_size(self, key):
+        """Bytes the item takes now (the patch names and settings are counted as their share of app.json)."""
+        if key == "patch_names":
+            return len(json.dumps(self.cfg.get("patch_names", {}), ensure_ascii=False).encode())
+        if key == "settings":
+            return sum(p.stat().st_size for p in (settings.FILE, settings.DIR / "loader.json") if p.exists())
+        folder = settings.DIR / LOCAL_DIRS[key]
+        return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) if folder.exists() else 0
+
+    def _refresh_local_data(self):
+        for key, title, _note, _on in LOCAL_DATA:
+            self.data_checks[key].setText(f"{title} · {human_size(self._data_size(key))}".replace("&", "&&"))
+        self._data_selection()
+
+    def _data_selection(self, *_):
+        keys = [k for k, c in self.data_checks.items() if c.isChecked()]
+        self.clear_btn.setEnabled(bool(keys))
+        self.data_total.setText(f"{human_size(sum(self._data_size(k) for k in keys))} selecionados" if keys else "")
+
+    def _clear_data(self):
+        keys = [k for k, c in self.data_checks.items() if c.isChecked()]
+        if not keys:
+            return
+        if self.win.firmware_page.flashing:
+            QMessageBox.warning(self, "PedalForge", "Espere a gravação na pedaleira terminar.")
+            return
+        titles = {k: t for k, t, _n, _o in LOCAL_DATA}
+        text = "Apagar do computador:\n\n" + "\n".join(f"•  {titles[k]}" for k in keys)
+        if "backups" in keys:
+            text += "\n\nOs backups de patches não podem ser recuperados depois."
+        if "settings" in keys:
+            text += "\n\nAs configurações voltam ao padrão e o PedalForge volta à tela de escolher a pedaleira."
+        box = QMessageBox(QMessageBox.Warning, "PedalForge", text, QMessageBox.Cancel, self)
+        go = box.addButton("Apagar", QMessageBox.DestructiveRole)
+        box.setDefaultButton(QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() is not go:
+            return
+        freed = sum(self._data_size(k) for k in keys)
+        errors = []
+        for k in keys:
+            try:
+                if k in LOCAL_DIRS:
+                    shutil.rmtree(settings.DIR / LOCAL_DIRS[k])
+                elif k == "patch_names":
+                    self.cfg["patch_names"] = {}
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                errors.append(f"{titles[k]}: {e}")
+        if "cab_fits" in keys:
+            self.win.firmware_page.fits.clear()
+        if "settings" in keys:
+            (settings.DIR / "loader.json").unlink(missing_ok=True)
+            settings.FILE.unlink(missing_ok=True)
+            self.cfg.clear()
+            self.cfg.update(settings.load())             # no app.json/loader.json left: the defaults
+        settings.save(self.cfg)
+        apply(self.cfg)
+        if "patch_names" in keys or "settings" in keys:
+            self.win.editor_page._fill_patches()
+        self._refresh_local_data()
+        if errors:
+            QMessageBox.warning(self, "PedalForge", "Algumas coisas não puderam ser apagadas (arquivo aberto em outro "
+                                "programa?):\n\n" + "\n".join(errors))
+        else:
+            QMessageBox.information(self, "PedalForge", f"Pronto: {human_size(freed)} liberados.")
+        if "settings" in keys:
+            self.win.show_start()
+        else:
+            self.refresh()
+
+    def _open_folder(self, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        if sys.platform == "win32":
+            os.startfile(folder)                            # noqa: S606
+        else:
+            subprocess.Popen(["xdg-open", str(folder)])
+
     # ------------------------------------------------------------ refresh
     def refresh(self):
         self.filling = True
@@ -389,6 +520,7 @@ class SettingsPage(QWidget):
         self._updater_note()
         self._refresh_updater()
         self._refresh_editshare()
+        self._refresh_local_data()
 
     def _fill_ports(self):
         self.port.clear()

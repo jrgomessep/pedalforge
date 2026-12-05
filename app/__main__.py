@@ -1,4 +1,5 @@
 """PedalForge app (PySide6): python -m app"""
+import multiprocessing
 import sys
 
 from PySide6.QtWidgets import QApplication
@@ -8,13 +9,17 @@ from .window import MainWindow
 
 
 def main():
+    multiprocessing.freeze_support()      # the CAB fit runs in worker processes (app/fitpool.py), also in the .exe
     app = QApplication(sys.argv)
     app.setApplicationName("PedalForge")
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
     win = MainWindow()
     win.show()
-    sys.exit(app.exec())
+    code = app.exec()
+    from . import fitpool
+    fitpool.shutdown()
+    sys.exit(code)
 
 
 if __name__ == "__main__":
