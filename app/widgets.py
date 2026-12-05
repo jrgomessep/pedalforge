@@ -1,9 +1,9 @@
-"""Small shared pieces: background detection and the PedalForge logo."""
+"""Small shared pieces: background detection, the PedalForge logo and a toggle switch."""
 import threading
 
-from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from . import device, theme
 
@@ -80,3 +80,64 @@ class Logo(QWidget):
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(amber, 1.6))
         p.drawPath(path)
+
+
+class Toggle(QAbstractButton):
+    """On/off switch with its text on the right (checkable: setChecked, toggled)."""
+    TW, TH = 34, 18
+
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self.setText(text)
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self._pos = 0.0
+        self._anim = QVariantAnimation(self, duration=120)
+        self._anim.valueChanged.connect(self._moved)
+        self.toggled.connect(self._slide)
+
+    def _moved(self, v):
+        self._pos = float(v)
+        self.update()
+
+    def _slide(self, on):
+        self._anim.stop()
+        self._anim.setStartValue(self._pos)
+        self._anim.setEndValue(1.0 if on else 0.0)
+        self._anim.start()
+
+    def setChecked(self, on):
+        super().setChecked(on)
+        self._anim.stop()
+        self._pos = 1.0 if on else 0.0
+        self.update()
+
+    def sizeHint(self):
+        fm = self.fontMetrics()
+        return QSize(self.TW + 10 + fm.horizontalAdvance(self.text()), max(self.TH, fm.height()) + 4)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        y = (self.height() - self.TH) / 2
+        track = QRectF(0.5, y + 0.5, self.TW - 1, self.TH - 1)
+        off, on = QColor(theme.PANEL2), QColor(theme.ACCENT)
+        t = self._pos
+        mix = QColor(int(off.red() + (on.red() - off.red()) * t), int(off.green() + (on.green() - off.green()) * t),
+                     int(off.blue() + (on.blue() - off.blue()) * t))
+        if not self.isEnabled():
+            mix.setAlpha(110)
+        p.setPen(QPen(QColor(theme.ACCENT if t > 0.5 else "#5b5f6a"), 1))
+        p.setBrush(mix)
+        p.drawRoundedRect(track, self.TH / 2, self.TH / 2)
+        d = self.TH - 6
+        x = 3 + (self.TW - 6 - d) * t
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.BG) if t > 0.5 else QColor(theme.TEXT2))
+        p.drawEllipse(QRectF(x, y + 3, d, d))
+        p.setPen(QColor(theme.TEXT if self.isEnabled() else theme.TEXT3))
+        p.drawText(QRectF(self.TW + 10, 0, self.width() - self.TW - 10, self.height()),
+                   Qt.AlignVCenter | Qt.AlignLeft, self.text())

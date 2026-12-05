@@ -8,12 +8,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QRegularExpression, QPoint, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRegularExpressionValidator
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyledItemDelegate,
                                QVBoxLayout, QWidget)
 
 from . import effects, patch, settings, theme
 from .board import Board
+from .widgets import Toggle
 from .patch import NAME_LEN, SLOTS
 
 N_PATCHES = 100
@@ -512,7 +513,7 @@ class EditorPage(QWidget):
         col.addWidget(self.patch_level)
         row.addLayout(col)
         row.addStretch(1)
-        self.auto_save = QCheckBox("Salvar automaticamente")
+        self.auto_save = Toggle("Salvar automaticamente")
         self.auto_save.setChecked(bool(self.win.cfg["auto_save"]))
         self.auto_save.setToolTip(
             "Ligado: ao trocar de patch (no app ou na chave da pedaleira) as mudanças do patch que você deixou "
