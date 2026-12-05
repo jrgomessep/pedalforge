@@ -172,6 +172,41 @@ touched. Checked on a G3: patch 97 written with another name, read back with `09
 with the original `08` answer and read back identical byte for byte. Swapping two patches this
 way (read both, write each to the other's number, read back) takes about 0.1 s.
 
+### 2.11 Slot 6: patch settings, tempo, signal path - from the firmware (2.10); tempo and auto save checked on a G3 (2026-12-05)
+
+`31 06 <param> <lo> <hi>` (2.3) writes through a table of 11 entries in the firmware
+(`0xC00BD110`, filled by `.cinit`); each entry is a setting with its own min/max, and the value
+is clamped to them. An empty entry ignores the message.
+
+| `param` | Setting | Range |
+|---|---|---|
+| 0, 1 | (none) | |
+| 2 | patch LEVEL | 0..120 |
+| 3 | expression pedal destination (PDL DST) | 0..144 |
+| 4 | pedal MIN | |
+| 5 | pedal MAX | |
+| 6 | footswitch destination (SW DST) | 0..8 |
+| 7 | footswitch function (Func) | 0..3 |
+| 8 | TEMPO (global, 2.6) | 40..250 |
+| 9 | SIGNAL PATH (global) | 0..1 |
+| 10 | (none) | |
+
+**Auto save cannot be set over MIDI.** The pedal *reports* a change of its global AUTO SAVE
+setting made on the pedal as `31 06 0A <0|1> 00` (the same notifier sends `31 06 08` for the
+tempo and `31 06 09` for the signal path), but entry 10 of the table is empty, so sending it
+does nothing: checked on a G3, `31 06 0A 00` sent, a knob changed and another patch selected,
+and the edit was still stored. No other SysEx command touches the setting (commands the 2.10
+firmware accepts: `01`, `04`-`07`, `08`, `09`, `0E`, `16`, `28`, `29`, `2B`, `31`, `32`, `33`,
+`50`, `51`; `16` answers a status bit field, `33` the current patch). There is no way to read it
+either, except by catching that report when the user changes it.
+
+What auto save does (seen in the Program Change handler, `0xC000FE54`, and checked on a G3):
+when a Program Change arrives (from the controller or a footswitch) and the patch being edited
+was changed, the pedal stores it before loading the next one if AUTO SAVE is on. This also
+applies to a patch sent with `28` (2.5) or edited with `31`. A controller that wants to leave a
+patch without keeping its edits, with auto save on, has to put the stored contents back first
+(read with `09`, 2.9, send with `28`) and only then send the Program Change (not tested yet).
+
 ## 3. What the pedal sends by itself
 
 | Message | When | Status |
