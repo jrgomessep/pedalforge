@@ -14,8 +14,8 @@ same pedal. The launcher:
   3. builds a temporary copy of the updater with that firmware in the "BIN" resource
      (in place if it fits; otherwise appended to the end of the .rsrc section, which
      is the last one in the exe) and recomputes the PE checksum;
-  4. opens that copy. The transfer is still done by Zoom's code
-     (the pedal requests the chunks; the updater sends them with CRC32 computed on the fly).
+  4. writes the firmware to the pedal over USB with zoom_usb.py (the same SysEx protocol as
+     Zoom's updater, without opening it). With --official it opens that copy of Zoom's updater.
 
 No dependencies beyond the Python standard library (tkinter for the window).
 
@@ -24,6 +24,7 @@ Usage:
     python update.py firmware.bin --updater "<official updater.exe>"
     python update.py firmware.bin --updater ... --build-only output.exe  # build only, don't open
     python update.py firmware.bin --updater ... --no-margin            # up to the presets (NOT recommended)
+    python update.py firmware.bin --updater ... --official             # opens Zoom's updater instead
 The updater can also come from the PEDALFORGE_UPDATER variable (or the older STOMPSMITH_UPDATER / G3_UPDATER).
 The G5 shows up as "ZOOM G3 Series" in the updater: never send a G3 image to a G5 or the reverse.
 """
@@ -304,6 +305,9 @@ def main():
         i = args.index("--updater")
         updater = args[i + 1]
         del args[i:i + 2]
+    official = "--official" in args
+    if official:
+        args.remove("--official")
     no_margin = "--no-margin" in args
     if no_margin:
         args.remove("--no-margin")
@@ -343,14 +347,44 @@ def main():
         build_only.write_bytes(exe)
         print(text, t("\nupdater montado em {p}", p=build_only))
         return
-    instr = pedal.instructions()
+    if official:
+        instr = pedal.instructions()
+        if gui:
+            if not messagebox.askokcancel(t("{pedal} - confirmar firmware", pedal=pedal.name),
+                                          text + instr + t("\n\nAbrir o updater agora?")):
+                return
+        else:
+            print(text + instr)
+        open_updater(firmware, exe, pedal)
+        return
+    write_usb(firmware, pedal, text, gui)
+
+
+def write_usb(firmware, pedal, text, gui):
+    """Writes over USB (zoom_usb.py) after a confirmation; progress on the console."""
+    import zoom_usb
+    steps = "\n\n" + pedal.update_mode_steps()
     if gui:
+        from tkinter import messagebox
         if not messagebox.askokcancel(t("{pedal} - confirmar firmware", pedal=pedal.name),
-                                      text + instr + t("\n\nAbrir o updater agora?")):
+                                      text + steps + t("\n\nGravar agora pela USB?")):
             return
     else:
-        print(text + instr)
-    open_updater(firmware, exe, pedal)
+        print(text + steps)
+        input(t("Enter para gravar (Ctrl+C cancela) "))
+
+    def bar(done, total):
+        print(f"\r{done}/{total}", end="", flush=True)
+    try:
+        zoom_usb.write(firmware, pedal, progress=bar, log=lambda s: print("\n" + s))
+    except zoom_usb.FlashError as e:
+        if gui:
+            messagebox.showerror(t("Firmware recusado"), str(e))
+        sys.exit(f"\n{e}")
+    print()
+    if gui:
+        messagebox.showinfo(pedal.name, t("Gravação concluída! Quando o display mostrar \"Complete!\", "
+                                          "desligue a pedaleira e ligue de novo."))
 
 
 if __name__ == "__main__":

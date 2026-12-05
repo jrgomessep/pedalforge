@@ -50,6 +50,9 @@ EN = {
     "Claro": "Light",
     "Escuro": "Dark",
     "✗ não confere": "✗ does not match",
+    "✗ arquivo não encontrado": "✗ file not found",
+    "O updater salvo não existe mais: {p}\nUse \"Procurar...\" para indicar onde ele está agora.":
+        "The saved updater no longer exists: {p}\nUse \"Browse...\" to point to where it is now.",
     "✓ {pedal} original conferido": "✓ original {pedal} verified",
     ("Atenção: esta versão do CabIR para a {pedal} (montada pelo loader, até {n} IRs) ainda não foi gravada num "
      "pedal real. Antes de gravar, faça o backup da flash e tenha à mão uma imagem que já funcionou ou o updater "
@@ -254,8 +257,8 @@ EN = {
     "Primeiro é preciso gerar o .bin com as escolhas atuais. Gerar agora?":
         "The .bin must be built with the current choices first. Build it now?",
     "Firmware recusado:\n{error}": "Firmware rejected:\n{error}",
-    "\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num pedal real. Tenha o backup da flash antes de continuar.":
-        "\n\nWARNING: this CabIR version has not been tested on a real pedal yet. Have the flash backup before going on.",
+    "ATENÇÃO: esta versão do CabIR ainda não foi testada num pedal real. Tenha o backup da flash antes de continuar.":
+        "WARNING: this CabIR version has not been tested on a real pedal yet. Have the flash backup before going on.",
     # --- pedals.Pedal.instructions (update mode)
     ("\n\nNa G3: POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB até aparecer "
      "'Ready for version update!'. Confira que a pedaleira conectada é a G3. Depois clique em Execute "
@@ -269,11 +272,74 @@ EN = {
     ("\n\nOn the G5: with POWER OFF and USB connected, hold foot switches 1 and 2 and turn the POWER on "
      "until 'Ready for version update!' appears. The updater shows 'ZOOM G3 Series' for the G5 too: make "
      "sure the connected pedal is the G5. Then click Execute in the updater that will open."),
-    " - enviar": " - send",
     "\n\nAbrir o updater agora?": "\n\nOpen the updater now?",
-    "updater aberto: {p}": "updater opened: {p}",
     "Há alterações que não foram salvas nem geradas. Sair mesmo assim?":
         "There are changes that were neither saved nor built. Quit anyway?",
+    # --- FlashDialog / zoom_usb (writing over USB without Zoom's updater)
+    "Espere a gravação na pedaleira terminar.": "Wait for the write to the pedal to finish.",
+    "Gravar na {pedal}": "Write to the {pedal}",
+    "1. Coloque a pedaleira no modo de atualização": "1. Put the pedal in update mode",
+    "2. Clique em Gravar": "2. Click Write",
+    ("Não desconecte o USB durante a gravação. Se algo der errado, a pedaleira continua entrando no modo de "
+     "atualização e é só gravar de novo."):
+        ("Don't unplug USB while writing. If something goes wrong, the pedal still enters update mode and you "
+         "just write again."),
+    "Pronto para gravar.": "Ready to write.",
+    "\n\nGravar agora pela USB?": "\n\nWrite it now over USB?",
+    "Enter para gravar (Ctrl+C cancela) ": "Enter to write (Ctrl+C cancels) ",
+    "Cancelar": "Cancel",
+    "Gravar": "Write",
+    "Tentar de novo": "Try again",
+    "gravando na {pedal} pela USB...": "writing to the {pedal} over USB...",
+    "gravando: {done} de {total} blocos ({pct}%)": "writing: {done} of {total} blocks ({pct}%)",
+    "gravado na {pedal}.": "written to the {pedal}.",
+    "Gravação concluída!": "Write complete!",
+    "Gravação concluída! Quando o display mostrar \"Complete!\", desligue a pedaleira e ligue de novo.":
+        "Write complete! When the display shows \"Complete!\", turn the pedal off and on again.",
+    "Nada foi gravado": "Nothing was written",
+    "{error}\n\nA pedaleira continua no modo de atualização: confira o cabo USB e clique em 'Tentar de novo'.":
+        "{error}\n\nThe pedal stays in update mode: check the USB cable and click 'Try again'.",
+    "Parar a gravação no meio? A pedaleira fica no modo de atualização até ser gravada de novo.":
+        "Stop the write halfway? The pedal stays in update mode until it is written again.",
+    "cancelando...": "cancelling...",
+    ("Com a fonte ligada, o POWER em OFF e o USB conectado, segure os pedais 1 e 2 e ligue o POWER. "
+     "O display mostra 'Ready for version update!'."):
+        ("With the AC adapter plugged in, POWER OFF and USB connected, hold foot switches 1 and 2 and turn the "
+         "POWER on. The display shows 'Ready for version update!'."),
+    ("Com o POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB. "
+     "O display mostra 'Ready for version update!'."):
+        ("With POWER OFF, hold both PATCH SELECT buttons (▼ and ▲) and plug in USB. "
+         "The display shows 'Ready for version update!'."),
+    "a pedaleira não apareceu na USB (nenhuma porta MIDI \"{name}\"). Portas: {ports}":
+        "the pedal did not show up on USB (no MIDI port \"{name}\"). Ports: {ports}",
+    "não abriu a saída MIDI (o Edit&Share ou o updater da Zoom estão abertos?)":
+        "could not open the MIDI output (is Edit&Share or Zoom's updater open?)",
+    "não abriu a entrada MIDI (o Edit&Share ou o updater da Zoom estão abertos?)":
+        "could not open the MIDI input (is Edit&Share or Zoom's updater open?)",
+    "falha ao enviar pela USB (cabo desconectado?)": "sending over USB failed (cable unplugged?)",
+    "a USB não aceitou a mensagem (cabo desconectado?)": "USB did not take the message (cable unplugged?)",
+    "a pedaleira não respondeu ({what})": "the pedal did not answer ({what})",
+    "gravação cancelada": "write cancelled",
+    "identificação": "identification",
+    " (é uma {other})": " (it is a {other})",
+    "a pedaleira conectada não é uma {pedal}: modelo {model}{hint}. Nada foi gravado.":
+        "the connected pedal is not a {pedal}: model {model}{hint}. Nothing was written.",
+    "procurando a pedaleira...": "looking for the pedal...",
+    "{pedal} encontrada (modelo 0x{model:02X}).": "{pedal} found (model 0x{model:02X}).",
+    "apagando a flash...": "erasing the flash...",
+    "a pedaleira não está no modo de atualização. Nada foi gravado.":
+        "the pedal is not in update mode. Nothing was written.",
+    "a pedaleira recusou o início (status {status}). Nada foi gravado.":
+        "the pedal refused to start (status {status}). Nothing was written.",
+    "gravando {n} blocos de 4 KB...": "writing {n} blocks of 4 KB...",
+    "bloco {k}": "block {k}",
+    "bloco {k}: a pedaleira pediu de novo (status {status})":
+        "block {k}: the pedal asked for it again (status {status})",
+    "erro de transferência no bloco {k} de {n}": "transfer error at block {k} of {n}",
+    "fim": "end",
+    "a pedaleira não confirmou o fim da gravação (status {status})":
+        "the pedal did not confirm the end of the write (status {status})",
+    "gravação concluída.": "write complete.",
     # --- update.summary (send confirmation)
     "Pedaleira: Zoom {pedal}": "Pedal: Zoom {pedal}",
     "Firmware: {p}": "Firmware: {p}",
@@ -378,7 +444,7 @@ def verify(files):
 if __name__ == "__main__":
     from pathlib import Path
     here = Path(__file__).resolve().parent
-    errors, leftover = verify([here / f for f in ("loader.py", "core.py", "update.py", "pedals.py")])
+    errors, leftover = verify([here / f for f in ("loader.py", "core.py", "update.py", "pedals.py", "zoom_usb.py")])
     print("\n".join(errors) or "ok: every text has a translation")
     if leftover:
         print("unused entries:", leftover)

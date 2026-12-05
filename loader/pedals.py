@@ -46,6 +46,14 @@ class Pedal:
     def title_text(self):
         return f"{self.name} ({self.firmware})"
 
+    def update_mode_steps(self):
+        """How to put the pedal in update mode (the loader writes it over USB itself)."""
+        if self.id == "g5":
+            return t("Com a fonte ligada, o POWER em OFF e o USB conectado, segure os pedais 1 e 2 e ligue o POWER. "
+                     "O display mostra 'Ready for version update!'.")
+        return t("Com o POWER em OFF, segure os dois PATCH SELECT (▼ e ▲) e conecte o USB. "
+                 "O display mostra 'Ready for version update!'.")
+
     def instructions(self):
         """How to put the pedal in update mode (shown before opening the updater)."""
         if self.id == "g5":

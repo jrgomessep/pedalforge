@@ -218,6 +218,7 @@ class Loader(tk.Tk):
         self.fits = {}                   # n_cab -> fit_cab() result
         self.msg_queue = queue.Queue()
         self.occupied = False
+        self.flashing = False               # FlashDialog is writing to the pedal
         self.dirty = False
         self.last_bin = None
         self.sel_ir = None
@@ -237,6 +238,10 @@ class Loader(tk.Tk):
             up = self.cfg.get("updater")
             if up and Path(up).exists():
                 self._load_updater(up, quiet=True)
+            elif up:                                 # moved or deleted: say so, or the buttons stay off with no reason
+                self.lbl_updater.configure(text=t("✗ arquivo não encontrado"), style="Error.TLabel")
+                self.log_write(t("O updater salvo não existe mais: {p}\nUse \"Procurar...\" para indicar onde ele está agora.",
+                                 p=up))
             if initial_project:
                 self._open_project(initial_project)
         self._refresh_all()
@@ -1279,28 +1284,140 @@ class Loader(tk.Tk):
                 return
             self._generate(after=self._send)
             return
+        if self.occupied:
+            messagebox.showinfo(TITLE_TEXT, t("Espere a tarefa atual terminar."))
+            return
         import update as upd
         try:
-            firmware, secs, exe, mode, pedal = upd.prepare(self.last_bin, self.fw.path)
+            firmware, secs, _exe, _mode, pedal = upd.prepare(self.last_bin, self.fw.path)
         except Exception as e:                                   # noqa: BLE001
             messagebox.showerror(TITLE_TEXT, t("Firmware recusado:\n{error}", error=e))
             return
         text = upd.summary(Path(self.last_bin), firmware, secs, pedal)
         warning = "" if self.model.tested else t(
-            "\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num pedal real. "
+            "ATENÇÃO: esta versão do CabIR ainda não foi testada num pedal real. "
             "Tenha o backup da flash antes de continuar.")
-        if not messagebox.askokcancel(TITLE_TEXT + t(" - enviar"),
-                                      text + warning + pedal.instructions() + t("\n\nAbrir o updater agora?"),
-                                      icon="warning"):
-            return
-        dest = upd.open_updater(firmware, exe, pedal)
-        self.log_write(t("updater aberto: {p}", p=dest))
+        FlashDialog(self, firmware, pedal, text, warning)
 
     def _close(self):
+        if self.flashing:
+            messagebox.showwarning(TITLE_TEXT, t("Espere a gravação na pedaleira terminar."))
+            return
         if self.dirty and (self.project.irs or self.project.cabs) and not messagebox.askyesno(
                 TITLE_TEXT, t("Há alterações que não foram salvas nem geradas. Sair mesmo assim?")):
             return
         self.destroy()
+
+
+class FlashDialog(tk.Toplevel):
+    """Writes the image to the pedal over USB (zoom_usb.py): instructions, then a progress bar."""
+
+    def __init__(self, app, firmware, pedal, summary, warning):
+        super().__init__(app)
+        self.app, self.firmware, self.pedal = app, firmware, pedal
+        self.cancel_flag = threading.Event()
+        self.running = False
+        self.title(t("Gravar na {pedal}", pedal=pedal.name))
+        self.transient(app)
+        self.resizable(False, False)
+        if COLOR["bg_color"]:
+            self.configure(background=COLOR["bg_color"])
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        f = ttk.Frame(self, padding=16)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text=t("1. Coloque a pedaleira no modo de atualização"), style="Titulo.TLabel").pack(anchor="w")
+        ttk.Label(f, text=pedal.update_mode_steps(), wraplength=520, justify="left").pack(anchor="w", pady=(2, 10))
+        ttk.Label(f, text=t("2. Clique em Gravar"), style="Titulo.TLabel").pack(anchor="w")
+        ttk.Label(f, text=t("Não desconecte o USB durante a gravação. Se algo der errado, a pedaleira continua "
+                            "entrando no modo de atualização e é só gravar de novo."),
+                  wraplength=520, justify="left").pack(anchor="w", pady=(2, 10))
+        if warning:
+            ttk.Label(f, text=warning, style="Aviso.TLabel", wraplength=500).pack(fill="x", pady=(0, 10))
+        details = ttk.Label(f, text=summary, foreground=COLOR["text2"], wraplength=520, justify="left",
+                            font=("Segoe UI", 8))
+        details.pack(anchor="w", pady=(0, 10))
+        self.bar = ttk.Progressbar(f, mode="determinate", length=520, maximum=1)
+        self.bar.pack(fill="x")
+        self.lbl = ttk.Label(f, text=t("Pronto para gravar."))
+        self.lbl.pack(anchor="w", pady=(4, 10))
+        row = ttk.Frame(f)
+        row.pack(fill="x")
+        self.btn_cancel = ttk.Button(row, text=t("Cancelar"), command=self._cancel)
+        self.btn_cancel.pack(side="right")
+        self.btn_go = ttk.Button(row, text=t("Gravar"), command=self._start)
+        self.btn_go.pack(side="right", padx=6)
+        self.grab_set()
+        self.btn_go.focus_set()
+
+    def _post(self, fn):
+        self.app.msg_queue.put(("end", fn))
+
+    def _start(self):
+        import zoom_usb
+        self.running = True
+        self.app.occupied = self.app.flashing = True
+        self.btn_go.configure(state="disabled")
+        self.bar.configure(value=0)
+        self.lbl.configure(text=t("procurando a pedaleira..."))
+        self.app.log_write(t("gravando na {pedal} pela USB...", pedal=self.pedal.name))
+
+        def progress(done, total):
+            self._post(lambda: (self.bar.configure(maximum=total, value=done),
+                                self.lbl.configure(text=t("gravando: {done} de {total} blocos ({pct}%)", done=done,
+                                                          total=total, pct=100 * done // total))))
+
+        def log(text):
+            self.app._log_thread(text)
+            self._post(lambda: self.lbl.configure(text=text))
+
+        def run():
+            try:
+                zoom_usb.write(self.firmware, self.pedal, progress=progress, log=log,
+                               cancelled=self.cancel_flag.is_set)
+                e = None
+            except Exception as ex:                              # noqa: BLE001
+                e = ex
+            self._post(lambda: self._end(e))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _end(self, e):
+        import zoom_usb
+        self.running = False
+        self.app.occupied = self.app.flashing = False
+        self.app._update_buttons()
+        if e is None:
+            self.app.log_write(t("gravado na {pedal}.", pedal=self.pedal.name))
+            self.lbl.configure(text=t("Gravação concluída!"))
+            messagebox.showinfo(TITLE_TEXT, t("Gravação concluída! Quando o display mostrar \"Complete!\", "
+                                              "desligue a pedaleira e ligue de novo."), parent=self)
+            self.destroy()
+            return
+        nothing = isinstance(e, zoom_usb.FlashError) and t("Nada foi gravado") in str(e)
+        self.app.log_write(t("ERRO: {error}", error=e))
+        self.lbl.configure(text=str(e))
+        self.btn_go.configure(state="normal", text=t("Tentar de novo"))
+        if isinstance(e, zoom_usb.Cancelled):
+            return
+        messagebox.showerror(TITLE_TEXT, str(e) if nothing else t(
+            "{error}\n\nA pedaleira continua no modo de atualização: confira o cabo USB e clique em "
+            "'Tentar de novo'.", error=e), parent=self)
+
+    def _cancel(self):
+        if not self.running:
+            self.destroy()
+            return
+        if self.cancel_flag.is_set():
+            return
+        if messagebox.askyesno(TITLE_TEXT, t("Parar a gravação no meio? A pedaleira fica no modo de atualização "
+                                             "até ser gravada de novo."), icon="warning", parent=self):
+            self.cancel_flag.set()
+            self.lbl.configure(text=t("cancelando..."))
+
+    def destroy(self):
+        if self.running:
+            return
+        self.cancel_flag.clear()
+        super().destroy()
 
 
 def main():

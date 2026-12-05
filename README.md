@@ -43,11 +43,11 @@ You need a Windows PC, a USB cable for the pedal, and some cabinet IRs in `.wav`
    The meter shows how much space is left: the G3 takes 4 IRs of 1024 taps (+1 of 512), the G5 takes 14.
 5. Optional, **IR in place of a CAB** tab: replaces one of the amps' 22 cabinets with an approximation of an IR.
 6. **Build .bin**: the first time, choose a folder outside the project for the output files.
-7. **Send to the pedal**: put the pedal in update mode and click **Execute** in Zoom's updater that opens:
+7. **Send to the pedal**: put the pedal in update mode and click **Write**. The loader writes over USB by itself (Zoom's updater does not open) and shows the progress:
    - G3: with the power off, hold both PATCH SELECT (▼ ▲) and plug in the USB cable;
    - G5: with the power off and USB connected, hold foot switches **1 and 2** and turn the power on.
 
-   Zoom's updater shows the G5 as "ZOOM G3 Series", so check which pedal is connected before clicking Execute.
+   The loader asks the pedal which model it is and writes nothing if it is not the pedal the image was built for.
 8. On the pedal, the **CabIR** effect takes Bomber's place. The **IR** knob picks the IR, and the other knobs are HPF, LPF and Level.
 
 To go back to the original firmware, run Zoom's official updater with the pedal in update mode (if that fails, see [`recovery/`](recovery/README.md)). **Save project** keeps the IR list for next time. More details in [`loader/`](loader/README.md).
@@ -118,11 +118,11 @@ Você precisa de um PC com Windows, um cabo USB para a pedaleira e alguns IRs de
    O medidor mostra quanto espaço sobra: a G3 cabe 4 IRs de 1024 pontos (+1 de 512) e a G5 cabe 14.
 5. Opcional, aba **IR no lugar de um CAB**: troca um dos 22 gabinetes dos amps por uma aproximação de um IR.
 6. **Gerar .bin**: na primeira vez, escolha uma pasta fora do projeto para os arquivos gerados.
-7. **Enviar para a pedaleira**: coloque a pedaleira em modo de atualização e clique em **Execute** no updater da Zoom que abrir:
+7. **Enviar para a pedaleira**: coloque a pedaleira em modo de atualização e clique em **Gravar**. O próprio loader grava pela USB (o updater da Zoom não abre) e mostra o progresso:
    - G3: com ela desligada, segure os dois PATCH SELECT (▼ ▲) e ligue o cabo USB;
    - G5: com ela desligada e o USB conectado, segure os footswitches **1 e 2** e ligue.
 
-   O updater da Zoom mostra a G5 como "ZOOM G3 Series", então confira qual pedaleira está conectada antes de clicar em Execute.
+   O loader pergunta à pedaleira qual é o modelo e não grava nada se não for a pedaleira para a qual a imagem foi feita.
 8. Na pedaleira, o efeito **CabIR** fica no lugar do Bomber. O knob **IR** escolhe o IR, e os outros knobs são HPF, LPF e Level.
 
 Para voltar ao firmware original, rode o updater oficial da Zoom com a pedaleira em modo de atualização (se não der certo, veja [`recovery/`](recovery/README.pt-BR.md)). **Salvar projeto** guarda a lista de IRs para a próxima vez. Mais detalhes em [`loader/`](loader/README.pt-BR.md).

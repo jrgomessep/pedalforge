@@ -75,7 +75,7 @@ With the same 5 IRs as the flashed version, these steps reproduced the image byt
 
 0. Have a flash backup ([`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.md)).
 1. Pedal with POWER OFF. Hold both PATCH SELECT buttons (▼ and ▲) and plug in USB. The display shows "Ready for version update!".
-2. Run `Update Zoom.bat` in the project root (or `python ../loader/update.py output_f14/bin_resource_mod.bin --updater "<updater.exe>"`). The script validates the image and opens the Zoom updater with it.
+2. Run `Update Zoom.bat` in the project root (or `python ../loader/update.py output_f14/bin_resource_mod.bin --updater "<updater.exe>"`). The script validates the image and writes it over USB (`--official` opens the Zoom updater instead).
 
 The image must end at `0xF3000`, and `g3_rebuild_image.py --new-section` already zero-pads up to there. An image ending at `0xF2108` hung the bootloader at "Now Writing".
 

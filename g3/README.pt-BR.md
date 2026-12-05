@@ -75,7 +75,7 @@ Com os mesmos 5 IRs da versão gravada, esses passos reproduziam a imagem byte a
 
 0. Tenha um backup da flash ([`docs/hardware/backup-flash.md`](docs/hardware/backup-flash.pt-BR.md)).
 1. Pedal com POWER em OFF. Segure os dois PATCH SELECT (▼ e ▲) e conecte o USB. O display mostra "Ready for version update!".
-2. Rode `Update Zoom.bat`, na raiz do projeto (ou `python ../loader/update.py output_f14/bin_resource_mod.bin --updater "<updater.exe>"`). O script valida a imagem e abre o updater da Zoom com ela.
+2. Rode `Update Zoom.bat`, na raiz do projeto (ou `python ../loader/update.py output_f14/bin_resource_mod.bin --updater "<updater.exe>"`). O script valida a imagem e grava pela USB (`--official` abre o updater da Zoom no lugar).
 
 A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --new-section` já completa com zeros até lá. Um fim em `0xF2108` travou o carregador em "Now Writing".
 
