@@ -93,6 +93,10 @@ QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QFrame#side {{ background: #141519; border-right: 1px solid {BORDER}; }}
 QLabel#caps {{ font-size: 8.5pt; color: {TEXT2}; letter-spacing: 1px; }}
+QMenu {{ background: {PANEL2}; border: 1px solid {BORDER2}; border-radius: 8px; padding: 4px; color: {TEXT}; }}
+QMenu::item {{ padding: 6px 18px 6px 12px; border-radius: 5px; }}
+QMenu::item:selected {{ background: {ACCENT_BG}; color: #ffe0a8; }}
+QMenu::item:disabled {{ color: {TEXT3}; }}
 QListWidget#patchList {{ background: transparent; border: none; padding: 0; outline: none; }}
 QListWidget#patchList::item {{ padding: 7px 8px; border-radius: 7px; }}
 QListWidget#patchList::item:selected {{ background: #262830; color: #ffffff; }}

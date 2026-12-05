@@ -6,10 +6,10 @@ import time
 import unicodedata
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QRegularExpression, QPoint, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRegularExpressionValidator
+from PySide6.QtCore import QEasingCurve, QRegularExpression, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyledItemDelegate,
+                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyledItemDelegate, QStyleOptionViewItem,
                                QVBoxLayout, QWidget)
 
 from . import effects, patch, settings, theme
@@ -96,18 +96,30 @@ def step_of(mx):
     return 1 if mx <= 150 else max(1, round(mx / 100))
 
 
+GAP_ROLE = Qt.UserRole + 3          # (pixels, "top"|"bottom"): space opened for a move
+TARGET_ROLE = Qt.UserRole + 2       # ("swap"|"copy", number of the dragged patch): outline + what happens
+
+
 class PatchList(QListWidget):
-    """Patch list where a patch dragged onto another swaps places with it (swap_requested)."""
+    """Patch list with three drops: between two patches, the patch moves there and the others shift
+    (move_requested(a, to)); on a patch, the two swap places (swap_requested); with Ctrl held, the
+    patch under the drop becomes a copy (copy_requested)."""
     swap_requested = Signal(int, int)
+    move_requested = Signal(int, int)               # patch, the number it gets
+    copy_requested = Signal(int, int)               # from, onto
+    menu_requested = Signal(int, QPoint)            # right click: patch, global position
+    clip_action = Signal(int, str)                  # keyboard on the selected patch: "copy" | "paste" | "delete"
 
     def __init__(self):
         super().__init__()
         self.press = None
         self.floating = None
-        self.target = None
+        self.drop = None                            # ("move", to, gap row, side) | ("swap"|"copy", row)
+        self.anims = {}
         self.drag_enabled = False
         self.setMouseTracking(True)
 
+    # ---------------------------------------------------------------- dragging
     def mousePressEvent(self, e):
         super().mousePressEvent(e)
         it = self.itemAt(e.position().toPoint())
@@ -128,22 +140,130 @@ class PatchList(QListWidget):
                 lab.setGraphicsEffect(shadow)
                 lab.show()
                 self.floating = (lab, it, start.y() - self.visualItemRect(it).top())
-                self.setCursor(Qt.ClosedHandCursor)
+                self.row_h = self.visualItemRect(it).height()
+                self.setFocus()
             if self.floating:
-                lab, it, dy = self.floating
-                lab.move(6, pos.y() - dy)
-                t = self.itemAt(QPoint(20, pos.y()))
-                t = None if t is it else t
-                if t is not self.target:
-                    if self.target is not None:
-                        self.target.setData(Qt.UserRole + 2, False)
-                    self.target = t
-                    if t is not None:
-                        t.setData(Qt.UserRole + 2, True)
-                    self.viewport().update()
+                self.last_y = pos.y()
+                self._track(pos.y(), e.modifiers())
                 self._autoscroll(pos.y())
                 return
         super().mouseMoveEvent(e)
+
+    def keyPressEvent(self, e):                     # Ctrl pressed or let go without moving the mouse
+        if self.floating and e.key() == Qt.Key_Control:      # (the press itself may not carry the flag)
+            self._track(self.last_y, e.modifiers() | Qt.ControlModifier)
+            return
+        it = self.currentItem()
+        if it is not None and not self.floating:
+            if e.modifiers() & Qt.ControlModifier and e.key() in (Qt.Key_C, Qt.Key_V):
+                self.clip_action.emit(it.data(Qt.UserRole), "copy" if e.key() == Qt.Key_C else "paste")
+                return
+            if e.key() == Qt.Key_Delete:
+                self.clip_action.emit(it.data(Qt.UserRole), "delete")
+                return
+        super().keyPressEvent(e)
+
+    def contextMenuEvent(self, e):
+        it = self.itemAt(e.pos())
+        if it is not None and not self.floating:
+            self.menu_requested.emit(it.data(Qt.UserRole), e.globalPos())
+
+    def keyReleaseEvent(self, e):
+        if self.floating and e.key() == Qt.Key_Control:
+            self._track(self.last_y, e.modifiers() & ~Qt.ControlModifier)
+            return
+        super().keyReleaseEvent(e)
+
+    def _zone(self, y, ctrl):
+        lab, it, dy = self.floating
+        a = self.row(it)
+        t = self.itemAt(QPoint(20, y))
+        if t is None:
+            last = self.item(self.count() - 1)
+            if last is not None and y > self.visualItemRect(last).bottom() and not ctrl:
+                to = self.count() - 1
+                return ("move", to, self.count() - 1, "bottom") if to != a else None
+            return None
+        r = self.row(t)
+        if ctrl:
+            return ("copy", r) if r != a else None
+        rect = self.visualItemRect(t)
+        g, side = t.data(GAP_ROLE) or (0, "top")
+        top = rect.top() + (g if side == "top" else 0)
+        rel = (y - top) / max(1, rect.height() - g)
+        if 0.28 <= rel <= 0.72:
+            return ("swap", r) if r != a else None
+        k = r if rel < 0.28 else r + 1               # the line goes above row k
+        to = k - 1 if k > a else k
+        if to == a:
+            return None
+        if k < self.count():
+            return ("move", to, k, "top")
+        return ("move", to, self.count() - 1, "bottom")
+
+    def _track(self, y, mods):
+        lab, it, dy = self.floating
+        self.cursor_y = y
+        ctrl = bool(mods & Qt.ControlModifier)
+        drop = self._zone(y, ctrl)
+        copying = bool(drop and drop[0] == "copy")
+        self.setCursor(Qt.DragCopyCursor if copying else Qt.ClosedHandCursor)
+        if drop == self.drop:
+            self._place()
+            return
+        old, self.drop = self.drop, drop
+        if old and old[0] in ("swap", "copy") and self.item(old[1]):
+            self.item(old[1]).setData(TARGET_ROLE, None)
+        if old and old[0] == "move" and (not drop or drop[0] != "move" or drop[2:] != old[2:]):
+            self._gap(old[2], old[3], 0)
+        if drop and drop[0] in ("swap", "copy"):
+            self.item(drop[1]).setData(TARGET_ROLE, (drop[0], it.text().split()[0]))
+        if drop and drop[0] == "move" and (not old or old[0] != "move" or old[2:] != drop[2:]):
+            self._gap(drop[2], drop[3], self.row_h)
+        self._place()
+        self.viewport().update()
+
+    def _place(self):
+        """The dragged patch: in the space opened for a move, hidden over a swap/copy target (the target
+        says what happens), else under the cursor."""
+        if not self.floating:
+            return
+        lab, it, dy = self.floating
+        drop = self.drop
+        if drop and drop[0] in ("swap", "copy"):
+            lab.hide()
+            return
+        lab.show()
+        if drop and drop[0] == "move" and self.item(drop[2]) is not None:
+            rect = self.visualItemRect(self.item(drop[2]))
+            g = (self.item(drop[2]).data(GAP_ROLE) or (0,))[0]
+            top = rect.top() if drop[3] == "top" else rect.bottom() + 1 - g
+            lab.move(6, int(top + (g - lab.height()) / 2))
+        else:
+            lab.move(6, self.cursor_y - dy)
+    def _gap(self, row, side, end):
+        """Opens (end=GAP) or closes (0) the space above/below row, animated."""
+        it = self.item(row)
+        if it is None:
+            return
+        if row in self.anims:
+            self.anims.pop(row).stop()
+        base = self.row_h
+        anim = QVariantAnimation(self)
+        anim.setDuration(140)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        anim.setStartValue((it.data(GAP_ROLE) or (0,))[0])
+        anim.setEndValue(end)
+
+        def step(v, it=it, base=base, side=side):
+            it.setData(GAP_ROLE, (int(v), side) if v else None)
+            it.setSizeHint(QSize(self.viewport().width(), base + int(v)) if v else QSize())
+            self.doItemsLayout()                    # a size hint change alone does not relayout the list
+            self._place()
+        anim.valueChanged.connect(step)
+        anim.finished.connect(lambda: self.anims.pop(row, None))
+        self.anims[row] = anim
+        anim.start()
 
     def _autoscroll(self, y):
         bar = self.verticalScrollBar()
@@ -158,45 +278,77 @@ class PatchList(QListWidget):
             self.floating = None
             lab.deleteLater()
             self.unsetCursor()
-            t, self.target = self.target, None
-            if t is not None:
-                t.setData(Qt.UserRole + 2, False)
-                self.swap_requested.emit(it.data(Qt.UserRole), t.data(Qt.UserRole))
+            drop, self.drop = self.drop, None
+            a = self.row(it)
+            if drop and drop[0] == "move":
+                self._gap(drop[2], drop[3], 0)
+                self.move_requested.emit(a, drop[1])
+            elif drop:
+                self.item(drop[1]).setData(TARGET_ROLE, None)
+                (self.swap_requested if drop[0] == "swap" else self.copy_requested).emit(a, drop[1])
             self.press = None
             self.viewport().update()
             return
         self.press = None
         super().mouseReleaseEvent(e)
 
-    def flash(self, rows):
-        """Briefly highlights rows (the two patches that changed places)."""
+    # ---------------------------------------------------------------- after the pedal did it
+    def flash(self, rows, colour=(242, 178, 76), start=150, duration=1400, stagger=0):
+        """Briefly highlights rows; with stagger (ms) they light one after the other, as a wave."""
+        rows = list(rows)
+        total = duration + stagger * max(0, len(rows) - 1)
         anim = QVariantAnimation(self)
-        anim.setDuration(1400)
-        anim.setStartValue(QColor(242, 178, 76, 150))
-        anim.setEndValue(QColor(242, 178, 76, 0))
-        anim.setEasingCurve(QEasingCurve.InQuad)
+        anim.setDuration(total)
+        anim.setStartValue(0.0)
+        anim.setEndValue(float(total))
 
-        def paint(c):
-            for r in rows:
+        def paint(t):
+            for i, r in enumerate(rows):
                 it = self.item(r)
-                if it is not None:
-                    it.setBackground(c)
+                if it is None:
+                    continue
+                local = (t - i * stagger) / duration
+                a = 0 if local < 0 or local > 1 else start * (1 - local) ** 2
+                it.setBackground(QColor(*colour, int(a)))
         anim.valueChanged.connect(paint)
-        anim.finished.connect(lambda: paint(QColor(0, 0, 0, 0)))
-        anim.start()
+        anim.finished.connect(lambda: paint(-1e9))
+        anim.start(QVariantAnimation.DeleteWhenStopped)
 
 
 class DropDelegate(QStyledItemDelegate):
-    """Draws the drop target of PatchList (an amber dashed outline)."""
+    """PatchList's drop feedback: the dashed outline of a swap or copy target (copy says so) and
+    the amber line in the space opened for a move."""
 
     def paint(self, p, option, index):
+        gap = index.data(GAP_ROLE)
+        if gap:
+            g, side = gap
+            line_y = option.rect.top() + g / 2 if side == "top" else option.rect.bottom() - g / 2
+            option = QStyleOptionViewItem(option)
+            option.rect = option.rect.adjusted(0, g, 0, 0) if side == "top" else option.rect.adjusted(0, 0, 0, -g)
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setPen(QPen(QColor(theme.ACCENT), 2.5, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(option.rect.left() + 14, line_y), QPointF(option.rect.right() - 8, line_y))
+            p.setBrush(QColor(theme.ACCENT))
+            p.drawEllipse(QPointF(option.rect.left() + 10, line_y), 3.5, 3.5)
+            p.restore()
         super().paint(p, option, index)
-        if index.data(Qt.UserRole + 2):
+        target = index.data(TARGET_ROLE)
+        if target:
+            mode, src = target
             p.save()
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(QPen(QColor(theme.ACCENT), 2, Qt.DashLine))
-            p.setBrush(QColor(242, 178, 76, 40))
+            p.setBrush(QColor(242, 178, 76, 70 if mode == "copy" else 40))
             p.drawRoundedRect(QRectF(option.rect).adjusted(1, 1, -1, -1), 7, 7)
+            f = QFont(option.font)
+            f.setPointSizeF(max(7.0, f.pointSizeF() - 1))
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor(theme.ACCENT))
+            text = f"+ substituir por {src}" if mode == "copy" else f"⇄ trocar com {src}"
+            p.drawText(option.rect.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, text)
             p.restore()
 
 
@@ -421,6 +573,8 @@ class EditorPage(QWidget):
         self.live.stored.connect(self._stored)
         self.live.busy.connect(self._busy)
         self.live.patches_swapped.connect(self._patches_swapped)
+        self.live.patches_moved.connect(self._patches_moved)
+        self.live.patch_copied.connect(self._patch_copied)
         self.live.patch_named.connect(self._named)
         self.live.read_all_done.connect(self._read_all_done)
         self.live.written.connect(self._written)
@@ -445,6 +599,10 @@ class EditorPage(QWidget):
         self.patches = PatchList()
         self.patches.setItemDelegate(DropDelegate(self.patches))
         self.patches.swap_requested.connect(self._swap_patches)
+        self.patches.move_requested.connect(self._move_patch)
+        self.patches.copy_requested.connect(self._copy_patch)
+        self.patches.menu_requested.connect(self._patch_menu)
+        self.patches.clip_action.connect(self._patch_clip)
         self.patches.setObjectName("patchList")
         self.patches.itemClicked.connect(self._pick_patch)
         v.addWidget(self.patches, 1)
@@ -470,7 +628,8 @@ class EditorPage(QWidget):
         self.btn_import.clicked.connect(self._import)
         row.addWidget(self.btn_import)
         v.addLayout(row)
-        v.addWidget(label("Arraste um patch sobre outro para trocá-los de lugar.", "faint", wrap=True))
+        v.addWidget(label("Arraste um patch: entre dois, ele muda de posição; em cima de outro, os dois trocam de lugar; "
+                          "com Ctrl, o de baixo vira uma cópia.", "faint", wrap=True))
         return side
 
     def _banner(self):
@@ -575,6 +734,8 @@ class EditorPage(QWidget):
             s.selected.connect(self._select)
             s.toggled.connect(self._toggle)
             s.turned.connect(self._turn)
+            s.menu_requested.connect(self._pedal_menu)
+            s.clip_action.connect(self._pedal_clip)
         self.board_scroll = QScrollArea()
         self.board_scroll.setObjectName("boardScroll")
         self.board_scroll.setWidget(self.board)
@@ -743,6 +904,10 @@ class EditorPage(QWidget):
         self.k_toggle.setEnabled(on)
 
     # ------------------------------------------------------------ patch list
+    def lb(self, n):
+        """Patch number as the pedal shows it (A0..J9 on the G3)."""
+        return patch.label(n, self.win.cfg.get("pedal") or "g3")
+
     def _names(self):
         return self.win.cfg.setdefault("patch_names", {}).setdefault(self.win.cfg.get("pedal") or "g3", {})
 
@@ -751,7 +916,7 @@ class EditorPage(QWidget):
         self.patches.clear()
         for n in range(N_PATCHES):
             name = names.get(str(n), "")
-            it = QListWidgetItem(f"{n:02d}   {name or '—'}")
+            it = QListWidgetItem(f"{self.lb(n)}   {name or '—'}")
             it.setData(Qt.UserRole, n)
             if not name:
                 it.setForeground(QColor(theme.TEXT3))
@@ -782,7 +947,7 @@ class EditorPage(QWidget):
             if keep is None:                                    # cancelled: stay on this patch
                 self._mark_current()
                 return
-        self.patch_no.setText(f"Patch {n:02d} · carregando...")
+        self.patch_no.setText(f"Patch {self.lb(n)} · carregando...")
         self.live.select_patch(n)
         if keep is not None:
             self.live.put_memory(old, keep)
@@ -806,7 +971,7 @@ class EditorPage(QWidget):
         save = bool(self.win.cfg["auto_save"])
         if not save and ask:
             box = QMessageBox(QMessageBox.Question, "PedalForge",
-                              f"O patch {self.program:02d} ({self.patch.name}) tem mudanças que não foram salvas.",
+                              f"O patch {self.lb(self.program)} ({self.patch.name}) tem mudanças que não foram salvas.",
                               parent=self)
             b_save = box.addButton("Salvar", QMessageBox.AcceptRole)
             b_drop = box.addButton("Descartar", QMessageBox.DestructiveRole)
@@ -855,7 +1020,7 @@ class EditorPage(QWidget):
             names[str(n)] = p.name
             settings.save(self.win.cfg)
             it = self.patches.item(n)
-            it.setText(f"{n:02d}   {p.name}")
+            it.setText(f"{self.lb(n)}   {p.name}")
             it.setForeground(QColor(theme.TEXT))
         self._mark_current()
         self.active = None
@@ -868,8 +1033,8 @@ class EditorPage(QWidget):
             old, keep = self.program, self._leave(ask=False)
             self.live.put_memory(old, keep)
             what = "gravadas" if self.win.cfg["auto_save"] else "descartadas"
-            self.win.statusBar().showMessage(f"Mudanças do patch {old:02d} {what}.", 6000)
-        self.patch_no.setText(f"Patch {n:02d} · carregando...")
+            self.win.statusBar().showMessage(f"Mudanças do patch {self.lb(old)} {what}.", 6000)
+        self.patch_no.setText(f"Patch {self.lb(n)} · carregando...")
 
     def _pedal_param(self, slot, prm, value):
         if self.patch is None or not 0 <= slot < SLOTS:
@@ -889,7 +1054,7 @@ class EditorPage(QWidget):
         self._refresh_dsp()
 
     def _stored(self, n):
-        self.win.statusBar().showMessage(f"Patch {n:02d} salvo na pedaleira.", 5000)
+        self.win.statusBar().showMessage(f"Patch {self.lb(n)} salvo na pedaleira.", 5000)
         if self.patch is not None and n == self.program:
             self._set_name(n, self.patch.name)
 
@@ -899,7 +1064,7 @@ class EditorPage(QWidget):
         if save:
             settings.save(self.win.cfg)
         it = self.patches.item(n)
-        it.setText(f"{n:02d}   {name or '—'}")
+        it.setText(f"{self.lb(n)}   {name or '—'}")
         it.setForeground(QColor(theme.TEXT if name else theme.TEXT3))
 
     def _rename(self):
@@ -915,17 +1080,58 @@ class EditorPage(QWidget):
         self.live.send_patch(self.patch)
         self.win.statusBar().showMessage("Nome trocado na pedaleira. Use Salvar no pedal para gravar.", 6000)
 
+    def _nm(self, n):
+        return self._names().get(str(n), "") or "sem nome lido"
+
+    def _settle(self, affected):
+        """Before patches are rewritten in memory: unsaved changes of the open patch, if it is one of
+        them, are stored or dropped first (auto save, or the user's answer). False: cancelled."""
+        if self.program not in affected or not self.edited:
+            return True
+        keep = self._leave(ask=True)
+        if keep is None:
+            return False
+        self.live.put_memory(self.program, keep)
+        return True
+
+    def _ask(self, text):
+        return QMessageBox.question(self, "PedalForge", text) == QMessageBox.Yes
+
     def _swap_patches(self, a, b):
         if not self.live.is_connected or a == b:
             return
-        names = self._names()
-        na, nb = names.get(str(a), "") or "sem nome lido", names.get(str(b), "") or "sem nome lido"
-        if QMessageBox.question(self, "PedalForge",
-                                f"Trocar de lugar os patches {a:02d} ({na}) e {b:02d} ({nb})?\n\n"
-                                "Isso grava os dois na memória da pedaleira. Antes, o PedalForge guarda uma cópia "
-                                f"dos dois em {settings.backups(self.win.cfg)}.") != QMessageBox.Yes:
+        if not self._ask(f"Trocar de lugar os patches {self.lb(a)} ({self._nm(a)}) e {self.lb(b)} ({self._nm(b)})?"
+                         f"\n\nIsso grava os dois na memória da pedaleira. Antes, o PedalForge guarda uma cópia dos "
+                         f"dois em {settings.backups(self.win.cfg)}.") or not self._settle({a, b}):
             return
         self.live.swap_patches(a, b, settings.backups(self.win.cfg))
+
+    def _move_patch(self, a, to):
+        if not self.live.is_connected or a == to:
+            return
+        lo, hi = min(a, to), max(a, to)
+        if hi - lo == 1:
+            others = f"O {self.lb(to)} ({self._nm(to)}) vai para {self.lb(a)}"
+        elif to > a:
+            others = f"Os patches de {self.lb(a + 1)} a {self.lb(to)} sobem uma posição"
+        else:
+            others = f"Os patches de {self.lb(to)} a {self.lb(a - 1)} descem uma posição"
+        if not self._ask(f"Mover o patch {self.lb(a)} ({self._nm(a)}) para {self.lb(to)}?\n\n{others}. Isso grava "
+                         f"{hi - lo + 1} patches na memória da pedaleira. Antes, o PedalForge guarda uma cópia deles "
+                         f"em {settings.backups(self.win.cfg)}.") or not self._settle(set(range(lo, hi + 1))):
+            return
+        self.live.move_patch(a, to, settings.backups(self.win.cfg))
+
+    def _copy_patch(self, a, b):
+        if not self.live.is_connected or a == b:
+            return
+        if not self._ask(f"Substituir o patch {self.lb(b)} ({self._nm(b)}) por uma cópia de {self.lb(a)} "
+                         f"({self._nm(a)})?\n\nO {self.lb(b)} de agora é apagado. Antes, o PedalForge guarda uma "
+                         f"cópia dele em {settings.backups(self.win.cfg)}.") or not self._settle({a}):
+            return
+        if self.program == b:                                   # replaced anyway: its changes go too
+            self.held = False
+        self.live.copy_patch(a, b, settings.backups(self.win.cfg))
 
     def _read_all(self):
         if not self.live.is_connected:
@@ -957,7 +1163,7 @@ class EditorPage(QWidget):
     def _export(self):
         if self.patch is None or not self.live.is_connected:
             return
-        n = f"{self.program:02d} " if self.program >= 0 else ""
+        n = f"{self.lb(self.program)} " if self.program >= 0 else ""
         safe = "".join(c if c.isalnum() or c in " -_.+" else "_" for c in self.patch.name).strip() or "patch"
         start = Path(self.win.cfg.get("syx_folder") or Path.home()) / f"{n}{safe}.syx"
         path, _ = QFileDialog.getSaveFileName(self, "Exportar patch", str(start), "SysEx (*.syx)")
@@ -989,7 +1195,7 @@ class EditorPage(QWidget):
             return
         if len(items) == 1:
             p = items[0][1]
-            where = f"patch {self.program:02d}" if self.program >= 0 else "patch aberto"
+            where = f"patch {self.lb(self.program)}" if self.program >= 0 else "patch aberto"
             if QMessageBox.question(self, "PedalForge", f"Carregar \"{p.name}\" no {where}?\n\nEle toca na hora, mas "
                                     "só fica gravado na pedaleira quando você clicar em \"Salvar no pedal\".") \
                     != QMessageBox.Yes:
@@ -1001,8 +1207,8 @@ class EditorPage(QWidget):
                                 "cada um.")
             return
         nums = sorted(n for n, _ in items)
-        names = ", ".join(f"{n:02d} {p.name}" for n, p in items[:6]) + (" ..." if len(items) > 6 else "")
-        if QMessageBox.question(self, "PedalForge", f"Restaurar {len(items)} patches ({nums[0]:02d} a {nums[-1]:02d}) "
+        names = ", ".join(f"{self.lb(n)} {p.name}" for n, p in items[:6]) + (" ..." if len(items) > 6 else "")
+        if QMessageBox.question(self, "PedalForge", f"Restaurar {len(items)} patches ({self.lb(nums[0])} a {self.lb(nums[-1])}) "
                                 f"deste arquivo na pedaleira?\n\n{names}\n\nOs patches com esses números são "
                                 f"substituídos. Antes, o PedalForge guarda um backup de todos em "
                                 f"{settings.backups(self.win.cfg)}.") != QMessageBox.Yes:
@@ -1040,11 +1246,129 @@ class EditorPage(QWidget):
                   self.btn_import):
             w.setEnabled(not text)
 
+    # ------------------------------------------------------------ copy, paste, delete
+    def _menu(self, pos, items):
+        """items: (text, shortcut, enabled, action)."""
+        m = QMenu(self)
+        for text, keys, on, fn in items:
+            act = m.addAction(text)
+            act.setShortcut(QKeySequence(keys))
+            act.setShortcutVisibleInContextMenu(True)
+            act.setEnabled(bool(on))
+            act.triggered.connect(fn)
+        m.exec(pos)
+
+    def _pedal_menu(self, slot, pos):
+        if self.patch is None:
+            return
+        full = self.patch.slots[slot].effect != effects.THRU
+        clip = getattr(self, "pedal_clip", None)
+        self._menu(pos, [
+            ("Copiar pedal", "Ctrl+C", full, lambda: self._pedal_clip(slot, "copy")),
+            ("Colar " + (self.catalogue[clip[0]].name if clip else "pedal"), "Ctrl+V", clip and self.live.is_connected,
+             lambda: self._pedal_clip(slot, "paste")),
+            ("Apagar pedal", "Del", full and self.live.is_connected, lambda: self._pedal_clip(slot, "delete")),
+        ])
+
+    def _pedal_clip(self, slot, kind):
+        if self.patch is None:
+            return
+        s = self.patch.slots[slot]
+        if kind == "copy":
+            if s.effect != effects.THRU:
+                self.pedal_clip = (s.effect, list(s.knobs), s.on)
+                self.win.statusBar().showMessage(f"{self.catalogue[s.effect].name} copiado.", 4000)
+            return
+        if not self.live.is_connected:
+            return
+        if kind == "paste":
+            clip = getattr(self, "pedal_clip", None)
+            if clip is None:
+                return
+            eid, knobs, on = clip
+            cost = lambda e: 0 if e == effects.THRU else self.catalogue[e].cost      # noqa: E731
+            total = sum(cost(x.effect) for x in self.patch.slots) - cost(s.effect) + cost(eid)
+            if total > effects.DSP_LIMIT and QMessageBox.question(
+                    self, "PedalForge", f"Com o {self.catalogue[eid].name} aqui o patch passa do limite de DSP "
+                    f"({fmt(total)} de ~{effects.DSP_LIMIT:.0f}) e a pedaleira pode mostrar \"DSP Full!\". "
+                    "Colar mesmo assim?") != QMessageBox.Yes:
+                return
+        else:
+            eid, knobs, on = effects.THRU, [0] * 8, False
+        s.effect, s.knobs, s.on = eid, list(knobs), on
+        seq = [(slot, 1, eid)]
+        if eid != effects.THRU:
+            seq += [(slot, 2 + i, knobs[i]) for i in range(len(self.catalogue[eid].params))]
+        seq.append((slot, 0, int(on)))
+        if self.playing:
+            self.live.send_sequence(seq)
+            self.live.reload()                                  # read back what the pedal really has
+        else:
+            self.held = True
+        self.active = None
+        self._refresh_all()
+
+    def _patch_menu(self, n, pos):
+        clip = getattr(self, "patch_clip", None)
+        on = self.live.is_connected
+        self._menu(pos, [
+            ("Copiar patch", "Ctrl+C", True, lambda: self._patch_clip(n, "copy")),
+            ("Colar " + (self.lb(clip) if clip is not None else "patch") + " aqui", "Ctrl+V",
+             on and clip is not None and clip != n, lambda: self._patch_clip(n, "paste")),
+            ("Apagar patch", "Del", on, lambda: self._patch_clip(n, "delete")),
+        ])
+
+    def _patch_clip(self, n, kind):
+        if kind == "copy":
+            self.patch_clip = n
+            self.win.statusBar().showMessage(f"Patch {self.lb(n)} ({self._nm(n)}) copiado. Escolha outro e use "
+                                             "Ctrl+V (ou o botão direito) para colar.", 6000)
+        elif kind == "paste" and getattr(self, "patch_clip", None) is not None:
+            self._copy_patch(self.patch_clip, n)
+        elif kind == "delete":
+            self._delete_patch(n)
+
+    def _delete_patch(self, n):
+        mem = getattr(self.live, "memory", None) or {}
+        if not self.live.is_connected or n not in mem:
+            return
+        if not self._ask(f"Apagar o patch {self.lb(n)} ({self._nm(n)})?\n\nEle fica vazio: sem pedais e com o nome "
+                         f"\"Vazio\". Antes, o PedalForge guarda uma cópia dele em {settings.backups(self.win.cfg)}."):
+            return
+        if self.program == n:                                   # erased anyway: its changes go too
+            self.held = False
+        empty = copy.deepcopy(mem[n])
+        empty.slots = [patch.Slot(False, effects.THRU, [0] * 8) for _ in empty.slots]
+        empty.name = "Vazio"
+        empty.level = 100
+        self.live.replace_patch(n, empty, settings.backups(self.win.cfg), "apagar")
+
+    def _patches_moved(self, a, to, lo, hi, names):
+        for k, name in enumerate(names):
+            self._set_name(lo + k, name, save=(k == len(names) - 1))
+        rows = list(range(lo, hi + 1))
+        if to < a:
+            rows.reverse()                                      # the wave runs the way the patch went
+        self.patches.flash([to], start=190, duration=1600)
+        self.patches.flash([r for r in rows if r != to], start=90, duration=700,
+                           stagger=max(12, min(60, 600 // max(1, len(rows)))))
+        self.win.statusBar().showMessage(f"Patch {self.lb(a)} movido para {self.lb(to)}.", 6000)
+
+    def _patch_copied(self, a, b, name):
+        self._set_name(b, name)
+        if a < 0:                                               # erased
+            self.patches.flash([b], colour=(255, 138, 122), start=170, duration=1400)
+            self.win.statusBar().showMessage(f"Patch {self.lb(b)} apagado.", 6000)
+            return
+        self.patches.flash([b], colour=(127, 224, 163), start=200, duration=1600)
+        self.patches.flash([a], start=90, duration=900)
+        self.win.statusBar().showMessage(f"Patch {self.lb(b)} agora é uma cópia de {self.lb(a)}.", 6000)
+
     def _patches_swapped(self, a, b, name_a, name_b):
         self._set_name(a, name_a)
         self._set_name(b, name_b)
         self.patches.flash([a, b])
-        self.win.statusBar().showMessage(f"Patches {a:02d} e {b:02d} trocados de lugar.", 6000)
+        self.win.statusBar().showMessage(f"Patches {self.lb(a)} e {self.lb(b)} trocados de lugar.", 6000)
 
     # ------------------------------------------------------------ edits
     def _select(self, slot):
@@ -1169,7 +1493,7 @@ class EditorPage(QWidget):
         if self.program < 0 or self.patch is None:
             return
         if self.win.cfg["confirm_store"] and QMessageBox.question(
-                self, "PedalForge", f"Salvar as mudanças no patch {self.program:02d} ({self.patch.name}) da "
+                self, "PedalForge", f"Salvar as mudanças no patch {self.lb(self.program)} ({self.patch.name}) da "
                 "pedaleira? O patch salvo antes é substituído.") != QMessageBox.Yes:
             return
         if getattr(self, "held", False):                        # changes kept on screen: send them first
@@ -1199,7 +1523,7 @@ class EditorPage(QWidget):
     # ------------------------------------------------------------ views
     def _refresh_all(self):
         p = self.patch
-        self.patch_no.setText(f"Patch {self.program:02d}" if self.program >= 0 else "Patch (número desconhecido)")
+        self.patch_no.setText(f"Patch {self.lb(self.program)}" if self.program >= 0 else "Patch (número desconhecido)")
         if not self.patch_name.hasFocus():
             self.patch_name.setText(p.name)
         self.patch_level.setText(str(p.level))

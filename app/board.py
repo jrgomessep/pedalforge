@@ -25,6 +25,8 @@ class SlotWidget(QWidget):
     drag_moved = Signal(QPoint)
     drag_ended = Signal(QPoint)
     move_requested = Signal(int, int)               # keyboard: Ctrl+Left/Right swaps with the neighbour
+    menu_requested = Signal(int, QPoint)            # right click: slot, global position
+    clip_action = Signal(int, str)                  # keyboard: slot, "copy" | "paste" | "delete"
 
     def __init__(self, slot):
         super().__init__()
@@ -172,6 +174,11 @@ class SlotWidget(QWidget):
         return QRect(0, 0, self.dims[5], int(self.stage_h + 2))
 
     def mousePressEvent(self, e):
+        if e.button() == Qt.RightButton:
+            self.setFocus()
+            self.selected.emit(self.slot)
+            self.menu_requested.emit(self.slot, e.globalPosition().toPoint())
+            return
         if e.button() != Qt.LeftButton:
             return
         what = self._hit(e.position())
@@ -220,7 +227,12 @@ class SlotWidget(QWidget):
             self.setCursor(Qt.PointingHandCursor if what else Qt.OpenHandCursor)
 
     def keyPressEvent(self, e):
-        if e.key() in (Qt.Key_Space, Qt.Key_Return):
+        ctrl = bool(e.modifiers() & Qt.ControlModifier)
+        if ctrl and e.key() in (Qt.Key_C, Qt.Key_V):
+            self.clip_action.emit(self.slot, "copy" if e.key() == Qt.Key_C else "paste")
+        elif e.key() == Qt.Key_Delete:
+            self.clip_action.emit(self.slot, "delete")
+        elif e.key() in (Qt.Key_Space, Qt.Key_Return):
             self.toggled.emit(self.slot)
         elif e.modifiers() & Qt.ControlModifier and e.key() in (Qt.Key_Left, Qt.Key_Right):
             self.move_requested.emit(self.slot, self.slot + (1 if e.key() == Qt.Key_Right else -1))

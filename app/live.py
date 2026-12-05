@@ -64,6 +64,8 @@ class Live(QObject):
     stored = Signal(int)
     busy = Signal(str)                     # a long job's progress ("" when it ends)
     patches_swapped = Signal(int, int, str, str)   # a, b, name now in a, name now in b
+    patches_moved = Signal(int, int, int, int, list)  # from, to, first, last, names now in first..last
+    patch_copied = Signal(int, int, str)            # from, onto, name
     failed = Signal(str)
     patch_named = Signal(int, str)         # read_all: patch n is called name
     read_all_done = Signal(object, bool)   # backup file (Path) or None, cancelled
@@ -114,6 +116,18 @@ class Live(QObject):
     def swap_patches(self, a, b, backup_dir):
         """Patches a and b change places in the pedal's memory (stores twice; backups first)."""
         self.out.put(("swap", (a, b, backup_dir)))
+
+    def move_patch(self, a, to, backup_dir):
+        """Patch a goes to number `to`; the ones in between shift by one (backup first)."""
+        self.out.put(("move", (a, to, backup_dir)))
+
+    def replace_patch(self, n, p, backup_dir, why):
+        """Patch n becomes p (n is backed up first); why goes into the backup's name."""
+        self.out.put(("replace", (n, p, backup_dir, why)))
+
+    def copy_patch(self, a, b, backup_dir):
+        """Patch b becomes a copy of patch a (b is backed up first)."""
+        self.out.put(("copy", (a, b, backup_dir)))
 
     def read_all(self, backup_dir, count=100):
         """Reads every patch (names for the list) and saves them all to one .syx backup."""
@@ -235,6 +249,13 @@ class Live(QObject):
                     self.failed.emit(str(e))
                 finally:
                     self.busy.emit("")
+            elif kind in ("move", "copy", "replace"):
+                try:
+                    {"move": self._move, "copy": self._copy, "replace": self._replace}[kind](port, *arg)
+                except SwapError as e:
+                    self.failed.emit(str(e))
+                finally:
+                    self.busy.emit("")
             elif kind == "read_all":
                 try:
                     self._read_all(port, *arg)
@@ -293,11 +314,14 @@ class Live(QObject):
             self._incoming(port, m)
         return False
 
+    def lb(self, n):
+        return patch.label(n, self.found.pedal if self.found else "g3")
+
     def _put_memory(self, port, n, p):
         got = self._read_mem(port, n)
         if got is None or not got[1].same_content(p):
             if not self._write_mem(port, n, p):
-                self.failed.emit(f"A pedaleira recusou a gravação do patch {n:02d}.")
+                self.failed.emit(f"A pedaleira recusou a gravação do patch {self.lb(n)}.")
                 return
             got = self._read_mem(port, n)
         if got is not None and getattr(self, "memory", None) is not None:
@@ -307,7 +331,7 @@ class Live(QObject):
     def _swap(self, port, a, b, backup_dir):
         """a <-> b straight in memory: read both (09), back them up, write each to the other's
         number (08) and read them back. The patch on the pedal does not change."""
-        step = lambda text: self.busy.emit(f"Trocando os patches {a:02d} e {b:02d}: {text}")   # noqa: E731
+        step = lambda text: self.busy.emit(f"Trocando os patches {self.lb(a)} e {self.lb(b)}: {text}")   # noqa: E731
         step("lendo...")
         ra, rb = self._read_mem(port, a), self._read_mem(port, b)
         if ra is None or rb is None:
@@ -316,9 +340,9 @@ class Live(QObject):
         backup_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         for n, m in ((a, ma), (b, mb)):
-            (backup_dir / f"{stamp}_patch{n:02d}.syx").write_bytes(m)
-        where = (f"Cópias de antes da troca: {backup_dir} ({stamp}_patch{a:02d}.syx e "
-                 f"{stamp}_patch{b:02d}.syx).")
+            (backup_dir / f"{stamp}_patch{self.lb(n)}.syx").write_bytes(m)
+        where = (f"Cópias de antes da troca: {backup_dir} ({stamp}_patch{self.lb(a)}.syx e "
+                 f"{stamp}_patch{self.lb(b)}.syx).")
         step("gravando...")
         if not self._write_mem(port, b, pa) or not self._write_mem(port, a, pb):
             raise SwapError("A pedaleira recusou a gravação. " + where)
@@ -326,13 +350,104 @@ class Live(QObject):
         for n, want in ((b, pa), (a, pb)):
             got = self._read_mem(port, n)
             if got is None or not got[1].same_content(want):
-                raise SwapError(f"O patch {n:02d} não ficou como deveria. " + where)
+                raise SwapError(f"O patch {self.lb(n)} não ficou como deveria. " + where)
         if getattr(self, "memory", None) is not None:
             self.memory[a], self.memory[b] = pb, pa
         self.patches_swapped.emit(a, b, pb.name, pa.name)
         if self.program in (a, b):                       # the open patch moved: follow it
-            self._select(port, b if self.program == a else a)
-            self._dump(port, wait_change=True)
+            self._follow(port, pb if self.program == a else pa, b if self.program == a else a)
+
+    def _follow(self, port, now_here, new_n):
+        """The open patch got number new_n, and its old number holds now_here. The pedal's AUTO SAVE
+        stores the patch being edited on a Program Change, into the OLD number: so that number's new
+        contents are loaded first (stored again unchanged), then the patch is selected at its new number."""
+        port.send(now_here.to_message(self.model))
+        time.sleep(0.3)
+        self._select(port, new_n)
+        self._dump(port, wait_change=True)
+
+    def _backup(self, backup_dir, name, raws):
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        path = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_{name}.syx"
+        path.write_bytes(b"".join(raws))
+        return path
+
+    def _move(self, port, a, to, backup_dir):
+        """a -> to straight in memory: the patches from a to `to` are read (09), backed up in one file
+        (restorable with "Restaurar backup"), written in their new order (08) and read back."""
+        lo, hi = min(a, to), max(a, to)
+        say = lambda text: self.busy.emit(f"Movendo o patch {self.lb(a)} para {self.lb(to)}: {text}")  # noqa: E731
+        say("lendo...")
+        got = {}
+        for n in range(lo, hi + 1):
+            r = self._read_mem(port, n)
+            if r is None:
+                raise SwapError(f"A pedaleira não mandou o patch {self.lb(n)}. Nada foi gravado.")
+            got[n] = r
+        path = self._backup(backup_dir, f"antes_de_mover_{self.lb(a)}_para_{self.lb(to)}",
+                            [got[n][0] for n in range(lo, hi + 1)])
+        order = [got[n][1] for n in range(lo, hi + 1)]
+        order.insert(to - lo, order.pop(a - lo))
+        where = f"Backup de antes: {path}"
+        for k, n in enumerate(range(lo, hi + 1)):
+            say(f"gravando {k + 1} de {hi - lo + 1}...")
+            if not self._write_mem(port, n, order[k]):
+                raise SwapError(f"A pedaleira recusou o patch {self.lb(n)}. " + where)
+        say("conferindo...")
+        for k, n in enumerate(range(lo, hi + 1)):
+            r = self._read_mem(port, n)
+            if r is None or not r[1].same_content(order[k]):
+                raise SwapError(f"O patch {self.lb(n)} não ficou como deveria. " + where)
+            if getattr(self, "memory", None) is not None:
+                self.memory[n] = r[1]
+        self.patches_moved.emit(a, to, lo, hi, [p.name for p in order])
+        if lo <= self.program <= hi:                     # the open patch got another number: follow it
+            old = self.program
+            if old == a:
+                new = to
+            else:
+                new = old - 1 if a < old else old + 1
+            self._follow(port, order[old - lo], new)
+
+    def _replace(self, port, n, p, backup_dir, why):
+        """n becomes p (08) after n is backed up; read back to check. patch_copied(-1, n, name)."""
+        self.busy.emit(f"Gravando o patch {self.lb(n)}...")
+        rn = self._read_mem(port, n)
+        if rn is None:
+            raise SwapError("A pedaleira não mandou o patch. Nada foi gravado.")
+        path = self._backup(backup_dir, f"antes_de_{why}_{self.lb(n)}", [rn[0]])
+        if not self._write_mem(port, n, p):
+            raise SwapError(f"A pedaleira recusou a gravação. Backup de antes: {path}")
+        r = self._read_mem(port, n)
+        if r is None or not r[1].same_content(p):
+            raise SwapError(f"O patch {self.lb(n)} não ficou como deveria. Backup de antes: {path}")
+        if getattr(self, "memory", None) is not None:
+            self.memory[n] = r[1]
+        self.patch_copied.emit(-1, n, r[1].name)
+        if self.program == n:                            # the open patch was replaced: show the new one
+            port.send(r[1].to_message(self.model))
+            time.sleep(0.3)
+            self._dump(port)
+
+    def _copy(self, port, a, b, backup_dir):
+        """b becomes a copy of a (08), after b (and a) are backed up; read back to check."""
+        self.busy.emit(f"Copiando o patch {self.lb(a)} para {self.lb(b)}...")
+        ra, rb = self._read_mem(port, a), self._read_mem(port, b)
+        if ra is None or rb is None:
+            raise SwapError("A pedaleira não mandou os patches. Nada foi gravado.")
+        path = self._backup(backup_dir, f"antes_de_copiar_{self.lb(a)}_para_{self.lb(b)}", [rb[0], ra[0]])
+        if not self._write_mem(port, b, ra[1]):
+            raise SwapError(f"A pedaleira recusou a gravação. Backup de antes: {path}")
+        r = self._read_mem(port, b)
+        if r is None or not r[1].same_content(ra[1]):
+            raise SwapError(f"O patch {self.lb(b)} não ficou como deveria. Backup de antes: {path}")
+        if getattr(self, "memory", None) is not None:
+            self.memory[b] = r[1]
+        self.patch_copied.emit(a, b, r[1].name)
+        if self.program == b:                            # the open patch was replaced: show the copy
+            port.send(r[1].to_message(self.model))
+            time.sleep(0.3)
+            self._dump(port)
 
     def _write_patches(self, port, items, backup_dir):
         self.busy.emit("Guardando um backup de todos os patches antes de gravar...")
@@ -340,7 +455,7 @@ class Live(QObject):
         for n in range(100):
             got = self._read_mem(port, n)
             if got is None:
-                raise SwapError(f"A pedaleira não mandou o patch {n:02d}. Nada foi gravado.")
+                raise SwapError(f"A pedaleira não mandou o patch {self.lb(n)}. Nada foi gravado.")
             raw.append(got[0])
         backup_dir.mkdir(parents=True, exist_ok=True)
         path = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_todos_100_patches_antes_de_importar.syx"
@@ -348,10 +463,10 @@ class Live(QObject):
         for k, (n, p) in enumerate(items):
             self.busy.emit(f"Gravando os patches: {k + 1} de {len(items)}...")
             if not self._write_mem(port, n, p):
-                raise SwapError(f"A pedaleira recusou o patch {n:02d}. Backup de antes: {path}")
+                raise SwapError(f"A pedaleira recusou o patch {self.lb(n)}. Backup de antes: {path}")
             got = self._read_mem(port, n)
             if got is None or not got[1].same_content(p):
-                raise SwapError(f"O patch {n:02d} não ficou como deveria. Backup de antes: {path}")
+                raise SwapError(f"O patch {self.lb(n)} não ficou como deveria. Backup de antes: {path}")
             if getattr(self, "memory", None) is not None:
                 self.memory[n] = got[1]
             self.patch_named.emit(n, got[1].name)
@@ -404,17 +519,29 @@ class Live(QObject):
             self.program = same[0]
             self.patch_loaded.emit(self.program, cur)
 
-    def _read(self, port, wait_change=False):
-        """The current patch's dump message (handling other messages meanwhile), or None."""
+    def _read(self, port, wait_change=False, expect=None):
+        """The current patch's dump message (handling other messages meanwhile), or None.
+        wait_change: just after a Program Change. With `expect` (the stored copy of the patch chosen)
+        the pedal is asked every 0.1 s until it has loaded it (usually ~0.3 s); without, a fixed wait."""
         if wait_change:
             end = time.monotonic() + PATCH_LOAD
+            if expect is not None:
+                time.sleep(0.1)
+                while time.monotonic() < end:
+                    m = self._ask_dump(port, tries=1, timeout=0.4)
+                    if m is not None and patch.Patch.from_dump(m).same_content(expect):
+                        return m
+                    time.sleep(0.06)
             while time.monotonic() < end:
                 m = port.recv(0.05)
                 if m is not None and not patch.is_dump(m, self.model):
                     self._incoming(port, m)
-        for _ in range(5):
+        return self._ask_dump(port)
+
+    def _ask_dump(self, port, tries=5, timeout=1.0):
+        for _ in range(tries):
             port.send(patch.request_dump(self.model))
-            end = time.monotonic() + 1.0
+            end = time.monotonic() + timeout
             while (left := end - time.monotonic()) > 0:
                 m = port.recv(left)
                 if m is None:
@@ -426,7 +553,8 @@ class Live(QObject):
 
     def _dump(self, port, wait_change=False):
         """Reads the current patch and sends patch_loaded (after a patch change, waits for it to load)."""
-        m = self._read(port, wait_change)
+        expect = (getattr(self, "memory", None) or {}).get(self.program) if wait_change else None
+        m = self._read(port, wait_change, expect)
         if m is not None:
             self.current = patch.Patch.from_dump(m)
             self.patch_loaded.emit(self.program, self.current)

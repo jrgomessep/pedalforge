@@ -25,6 +25,17 @@ def pack7(data):
 
 
 NAME_LEN = 10
+
+
+def label(n, pedal="g3"):
+    """Patch number as the pedal's display shows it (from the firmware): G3 A0..J9 (bank letter =
+    n // 10, digit = n % 10; G3 2.10 0xC000E814); G5 01-1, 01-2, 01-3, 02-1... (banks of 3; the screen
+    says BANK01-1; G5 1.20 0xC000E7B4). -1 or None: "--"."""
+    if n is None or n < 0:
+        return "--"
+    if pedal == "g5":
+        return f"{n // 3 + 1:02d}-{n % 3 + 1}"
+    return f"{'ABCDEFGHIJ'[n // 10]}{n % 10}" if n < 100 else str(n)
 NAME_CHARS = " !#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~"
 
 
