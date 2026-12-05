@@ -133,6 +133,16 @@ Likely reason: the press first acts as a patch step (0 -> 99), and once it count
 the pedal goes back (99 -> 0) and opens the tuner. A controller should not treat that pair
 of Program Changes as a real patch change. A controller cannot show the tuner state from the G3 for now.
 
+**No MIDI command turns it on (firmware 2.10).** The tuner is the screen mode 5 (BYPASS) or 6
+(MUTE) of a variable at `B14[121]`. It is set only by: holding the footswitch; an external
+footswitch on CONTROL IN when the patch's SW DST is 8 (`0xC0040A14`); and the menu. Over MIDI
+the pedal takes only CC 0 and CC 32 (bank select) and Program Change; the SysEx commands it
+accepts (2.11) leave tuner mode (`28` goes back to the previous screen) but never enter it.
+Program Change 127, with editor mode on, goes to a separate routine (`0xC00083F8`, a flag at
+`B14[125]` that the next Program Change clears); sent to a G3 it changed nothing that could be
+seen over MIDI. What a controller can do: set SW DST to 8 with `31 06 06 08 00` (2.11), so an
+FS01 on CONTROL IN switches the tuner (from the firmware, not tested).
+
 ### 2.8 Store patch - confirmed (one target tested)
 
 ```
