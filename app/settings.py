@@ -18,10 +18,13 @@ DEFAULTS = {
     "wheel_invert": False,
     "live_edit": True,                   # changes play on the pedal at once
     "confirm_store": True,
+    "auto_save": True,                   # leaving an edited patch keeps the changes (off: asks)
     "ir_taps": 1024, "ir_normalize": True, "ir_trim": True,
     "check_updates": True,
     "syx_folder": "",
+    "backup_dir": "",                    # patch backups; "" = Documents\PedalForge\Backups
 }
+OLD_BACKUPS = DIR / "backups"            # where backups went before backup_dir existed
 
 
 def _from_loader():
@@ -45,6 +48,39 @@ def load():
 
 
 LOGS = DIR / "logs"
+
+
+def default_backups():
+    """Documents\\PedalForge\\Backups (the real Documents folder, also when it was moved to OneDrive)."""
+    try:
+        from PySide6.QtCore import QStandardPaths
+        docs = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+    except ImportError:
+        docs = ""
+    return Path(docs or Path.home() / "Documents") / "PedalForge" / "Backups"
+
+
+def backups(cfg):
+    """Folder of the patch backups (.syx): the one chosen in Configurações, else the default."""
+    return Path(cfg.get("backup_dir") or default_backups())
+
+
+def move_backups(src, dst):
+    """Moves the .syx files from src to dst (a name already in dst is kept in src). Returns how many."""
+    src, dst = Path(src), Path(dst)
+    if not src.is_dir() or src.resolve() == dst.resolve():
+        return 0
+    import shutil
+    moved = 0
+    for f in sorted(src.glob("*.syx")):
+        if (dst / f.name).exists():
+            continue
+        dst.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(f), str(dst / f.name))
+        moved += 1
+    if not any(src.iterdir()):
+        src.rmdir()
+    return moved
 
 
 def save(cfg):

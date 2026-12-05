@@ -1,12 +1,14 @@
 """Patches page: the patch loaded on the pedal, live. Every change goes to the pedal at once
 (editor mode); it is kept only with "Salvar no pedal" (store)."""
+import copy
 import re
+import time
 import unicodedata
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QRegularExpression, QPoint, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRegularExpressionValidator
-from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyledItemDelegate,
                                QVBoxLayout, QWidget)
 
@@ -401,9 +403,9 @@ class EditorPage(QWidget):
         bottom.addWidget(self._knobs_card(), 3)
         bottom.addWidget(self._library_card(), 2)
         mv.addLayout(bottom, 1)
-        foot = label("Modo editor ligado: as mudanças tocam na hora · só ficam gravadas com Salvar no pedal · "
-                     "custos: mapa de efeitos do firmware 2.10", "faint")
-        mv.addWidget(foot)
+        self.foot = label("", "faint")
+        mv.addWidget(self.foot)
+        self._refresh_foot()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -445,11 +447,16 @@ class EditorPage(QWidget):
         self.patches.setObjectName("patchList")
         self.patches.itemClicked.connect(self._pick_patch)
         v.addWidget(self.patches, 1)
-        self.btn_read_all = QPushButton("Backup de todos os patches")
+        self.btn_read_all = QPushButton("Backup de todos os patches...")
         self.btn_read_all.setToolTip("Lê os 100 patches da memória da pedaleira (cerca de 1 segundo, sem trocar de "
-                                     "patch) e guarda todos num arquivo .syx.")
+                                     "patch) e guarda todos num arquivo .syx, onde você escolher.")
         self.btn_read_all.clicked.connect(self._read_all)
         v.addWidget(self.btn_read_all)
+        self.btn_restore = QPushButton("Restaurar backup...")
+        self.btn_restore.setToolTip("Abre um backup .syx e grava de volta na pedaleira os patches que ele tem "
+                                    "(antes, guarda um backup de como está agora)")
+        self.btn_restore.clicked.connect(self._restore)
+        v.addWidget(self.btn_restore)
         row = QHBoxLayout()
         row.setSpacing(6)
         self.btn_export = QPushButton("Exportar...")
@@ -505,6 +512,14 @@ class EditorPage(QWidget):
         col.addWidget(self.patch_level)
         row.addLayout(col)
         row.addStretch(1)
+        self.auto_save = QCheckBox("Salvar automaticamente")
+        self.auto_save.setChecked(bool(self.win.cfg["auto_save"]))
+        self.auto_save.setToolTip(
+            "Ligado: ao trocar de patch (no app ou na chave da pedaleira) as mudanças do patch que você deixou "
+            "ficam gravadas.\nDesligado: ao trocar pelo app ele pergunta se grava; trocando pela chave, as "
+            "mudanças são descartadas.\nVale com o AUTO SAVE da pedaleira ligado ou desligado.")
+        self.auto_save.toggled.connect(self._set_auto_save)
+        row.addWidget(self.auto_save)
         self.btn_reload = QPushButton("Ler de novo")
         self.btn_reload.setToolTip("Lê o patch atual da pedaleira")
         self.btn_reload.clicked.connect(self.live.reload)
@@ -718,6 +733,7 @@ class EditorPage(QWidget):
         self.patches.drag_enabled = on
         self.chain.drag_enabled = on
         self.btn_read_all.setEnabled(on)
+        self.btn_restore.setEnabled(on)
         self.btn_export.setEnabled(on)
         self.btn_import.setEnabled(on)
         self.patch_name.setEnabled(on)
@@ -759,8 +775,71 @@ class EditorPage(QWidget):
         n = item.data(Qt.UserRole)
         if not self.live.is_connected or n == self.program:
             return
+        old, keep = self.program, None
+        if self.edited:
+            keep = self._leave(ask=True)
+            if keep is None:                                    # cancelled: stay on this patch
+                self._mark_current()
+                return
         self.patch_no.setText(f"Patch {n:02d} · carregando...")
         self.live.select_patch(n)
+        if keep is not None:
+            self.live.put_memory(old, keep)
+
+    # ------------------------------------------------------------ leaving an edited patch
+    @property
+    def stored_copy(self):
+        """The open patch as it is stored in the pedal's memory (read on connection), or None."""
+        mem = getattr(self.live, "memory", None) or {}
+        return mem.get(self.program) if self.program >= 0 else None
+
+    @property
+    def edited(self):
+        orig = self.stored_copy
+        return self.patch is not None and orig is not None and not self.patch.same_content(orig)
+
+    def _leave(self, ask):
+        """What patch self.program must stay as in memory once left: the screen (save) or the stored
+        copy (discard), or None if the user cancelled. The pedal's own AUTO SAVE may store the changes
+        when the patch changes, or not; writing the answer afterwards (08) gives the same result either way."""
+        save = bool(self.win.cfg["auto_save"])
+        if not save and ask:
+            box = QMessageBox(QMessageBox.Question, "PedalForge",
+                              f"O patch {self.program:02d} ({self.patch.name}) tem mudanças que não foram salvas.",
+                              parent=self)
+            b_save = box.addButton("Salvar", QMessageBox.AcceptRole)
+            b_drop = box.addButton("Descartar", QMessageBox.DestructiveRole)
+            box.addButton("Cancelar", QMessageBox.RejectRole)
+            box.setDefaultButton(b_save)
+            box.exec()
+            if box.clickedButton() not in (b_save, b_drop):
+                return None
+            save = box.clickedButton() is b_save
+        self.held = False
+        return copy.deepcopy(self.patch if save else self.stored_copy)
+
+    def before_disconnect(self):
+        """Closing the app or changing pedal with changes not saved: with auto save they are stored,
+        otherwise the pedal gets the stored patch back (or its AUTO SAVE would keep the changes later)."""
+        if not self.live.is_connected or not self.edited:
+            return
+        if self.win.cfg["auto_save"]:
+            self.live.put_memory(self.program, copy.deepcopy(self.patch))
+        else:
+            self.live.send_patch(copy.deepcopy(self.stored_copy))
+
+    def _set_auto_save(self, on):
+        self.win.cfg["auto_save"] = bool(on)
+        settings.save(self.win.cfg)
+        self._refresh_foot()
+
+    def _refresh_foot(self):
+        if self.win.cfg["auto_save"]:
+            text = "Salvar automaticamente: ao trocar de patch as mudanças ficam gravadas"
+        else:
+            text = "Sem salvar automaticamente: só fica gravado com Salvar no pedal (ao trocar, o app pergunta)"
+        live = "as mudanças tocam na hora" if self.playing else "as mudanças ficam só na tela até salvar"
+        self.foot.setText(f"Modo editor ligado: {live} · {text} · custos: mapa de efeitos do firmware 2.10")
 
     # ------------------------------------------------------------ messages from the pedal
     def _patch_loaded(self, n, p):
@@ -783,6 +862,12 @@ class EditorPage(QWidget):
         self._refresh_all()
 
     def _pedal_program(self, n):
+        """Patch changed on the pedal (footswitch): the patch left gets its changes kept or dropped."""
+        if self.program >= 0 and n != self.program and self.edited:
+            old, keep = self.program, self._leave(ask=False)
+            self.live.put_memory(old, keep)
+            what = "gravadas" if self.win.cfg["auto_save"] else "descartadas"
+            self.win.statusBar().showMessage(f"Mudanças do patch {old:02d} {what}.", 6000)
         self.patch_no.setText(f"Patch {n:02d} · carregando...")
 
     def _pedal_param(self, slot, prm, value):
@@ -837,15 +922,33 @@ class EditorPage(QWidget):
         if QMessageBox.question(self, "PedalForge",
                                 f"Trocar de lugar os patches {a:02d} ({na}) e {b:02d} ({nb})?\n\n"
                                 "Isso grava os dois na memória da pedaleira. Antes, o PedalForge guarda uma cópia "
-                                f"dos dois em {settings.DIR / 'backups'}.") != QMessageBox.Yes:
+                                f"dos dois em {settings.backups(self.win.cfg)}.") != QMessageBox.Yes:
             return
-        self.live.swap_patches(a, b, settings.DIR / "backups")
+        self.live.swap_patches(a, b, settings.backups(self.win.cfg))
 
     def _read_all(self):
         if not self.live.is_connected:
             return
+        folder = settings.backups(self.win.cfg)
+        name = f"{time.strftime('%Y-%m-%d %H%M')} {self.live.found.name} todos os patches.syx"
+        path, _ = QFileDialog.getSaveFileName(self, "Salvar backup de todos os patches", str(folder / name),
+                                              "SysEx (*.syx)")
+        if not path:
+            return
+        path = Path(path)
+        if path.suffix.lower() != ".syx":
+            path = path.with_name(path.name + ".syx")
         self.reading_all = True
-        self.live.read_all(settings.DIR / "backups")
+        self.live.read_all(path)
+
+    def _restore(self):
+        if not self.live.is_connected:
+            return
+        folder = settings.backups(self.win.cfg)
+        path, _ = QFileDialog.getOpenFileName(self, "Restaurar backup", str(folder if folder.exists() else Path.home()),
+                                              "SysEx (*.syx);;Todos os arquivos (*)")
+        if path:
+            self._import(path, restore=True)
 
     def _named(self, n, name):
         self._set_name(n, name, save=False)
@@ -864,19 +967,24 @@ class EditorPage(QWidget):
         settings.save(self.win.cfg)
         self.win.statusBar().showMessage(f"Patch exportado: {path}", 8000)
 
-    def _import(self):
+    def _import(self, path=None, restore=False):
         if not self.live.is_connected:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Importar .syx", self.win.cfg.get("syx_folder", ""),
-                                              "SysEx (*.syx);;Todos os arquivos (*)")
         if not path:
-            return
-        self.win.cfg["syx_folder"] = str(Path(path).parent)
-        settings.save(self.win.cfg)
+            path, _ = QFileDialog.getOpenFileName(self, "Importar .syx", self.win.cfg.get("syx_folder", ""),
+                                                  "SysEx (*.syx);;Todos os arquivos (*)")
+            if not path:
+                return
+            self.win.cfg["syx_folder"] = str(Path(path).parent)
+            settings.save(self.win.cfg)
         items, other = patch.read_syx(Path(path).read_bytes(), self.live.model)
         if not items:
             QMessageBox.warning(self, "PedalForge", f"Nenhum patch da {self.live.found.name} neste arquivo"
                                 + (f" ({other} mensagem(ns) de outra pedaleira ou com erro)." if other else "."))
+            return
+        if restore and (len(items) == 1 or any(n is None for n, _ in items)):
+            QMessageBox.warning(self, "PedalForge", "Este arquivo não é um backup de patches (tem um patch avulso ou "
+                                "patches sem número). Para carregar um patch avulso, use \"Importar...\".")
             return
         if len(items) == 1:
             p = items[0][1]
@@ -896,9 +1004,9 @@ class EditorPage(QWidget):
         if QMessageBox.question(self, "PedalForge", f"Restaurar {len(items)} patches ({nums[0]:02d} a {nums[-1]:02d}) "
                                 f"deste arquivo na pedaleira?\n\n{names}\n\nOs patches com esses números são "
                                 f"substituídos. Antes, o PedalForge guarda um backup de todos em "
-                                f"{settings.DIR / 'backups'}.") != QMessageBox.Yes:
+                                f"{settings.backups(self.win.cfg)}.") != QMessageBox.Yes:
             return
-        self.live.write_patches(items, settings.DIR / "backups")
+        self.live.write_patches(items, settings.backups(self.win.cfg))
 
     def _written(self, count, path):
         settings.save(self.win.cfg)
@@ -927,7 +1035,8 @@ class EditorPage(QWidget):
             if self.live.is_connected:
                 self.banner.hide()
         for w in (self.board_scroll, self.library, self.btn_store, self.btn_discard, self.btn_reload, self.patches,
-                  self.btn_read_all, self.chain, self.patch_name, self.btn_export, self.btn_import):
+                  self.btn_read_all, self.btn_restore, self.chain, self.patch_name, self.btn_export,
+                  self.btn_import):
             w.setEnabled(not text)
 
     def _patches_swapped(self, a, b, name_a, name_b):
@@ -1044,7 +1153,11 @@ class EditorPage(QWidget):
         self._refresh_all()
 
     def _discard(self):
-        if self.program >= 0:
+        orig = self.stored_copy
+        if orig is not None:                                    # selecting the patch again would let the
+            self.held = False                                   # pedal's AUTO SAVE store the changes
+            self.live.send_patch(copy.deepcopy(orig))
+        elif self.program >= 0:
             self.live.select_patch(self.program)
             self.live.program = self.program
         else:
@@ -1095,6 +1208,7 @@ class EditorPage(QWidget):
         self._refresh_knobs()
         self._refresh_library()
         self._refresh_dsp()
+        self._refresh_foot()
 
     def _refresh_slot(self, k):
         s = self.patch.slots[k]

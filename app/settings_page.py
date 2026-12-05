@@ -35,7 +35,7 @@ LOCAL_DATA = [
     ("logs", "Registros das gravações", "Usados no diagnóstico.", True),
     ("editshare", "Arquivos de trabalho do Edit&Share",
      "O que já está instalado no Edit&Share não muda e ainda pode ser removido.", True),
-    ("backups", "Backups de patches (.syx)", "Cópias feitas antes de gravar ou trocar patches. Não dá para desfazer.", False),
+    ("backups", "Backups de patches (.syx)", "Os .syx da pasta de backups (Editor de patches, acima). Não dá para desfazer.", False),
     ("settings", "Configurações",
      "Pedaleira, porta MIDI, caminhos do updater e das pastas, preferências (também as do Loader antigo).", False),
 ]
@@ -332,7 +332,39 @@ class SettingsPage(QWidget):
         v.addWidget(self._check("Mudanças tocam na hora na pedaleira (modo editor)", "live_edit"))
         v.addWidget(label("Desligado, o que você muda fica só na tela até \"Salvar no pedal\".", "faint"))
         v.addWidget(self._check("Pedir confirmação antes de \"Salvar no pedal\"", "confirm_store"))
+        v.addWidget(label("Pasta dos backups de patches", "h3"))
+        r = QHBoxLayout()
+        self.backup_dir = label("", "path")
+        self.backup_dir.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        r.addWidget(self.backup_dir)
+        b = QPushButton("Escolher pasta...")
+        b.clicked.connect(self._pick_backups)
+        r.addWidget(b)
+        b = QPushButton("Abrir a pasta")
+        b.clicked.connect(lambda: self._open_folder(settings.backups(self.cfg)))
+        r.addWidget(b)
+        r.addStretch(1)
+        v.addLayout(r)
+        v.addWidget(label("O backup manual pergunta onde salvar, começando por aqui. Os automáticos (antes de importar, "
+                          "restaurar ou trocar patches) vão direto para esta pasta. Para voltar a um backup: "
+                          "Patches → \"Restaurar backup...\".", "faint", wrap=True))
         return f
+
+    def _pick_backups(self):
+        old = settings.backups(self.cfg)
+        folder = QFileDialog.getExistingDirectory(self, "Pasta dos backups de patches", str(old))
+        if not folder or Path(folder).resolve() == old.resolve():
+            return
+        n = len(list(old.glob("*.syx"))) if old.is_dir() else 0
+        if n and QMessageBox.question(self, "PedalForge", f"Mover os {n} backup(s) que já existem para a pasta nova?"
+                                      ) == QMessageBox.Yes:
+            try:
+                settings.move_backups(old, folder)
+            except OSError as e:
+                QMessageBox.warning(self, "PedalForge", f"Nem todos os backups foram movidos:\n\n{e}")
+        self._set("backup_dir", folder)
+        self.backup_dir.setText(folder)
+        self._refresh_local_data()
 
     def _irs(self):
         f, v = self._card("IRs", "Como cada IR novo entra no CabIR. Dá para mudar depois, IR por IR.")
@@ -390,8 +422,9 @@ class SettingsPage(QWidget):
         return f
 
     def _local_data(self):
-        f, v = self._card("Dados locais", "O que o PedalForge guarda neste computador, em %APPDATA%\\pedalforge. Imagens "
-                          "geradas, projetos e IRs nas suas pastas nunca são apagados por aqui.")
+        f, v = self._card("Dados locais", "O que o PedalForge guarda neste computador, em %APPDATA%\\pedalforge (os "
+                          "backups de patches ficam na pasta escolhida em Editor de patches). Imagens geradas, projetos "
+                          "e IRs nas suas pastas nunca são apagados por aqui.")
         self.data_checks = {}
         for key, title, note, on in LOCAL_DATA:
             box = QVBoxLayout()
@@ -419,14 +452,18 @@ class SettingsPage(QWidget):
         v.addLayout(r)
         return f
 
+    def _data_dir(self, key):
+        return settings.backups(self.cfg) if key == "backups" else settings.DIR / LOCAL_DIRS[key]
+
     def _data_size(self, key):
         """Bytes the item takes now (the patch names and settings are counted as their share of app.json)."""
         if key == "patch_names":
             return len(json.dumps(self.cfg.get("patch_names", {}), ensure_ascii=False).encode())
         if key == "settings":
             return sum(p.stat().st_size for p in (settings.FILE, settings.DIR / "loader.json") if p.exists())
-        folder = settings.DIR / LOCAL_DIRS[key]
-        return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file()) if folder.exists() else 0
+        folder = self._data_dir(key)
+        files = folder.glob("*.syx") if key == "backups" else folder.rglob("*")
+        return sum(p.stat().st_size for p in files if p.is_file()) if folder.exists() else 0
 
     def _refresh_local_data(self):
         for key, title, _note, _on in LOCAL_DATA:
@@ -462,7 +499,11 @@ class SettingsPage(QWidget):
         for k in keys:
             try:
                 if k in LOCAL_DIRS:
-                    shutil.rmtree(settings.DIR / LOCAL_DIRS[k])
+                    if k == "backups":                       # the user's folder: only the .syx files
+                        for f in self._data_dir(k).glob("*.syx"):
+                            f.unlink()
+                    else:
+                        shutil.rmtree(self._data_dir(k))
                 elif k == "patch_names":
                     self.cfg["patch_names"] = {}
             except FileNotFoundError:
@@ -516,6 +557,7 @@ class SettingsPage(QWidget):
         if b:
             b.setChecked(True)
         self.output.setText(c["output"] or "escolhida na primeira vez que gerar")
+        self.backup_dir.setText(str(settings.backups(c)))
         self.filling = False
         self._updater_note()
         self._refresh_updater()

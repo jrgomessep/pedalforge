@@ -45,6 +45,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.cfg = settings.load()
         apply_settings(self.cfg)
+        try:                                     # backups made before the folder could be chosen (in %APPDATA%)
+            settings.move_backups(settings.OLD_BACKUPS, settings.backups(self.cfg))
+        except OSError:
+            pass
         self.found = None
         self.live = Live(self)
         self.live.port_name = self.cfg["midi_port"] or "ZOOM"
@@ -131,6 +135,7 @@ class MainWindow(QMainWindow):
         if self.firmware_page.flashing:
             QMessageBox.warning(self, "PedalForge", "Espere a gravação na pedaleira terminar.")
             return
+        self.editor_page.before_disconnect()
         self.live.disconnect()
         self.root.setCurrentWidget(self.start)
         self.start.detect()
@@ -151,6 +156,7 @@ class MainWindow(QMainWindow):
                 "assim?") != QMessageBox.Yes:
             e.ignore()
             return
+        self.editor_page.before_disconnect()
         self.live.disconnect()
         e.accept()
 

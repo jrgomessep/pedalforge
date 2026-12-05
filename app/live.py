@@ -124,6 +124,11 @@ class Live(QObject):
         """[(n, Patch)] written straight to memory (08). The whole memory is backed up first."""
         self.out.put(("write", (items, backup_dir)))
 
+    def put_memory(self, n, p):
+        """Makes stored patch n equal to p (08, only if it differs). Used after leaving an edited
+        patch: the pedal's own AUTO SAVE may have stored the changes, or not."""
+        self.out.put(("putmem", (n, p)))
+
     def select_patch(self, n):
         self.out.put(("program", n))
 
@@ -168,6 +173,16 @@ class Live(QObject):
             for (slot, p), value in knobs.items():
                 port.send(patch.param(self.model, slot, p, value))
                 time.sleep(SEND_GAP)
+            while True:                                         # then what the window queued on closing
+                try:
+                    kind, arg = self.out.get_nowait()
+                except queue.Empty:
+                    break
+                if kind == "putmem":
+                    self._put_memory(port, *arg)
+                elif kind == "load":
+                    port.send(arg.to_message(self.model))
+                    time.sleep(0.3)
         except Exception as e:                                 # noqa: BLE001 (cable pulled, etc.)
             reason = f"A conexão com a pedaleira caiu: {e}"
         finally:
@@ -234,6 +249,8 @@ class Live(QObject):
                     self.busy.emit("")
             elif kind == "dump":
                 self._dump(port)
+            elif kind == "putmem":
+                self._put_memory(port, *arg)
             elif kind == "store":
                 port.send(patch.store(self.model, arg))
                 time.sleep(0.3)
@@ -275,6 +292,17 @@ class Live(QObject):
                 return m[5] == 0
             self._incoming(port, m)
         return False
+
+    def _put_memory(self, port, n, p):
+        got = self._read_mem(port, n)
+        if got is None or not got[1].same_content(p):
+            if not self._write_mem(port, n, p):
+                self.failed.emit(f"A pedaleira recusou a gravação do patch {n:02d}.")
+                return
+            got = self._read_mem(port, n)
+        if got is not None and getattr(self, "memory", None) is not None:
+            self.memory[n] = got[1]
+            self.patch_named.emit(n, got[1].name)
 
     def _swap(self, port, a, b, backup_dir):
         """a <-> b straight in memory: read both (09), back them up, write each to the other's
@@ -334,7 +362,8 @@ class Live(QObject):
 
     def _read_all(self, port, backup_dir, count):
         """Every patch from memory with the 09 request (about 10 ms each; the pedal stays on the
-        patch it is on). backup_dir None: only the names (done on every connection)."""
+        patch it is on). backup_dir: a folder (file named by the time) or a .syx path; None: only the
+        names (done on every connection)."""
         mems, raw = {}, []
         for n in range(count):
             if self.cancel_read or self.stop_flag:
@@ -355,9 +384,12 @@ class Live(QObject):
                     self._incoming(port, m)
         self.memory = mems
         path = None
-        if backup_dir is not None and raw:
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            path = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_todos_{len(raw)}_patches.syx"
+        if backup_dir is not None and raw:                     # a folder, or the .syx file chosen
+            if backup_dir.suffix.lower() == ".syx":
+                path = backup_dir
+            else:
+                path = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_todos_{len(raw)}_patches.syx"
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"".join(raw))
         self.read_all_done.emit(path, len(mems) < count)
         self._guess_program()
