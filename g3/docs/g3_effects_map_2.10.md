@@ -36,7 +36,7 @@
 | 27 | ZNR | 0xc005c644 | 0xc003bec0 | 12.57 |  | 0xc00c87f0(24), 0xc00c8808(24), 0xc00c9060(60) | THRSH 24/9, DETCT 1/1, Level 150/100 |
 | 28 | NoiseGate | 0xc0059a94 | 0xc0059400 | 12.3 | sim | 0xc00c87f0(24), 0xc00c8808(24), 0xc00c9024(60) | THRSH 24/9, Level 150/100 |
 | 29 | DirtyGate | 0xc0059a94 | 0xc0059400 | 12.3 | sim | 0xc00c87f0(24), 0xc00c8808(24), 0xc00c9024(60) | THRSH 24/9, Level 150/100 |
-| 30 | GraphicEQ | 0xc003acc4 | 0xc00389a0 | 14.95 | sim | 0xc00c8654(136), 0xc00c87f0(24), 0xc00c8808(24) |  |
+| 30 | GraphicEQ | 0xc003acc4 | 0xc00389a0 | 14.95 | sim | 0xc00c8654(136), 0xc00c87f0(24), 0xc00c8808(24) | 160 24/12, 400 24/12, 800 24/12, 3.2k 24/12, 6.4k 24/12, 12k 24/12, Level 150/100 |
 | 31 | ParaEQ | 0xc003acc4 | 0xc00389a0 | 14.95 | sim | 0xc00c8654(136), 0xc00c87f0(24), 0xc00c8808(24) | Freq1 30/8, Q1 5/1, Gain1 24/12, Freq2 30/15, Q2 5/1, Gain2 24/12, Level 150/100 |
 | 32 | CombFLTR | 0xc00308b8 | 0xc0064500 | 15.74 | sim | 0xc00c87f0(24), 0xc00c8808(24), 0xc00c9340(24) | Freq 49/24, Reso 20/15, Mix 100/30, HiDMP 10/6, Level 150/100 |
 | 33 | AutoWah | 0xc0038270 | 0xc0044c60 | 17.6 | sim | 0xc00c6bd8(128), 0xc00c6c58(128), 0xc00c6cd8(24), 0xc00c6cf0(24), 0xc00c87f0(24), 0xc00c8808(24) | Sense 19/17, Reso 10/8, Level 150/100 |

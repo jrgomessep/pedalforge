@@ -114,7 +114,8 @@ def is_code(mem, p):
 
 def name_of(raw):
     z = raw.find(b"\0")
-    nm = raw[: z if z >= 0 else len(raw)]
+    # 0x1F is the display's "Hz" glyph (GraphicEQ's 160, 400 ... 12k): drop it from the name
+    nm = raw[: z if z >= 0 else len(raw)].replace(b"\x1f", b"")
     if 0 < len(nm) <= 10 and re.fullmatch(rb"[ -~]+", nm):
         return nm.decode()
     return None

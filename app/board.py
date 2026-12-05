@@ -5,135 +5,15 @@ import math
 
 from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPoint, QPointF, QPropertyAnimation, QRect, QRectF,
                             QSize, Qt, Signal)
-from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion,
-                           QRadialGradient)
+from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion)
 from PySide6.QtWidgets import QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from . import effects, theme
 
-# ------------------------------------------------------------------ looks
-# pedal: ("pedal", shape, (c1, c2), ink, cap, knob indexes); amp: ("amp", layout, tolex, panel, grille, piping, cap, logo ink)
-SHAPES = {
-    "compact": dict(w=132, h=230, r=10, knob=26, title=15, sub="COMPACT"),
-    "ts": dict(w=140, h=236, r=8, knob=30, title=15, sub="OVERDRIVE"),
-    "mini": dict(w=112, h=200, r=8, knob=22, title=17, sub=""),
-    "wide": dict(w=196, h=210, r=6, knob=34, title=22, sub=""),
-    "tape": dict(w=224, h=232, r=8, knob=26, title=17, sub="TAPE ECHO"),
-    "std": dict(w=132, h=214, r=10, knob=28, title=14, sub=""),
-}
-FORGE = ("pedal", "std", ("#26272c", "#17181b"), "#f2b24c", "black", [0, 1, 2, 3])
-PEDAL_LOOKS = {
-    "ZNR": ("pedal", "std", ("#4b5058", "#30343a"), "#f1f1f1", "black", [0, 1, 2]),
-    "NoiseGate": ("pedal", "std", ("#4b5058", "#30343a"), "#f1f1f1", "black", [0, 1]),
-    "DirtyGate": ("pedal", "std", ("#4b5058", "#30343a"), "#f1f1f1", "black", [0, 1]),
-    "Comp": ("pedal", "compact", ("#3f7fd0", "#2a62ad"), "#101010", "boss", [0, 1, 2]),
-    "M Comp": ("pedal", "mini", ("#eceef1", "#c4c7cc"), "#1d1d1d", "black", [0, 1, 2]),
-    "CabIR": FORGE, "NAM": FORGE,
-    "Booster": ("pedal", "mini", ("#f0f1f3", "#c4c7cc"), "#1d4f8f", "silver", [0, 1, 2]),
-    "OverDrive": ("pedal", "compact", ("#f3d230", "#d9b514"), "#141414", "boss", [0, 1, 2]),
-    "T Scream": ("pedal", "ts", ("#4aa057", "#2f7a3b"), "#f3f3e6", "black", [0, 1, 2]),
-    "Governor": ("pedal", "compact", ("#f08a1d", "#cf6c0a"), "#141414", "boss", [0, 1, 2]),
-    "Dist+": ("pedal", "mini", ("#f4cf22", "#d6ad0b"), "#141414", "black", [0, 1, 2]),
-    "Dist 1": ("pedal", "compact", ("#f07a1c", "#d35e0a"), "#141414", "boss", [0, 1, 2]),
-    "Squeak": ("pedal", "wide", ("#2a2a2c", "#141416"), "#f2f2f2", "black", [0, 1, 2]),
-    "FuzzSmile": ("pedal", "wide", ("#5a8fd0", "#3a6fb0"), "#f5f5f5", "silver", [0, 1, 2]),
-    "GreatMuff": ("pedal", "wide", ("#e3e5e8", "#a9adb3"), "#c21f1f", "black", [0, 1, 2]),
-    "MetalWRLD": ("pedal", "compact", ("#3a3b3f", "#1f2023"), "#ff8a2a", "boss", [0, 1, 2]),
-    "HotBox": ("pedal", "mini", ("#c42a2a", "#931a1a"), "#f3f3f3", "black", [0, 1, 2]),
-    "Z Wild": ("pedal", "std", ("#fbfbf9", "#e2e2de"), "#111111", "black", [0, 1, 2]),
-    "Chorus": ("pedal", "compact", ("#6cb6e0", "#3f8fc0"), "#141414", "boss", [0, 1, 2, 3]),
-    "StereoCho": ("pedal", "std", ("#7cc8db", "#58a9be"), "#0f2a33", "cream", [0, 1, 2]),
-    "Phaser": ("pedal", "mini", ("#f07428", "#cf5612"), "#2a1205", "black", [0]),
-    "Comp+Phsr": ("pedal", "std", ("#f07428", "#cf5612"), "#2a1205", "black", [0, 1, 2]),
-    "Flanger": ("pedal", "compact", ("#8d5bc8", "#6d3ea8"), "#f5f5f5", "boss", [0, 1, 2, 3]),
-    "Tremolo": ("pedal", "compact", ("#3fae6b", "#2a8a50"), "#101010", "boss", [0, 1, 2]),
-    "TheVibe": ("pedal", "wide", ("#2b2e33", "#16181b"), "#e7d6a8", "cream", [0, 1, 2]),
-    "Delay": ("pedal", "compact", ("#f2f2f2", "#cfd1d4"), "#1d4f8f", "boss", [0, 1, 2]),
-    "AnalogDly": ("pedal", "mini", ("#4f8a4a", "#356a31"), "#f3f3f3", "cream", [0, 1, 2]),
-    "TapeEcho": ("pedal", "tape", ("#3c4b40", "#26312a"), "#f1ead2", "cream", [0, 1, 2]),
-    "PitchDly": ("pedal", "std", ("#3a72b4", "#25528a"), "#ffffff", "black", [0, 1, 2]),
-    "Hall": ("pedal", "std", ("#5d48a0", "#3f2f74"), "#ffffff", "cream", [0, 1, 2]),
-    "Room": ("pedal", "std", ("#5d48a0", "#3f2f74"), "#ffffff", "cream", [0, 1, 2]),
-    "Spring": ("pedal", "std", ("#5d48a0", "#3f2f74"), "#ffffff", "cream", [0, 1, 2]),
-    "HD Reverb": ("pedal", "std", ("#5d48a0", "#3f2f74"), "#ffffff", "cream", [0, 1, 2]),
-    "PedalVx": ("pedal", "wide", ("#2a2a2c", "#141416"), "#e8e8e8", "black", [0, 1]),
-    "PedalCry": ("pedal", "wide", ("#2a2a2c", "#141416"), "#e8e8e8", "black", [0, 1]),
-    "Cry": ("pedal", "wide", ("#2a2a2c", "#141416"), "#e8e8e8", "black", [0, 1, 2]),
-}
-AMP_LOOKS = {
-    "FD COMBO": ("combo", "black", "black", "silver", None, "skirt", "#f4f4f4"),
-    "FD VIBRO": ("combo", "black", "black", "silver", None, "skirt", "#f4f4f4"),
-    "DELUXE-R": ("combo", "black", "black", "silver", None, "skirt", "#f4f4f4"),
-    "US BLUES": ("combo", "tweed", "brown", "basket", None, "brown", "#3a2410"),
-    "VX COMBO": ("combo", "black", "copper", "wine", "#d9c8a0", "cream", "#e8d9b0"),
-    "VX JMI": ("combo", "black", "copper", "wine", "#d9c8a0", "cream", "#e8d9b0"),
-    "BG CRUNCH": ("combo", "black", "black", "black", None, "black", "#d8d8d8"),
-    "BG DRIVE": ("combo", "black", "black", "black", None, "black", "#d8d8d8"),
-    "MATCH 30": ("combo", "cream", "cream", "basket", None, "cream", "#3a2a1a"),
-    "TONE CITY": ("combo", "black", "cream", "wine", "#e9dfc6", "black", "#f0e6cc"),
-    "TW ROCK": ("combo", "black", "silver", "silver", None, "black", "#1c1c1c"),
-    "B-BREAKER": ("combo", "black", "gold", "basket", "#ececec", "gold", "#1c1c1c"),
-    "CAR DRIVE": ("combo", "black", "black", "black", None, "silver", "#d8d8d8"),
-    "HW STACK": ("stack", "black", "silver", "silver", None, "black", "#1c1c1c"),
-    "MS 1959": ("stack", "black", "gold", "basket", "#ececec", "gold", "#1c1c1c"),
-    "MS CRUNCH": ("stack", "black", "gold", "basket", "#ececec", "gold", "#1c1c1c"),
-    "MS DRIVE": ("stack", "black", "gold", "basket", "#ececec", "gold", "#1c1c1c"),
-    "TANGERINE": ("stack", "orange", "cream", "basket", None, "black", "#f4ead2"),
-    "DZ DRIVE": ("stack", "black", "black", "black", None, "black", "#d8d8d8"),
-    "BGN DRIVE": ("stack", "black", "cream", "black", None, "black", "#f0e6cc"),
-    "ALIEN": ("stack", "black", "black", "black", "#9aa0a7", "silver", "#d8d8d8"),
-    "REVO-1": ("stack", "black", "silver", "black", None, "black", "#d8d8d8"),
-}
-AMP_KNOBS = [0, 3, 4, 5, 6, 2]                     # Gain, Trebl, Middl, Bass, Prese, Level
-TOLEX = {"black": ("#232326", "#151517"), "tweed": ("#d6b77a", "#a8854a"), "cream": ("#efe4c8", "#cdbf9c"),
-         "orange": ("#e06a22", "#b44e12")}
-PANELS = {"black": ("#1a1a1a", "#0e0e0e", "#f2f2f2"), "gold": ("#f4dc90", "#c39a3c", "#2a1d05"),
-          "cream": ("#f3ead2", "#d9cdab", "#3a2a1a"), "silver": ("#e6e8eb", "#aeb3b9", "#1a1a1a"),
-          "brown": ("#8a5a34", "#5e3a1e", "#f3e6c8"), "copper": ("#c98a4a", "#8e5a28", "#1e1206")}
-GRILLES = {"silver": ("#dadde1", "#9aa0a7"), "black": ("#2e2e30", "#121214"), "wine": ("#7e2434", "#4a121c"),
-           "basket": ("#d9ccae", "#968a71")}
-CAPS = {"black": ("#4a4a4a", "#0d0d0d", "#f2f2f2"), "boss": ("#5c5c5c", "#111111", "#f2f2f2"),
-        "cream": ("#fbf6e6", "#cfc6a8", "#222222"), "silver": ("#ffffff", "#9aa0a7", "#222222"),
-        "gold": ("#fff1c2", "#b8902e", "#222222"), "brown": ("#9a6a46", "#3a2010", "#f3e6c8"),
-        "skirt": ("#dfe2e6", "#151515", "#f2f2f2")}
-PEDAL_ZOOM, AMP_ZOOM = 0.8, 0.7
+# ------------------------------------------------------------------ looks (app/looks.py, copied from the mockup)
+from .looks import lin, look_for, paint_amp, paint_pedal, size_of  # noqa: E402
+
 COL_MIN, GAP, STRIP_H, CABLE_TOP = 144, 22, 50, 46
-
-
-def look_for(effect):
-    if effect.cat == "amp":
-        return ("amp",) + AMP_LOOKS.get(effect.name, ("combo", "black", "black", "black", None, "black", "#d8d8d8"))
-    if effect.name in PEDAL_LOOKS:
-        return PEDAL_LOOKS[effect.name]
-    c = QColor(effect.colour)
-    return ("pedal", "std", (c.lighter(118).name(), c.darker(125).name()), "#f4f4f4", "black", [0, 1, 2])
-
-
-def size_of(look):
-    if look[0] == "pedal":
-        s = SHAPES[look[1]]
-        return s["w"], s["h"], PEDAL_ZOOM
-    return (296, 262, AMP_ZOOM) if look[1] == "stack" else (296, 245, AMP_ZOOM)
-
-
-def lin(x0, y0, x1, y1, c0, c1):
-    g = QLinearGradient(x0, y0, x1, y1)
-    g.setColorAt(0, QColor(c0))
-    g.setColorAt(1, QColor(c1))
-    return QBrush(g)
-
-
-def weave(p, rect, a, b):
-    p.fillRect(rect, QColor(a))
-    p.save()
-    p.setClipRect(rect)
-    pen = QPen(QColor(b), 1.4)
-    p.setPen(pen)
-    x0, y0, w, h = rect.left(), rect.top(), rect.width(), rect.height()
-    for k in range(-int(h), int(w), 4):
-        p.drawLine(QPointF(x0 + k, y0), QPointF(x0 + k + h, y0 + h))
-        p.drawLine(QPointF(x0 + k + h, y0), QPointF(x0 + k, y0 + h))
-    p.restore()
 
 
 class SlotWidget(QWidget):
@@ -156,7 +36,7 @@ class SlotWidget(QWidget):
         self.active_knob = None
         self.stage_h = 200
         self.hits = []                              # [(QRectF in widget coords, ("knob", k) | ("switch",))]
-        self.look = ("pedal", "std", ("#26272c", "#17181b"), "#f4f4f4", "black", [])
+        self.look = ("pedal", "std", ("#26272c", "#17181b"), "#f4f4f4", "black", ())
         w, h, z = size_of(self.look)
         self.dims = (w, h, z, w * z, h * z, max(COL_MIN, math.ceil(w * z)))
         self.lifted = False                         # being dragged: an outline stays in its place
@@ -222,7 +102,7 @@ class SlotWidget(QWidget):
         p.translate(off, 4)
         p.scale(z, z)
         if not self.on:
-            p.setOpacity(0.62)
+            p.setOpacity(0.65)
         if self.effect.id == effects.THRU:
             self._empty(p, w, h)
         elif self.look[0] == "amp":
@@ -250,210 +130,13 @@ class SlotWidget(QWidget):
         p.setFont(f)
         p.drawText(QRectF(0, h / 2 - 6, w, 40), Qt.AlignHCenter | Qt.AlignTop, "slot vazio\nescolha na biblioteca")
 
-    def _knob(self, p, cx, cy, size, k, ink, cap, font_px, label=True):
-        if k >= len(self.knobs) or k >= len(self.effect.params):
-            return
-        name, mx, _ = self.effect.params[k]
-        v = self.knobs[k]
-        c0, c1, ptr = CAPS[cap]
-        r = size / 2
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 120))
-        p.drawEllipse(QPointF(cx, cy + 2), r, r)
-        g = QRadialGradient(QPointF(cx - r * 0.25, cy - r * 0.3), r * 1.3)
-        g.setColorAt(0, QColor(c0))
-        g.setColorAt(0.75, QColor(c1))
-        p.setBrush(QBrush(g))
-        p.drawEllipse(QPointF(cx, cy), r, r)
-        if cap == "skirt":
-            p.setBrush(QColor("#9ca1a7"))
-            p.drawEllipse(QPointF(cx, cy), r * 0.55, r * 0.55)
-        ang = math.radians(-135 + 270 * (v / mx if mx else 0))
-        p.setPen(QPen(QColor(ptr), 2.2, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(QPointF(cx + math.sin(ang) * r * 0.2, cy - math.cos(ang) * r * 0.2),
-                   QPointF(cx + math.sin(ang) * (r - 2), cy - math.cos(ang) * (r - 2)))
-        active = self.active_knob == k
-        if active:
-            p.setPen(QPen(QColor(242, 178, 76, 230), 2))
-            p.setBrush(Qt.NoBrush)
-            p.drawEllipse(QPointF(cx, cy), r + 2, r + 2)
-        if label:
-            f = QFont(self.font())
-            f.setPixelSize(font_px)
-            f.setBold(True)
-            p.setFont(f)
-            p.setPen(QColor(ink))
-            text = str(effects.shown(name, v)) if active else name.upper()
-            p.drawText(QRectF(cx - 30, cy + r + 2, 60, font_px + 4), Qt.AlignHCenter | Qt.AlignTop, text)
-        self.hits.append((QRectF(cx - r - 3, cy - r - 3, size + 6, size + 6), ("knob", k)))
-
     def _pedal(self, p, w, h):
-        _, shape, (c1, c2), ink, cap, idxs = self.look
-        S = SHAPES[shape]
-        body = QRectF(0, 0, w, h)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 110))
-        p.drawRoundedRect(body.translated(0, 6), S["r"], S["r"])
-        p.setBrush(lin(0, 0, 0, h, c1, c2))
-        p.drawRoundedRect(body, S["r"], S["r"])
-        p.setPen(QPen(QColor(255, 255, 255, 80), 1))
-        p.drawLine(QPointF(S["r"], 1), QPointF(w - S["r"], 1))
-        idxs = [k for k in idxs if k < len(self.effect.params)]
-        many = len(idxs) > 3
-        top = 14
-        if shape == "tape":
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#141414"))
-            p.drawRoundedRect(QRectF(12, 12, w - 24, 76), 4, 4)
-            for x in (w * 0.28, w * 0.72):
-                p.setBrush(QColor("#7a5530"))
-                p.drawEllipse(QPointF(x, 50), 27, 27)
-                p.setBrush(QColor("#1a1a1a"))
-                p.drawEllipse(QPointF(x, 50), 8, 8)
-                p.setBrush(QColor("#d5d8dc"))
-                p.drawEllipse(QPointF(x, 50), 4, 4)
-            top = 100
-        size = S["knob"] - (6 if many else 0)
-        n = len(idxs)
-        if n:
-            per_row = 4 if many and shape in ("wide", "tape") else (2 if many else n)
-            rows = [idxs[i:i + per_row] for i in range(0, n, per_row)]
-            y = top + size / 2
-            for row in rows:
-                gap = (w - 16) / len(row)
-                for j, k in enumerate(row):
-                    small = shape == "ts" and len(row) == 3 and j == 1
-                    s = size - (6 if small else 0)
-                    self._knob(p, 8 + gap * (j + 0.5), y + (14 if small else 0), s, k, ink, cap, 9)
-                y += size + 22
-            top = y - size / 2 - 6 + (12 if shape == "ts" else 0)
-        # LED
-        led_y = top + 6
-        p.setPen(Qt.NoPen)
-        if self.on:
-            g = QRadialGradient(QPointF(w / 2, led_y), 9)
-            g.setColorAt(0, QColor(255, 77, 51, 200))
-            g.setColorAt(1, QColor(255, 77, 51, 0))
-            p.setBrush(QBrush(g))
-            p.drawEllipse(QPointF(w / 2, led_y), 9, 9)
-        p.setBrush(QColor("#ff4d33" if self.on else "#4a2420"))
-        p.drawEllipse(QPointF(w / 2, led_y), 4.5, 4.5)
-        # name plate
-        title_ink = "#1e3d24" if shape == "ts" else ink
-        plate = QRectF(8, led_y + 10, w - 16, S["title"] + (14 if S["sub"] else 6))
-        if shape == "ts":
-            plate = QRectF(10, led_y + 12, w - 20, S["title"] + 20)
-            p.setBrush(lin(0, plate.top(), 0, plate.bottom(), "#ebe6d4", "#cdc6ad"))
-            p.drawRoundedRect(plate, 3, 3)
-        f = QFont(self.font())
-        f.setPixelSize(S["title"])
-        f.setWeight(QFont.Black)
-        p.setFont(f)
-        p.setPen(QColor(title_ink))
-        name = self.effect.name.upper() if shape in ("wide", "tape", "std") else self.effect.name
-        tr = QRectF(plate.left(), plate.top() + (3 if shape == "ts" else 0), plate.width(), S["title"] + 4)
-        p.drawText(tr, Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextSingleLine,
-                   p.fontMetrics().elidedText(name, Qt.ElideRight, int(plate.width())))
-        if S["sub"]:
-            f.setPixelSize(8)
-            f.setWeight(QFont.Bold)
-            f.setLetterSpacing(QFont.AbsoluteSpacing, 1.5)
-            p.setFont(f)
-            p.drawText(QRectF(plate.left(), tr.bottom(), plate.width(), 10), Qt.AlignHCenter, S["sub"])
-        # footswitch
-        if shape == "compact":
-            fr = QRectF(0, h * 0.56, w, h * 0.44)
-            path = QPainterPath()
-            path.addRoundedRect(fr, S["r"], S["r"])
-            p.setPen(Qt.NoPen)
-            p.setBrush(lin(0, fr.top(), 0, fr.bottom(), c2, c1))
-            p.drawPath(path)
-            p.setPen(QPen(QColor(0, 0, 0, 60), 2))
-            for x in range(6, int(w) - 4, 7):
-                p.drawLine(QPointF(x, fr.top() + 6), QPointF(x, fr.bottom() - 6))
-            p.setPen(QPen(QColor(0, 0, 0, 100), 3))
-            p.drawLine(QPointF(0, fr.top()), QPointF(w, fr.top()))
-            self.hits.append((fr, ("switch",)))
-        elif shape == "ts":
-            fr = QRectF(w / 2 - 35, h - 50, 70, 34)
-            p.setPen(QPen(QColor(0, 0, 0, 110), 2))
-            p.setBrush(lin(0, fr.top(), 0, fr.bottom(), "#eef0f2", "#9aa0a6"))
-            p.drawRoundedRect(fr, 4, 4)
-            self.hits.append((fr, ("switch",)))
-        else:
-            c = QPointF(w / 2, h - 32)
-            p.setPen(QPen(QColor(0, 0, 0, 110), 3))
-            g = QRadialGradient(QPointF(c.x() - 5, c.y() - 5), 22)
-            g.setColorAt(0, QColor("#f4f5f7"))
-            g.setColorAt(0.6, QColor("#9ea2a9"))
-            g.setColorAt(1, QColor("#6d7178"))
-            p.setBrush(QBrush(g))
-            p.drawEllipse(c, 18, 18)
-            self.hits.append((QRectF(c.x() - 22, c.y() - 22, 44, 44), ("switch",)))
+        self.hits += paint_pedal(p, self.font(), self.look, self.effect, self.knobs, self.on, self.active_knob,
+                                 effects.shown)
 
     def _amp(self, p, w, h):
-        _, layout, tolex, panel, grille, piping, cap, logo_ink = self.look
-        stack = layout == "stack"
-        t0, t1 = TOLEX[tolex]
-        pa, pb, ink = PANELS[panel]
-        ga, gb = GRILLES[grille]
-        p.setPen(Qt.NoPen)
-        p.setBrush(lin(0, 0, 0, 9, "#2a2a2a", "#0e0e0e"))
-        hw = 90 if stack else 80
-        p.drawRoundedRect(QRectF((w - hw) / 2, 0, hw, 10), 4, 4)
-        head_h = 82 if stack else 236
-        head = QRectF(0, 9, w, head_h)
-
-        def box(r):
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 120))
-            p.drawRoundedRect(r.translated(0, 6), 9, 9)
-            p.setBrush(lin(0, r.top(), 0, r.bottom(), t0, t1))
-            p.drawRoundedRect(r, 9, 9)
-            p.setPen(QPen(QColor(255, 255, 255, 46), 1))
-            p.drawLine(QPointF(r.left() + 9, r.top() + 1), QPointF(r.right() - 9, r.top() + 1))
-        box(head)
-        panel_r = QRectF(9, 18, w - 18, (head_h - 18) if stack else 58)
-        p.setPen(QPen(QColor(0, 0, 0, 100), 1))
-        p.setBrush(lin(0, panel_r.top(), 0, panel_r.bottom(), pa, pb))
-        p.drawRoundedRect(panel_r, 4, 4)
-        ks = [k for k in AMP_KNOBS if k < len(self.effect.params)]
-        span = panel_r.width() - 36
-        for j, k in enumerate(ks):
-            cx = panel_r.left() + 12 + span * (j + 0.5) / len(ks)
-            self._knob(p, cx, panel_r.top() + (panel_r.height() / 2 - 8 if stack else 17), 19, k, ink, cap, 9)
-        jc = QPointF(panel_r.right() - 14, panel_r.center().y() - (0 if stack else 4))
-        p.setPen(QPen(QColor("#8a8f96"), 2))
-        if self.on:
-            g = QRadialGradient(jc, 14)
-            g.setColorAt(0, QColor(255, 77, 51, 160))
-            g.setColorAt(1, QColor(255, 77, 51, 0))
-            p.setBrush(QBrush(g))
-            p.drawEllipse(jc, 13, 13)
-        p.setBrush(QColor("#ff3b1f" if self.on else "#3a1a16"))
-        p.drawEllipse(jc, 7, 7)
-        self.hits.append((QRectF(jc.x() - 12, jc.y() - 12, 24, 24), ("switch",)))
-
-        def grille_at(r):
-            weave(p, r, ga, gb)
-            p.setPen(QPen(QColor(piping), 3) if piping else QPen(QColor(0, 0, 0, 110), 1))
-            p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(r, 4, 4)
-            f = QFont(self.font())
-            f.setPixelSize(14)
-            f.setWeight(QFont.Black)
-            f.setItalic(True)
-            p.setFont(f)
-            p.setPen(QColor(0, 0, 0, 110))
-            p.drawText(QPointF(r.left() + 13, r.top() + 23), self.effect.name)
-            p.setPen(QColor(logo_ink))
-            p.drawText(QPointF(r.left() + 12, r.top() + 22), self.effect.name)
-        if stack:
-            cab = QRectF(0, 9 + head_h + 3, w, 168)
-            box(cab)
-            grille_at(cab.adjusted(9, 9, -9, -9))
-        else:
-            grille_at(QRectF(9, panel_r.bottom() + 8, w - 18, head.bottom() - panel_r.bottom() - 17))
+        self.hits += paint_amp(p, self.font(), self.look, self.effect, self.knobs, self.on, self.active_knob,
+                               effects.shown)
 
     def _strip(self, p, col):
         r = QRectF(1, self.stage_h + 12, col - 2, STRIP_H - 6)
@@ -737,5 +420,5 @@ class Board(QWidget):
         for ain, aout, y in jack_pts:
             for x in (ain, aout):
                 p.setPen(QPen(QColor(0, 0, 0, 140), 1))
-                p.setBrush(lin(x - 5, 0, x + 5, 0, "#7c8087", "#e3e5e8"))
+                p.setBrush(lin(x - 5, 0, x + 5, 0, [(0, "#7c8087"), (0.45, "#e3e5e8"), (1, "#7c8087")]))
                 p.drawRoundedRect(QRectF(x - 5, y - 14, 10, 16), 2, 2)

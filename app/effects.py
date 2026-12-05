@@ -78,6 +78,13 @@ def with_cabir(effects, n_irs=10):
     return effects
 
 
+EQ_GAINS = {"160", "400", "800", "3.2k", "6.4k", "12k", "Gain1", "Gain2"}   # formatter 0xc0023a10, 0..24
+
+
 def shown(param_name, value):
-    """Value as the pedal shows it (PROTOCOL.md section 5: THRSH is stored as shown - 1)."""
+    """Value as the pedal shows it (PROTOCOL.md section 5: THRSH is stored as shown - 1; the EQ gains,
+    GraphicEQ bands and ParaEQ Gain1/2, are stored 0..24 and shown as -12..+12 dB)."""
+    if param_name in EQ_GAINS:
+        db = value - 12
+        return f"{db:+d} dB" if db else "0 dB"
     return value + 1 if param_name == "THRSH" else value
