@@ -98,6 +98,20 @@ Returns the patch currently loaded, including unsaved changes. The pedal also se
 message on its own sometimes (observed when the tuner was turned on). The data layout is in
 section 4.
 
+**Sending a patch - confirmed (2026-12-05).** The same message sent *to* the pedal replaces
+the patch being edited with its contents, name included:
+
+```
+-> F0 52 00 5A 28 <packed data, 104 bytes> F7
+```
+
+Tested on a G3 in editor mode: a dump with only the name changed was sent, and the next dump
+had the new name and the same slots; sending the original back gave a dump identical byte for
+byte. Like any other edit, it is not kept unless the patch is stored (2.8). With store to the
+current patch this is enough to rename a patch, or to copy a patch's contents into another
+patch number (select the target, send the contents, store), which is how PedalForge swaps two
+patches.
+
 ### 2.6 Tempo - confirmed
 
 ```
@@ -130,6 +144,33 @@ the same message when the user saves with its STORE button. Tested with `n` = th
 patch (1): after it, the change was still there with editor mode turned off and on again.
 This **writes to the pedal's memory**. Not known yet: storing to another patch number, and
 what the other bytes mean.
+
+### 2.9 Read a stored patch by number - confirmed (2026-12-05)
+
+```
+-> F0 52 00 5A 09 00 00 <n> F7
+<- F0 52 00 5A 08 00 00 <n> 5B 00 <packed data, 104 bytes> <check, 5 bytes> F7     (120 bytes)
+```
+
+Returns patch `n` (0..99) as stored in memory, without changing the patch on the pedal (the
+patch being edited and its unsaved changes are not touched). `5B 00` is the data size, 91,
+as two 7-bit bytes (low first). The data is packed and laid out like the patch dump (section 4).
+`check` is the CRC-32 of the 91 unpacked bytes, inverted (`crc32(data) ^ 0xFFFFFFFF`), as five
+7-bit bytes, low first. The answer comes in about 5 ms: all 100 patches read in about 0.5 s on a
+G3 in editor mode. Bytes 73..79 may differ between two patches with the same contents: after a
+store, bytes 78-79 stayed with the patch number (open question).
+
+### 2.10 Write a stored patch by number - confirmed (2026-12-05)
+
+```
+-> F0 52 00 5A 08 00 00 <n> 5B 00 <packed data, 104 bytes> <check, 5 bytes> F7     (same format as 2.9)
+<- F0 52 00 5A 00 00 F7                                                             (status: 00 = ok)
+```
+
+Writes patch `n` straight to memory. The patch on the pedal and its unsaved changes are not
+touched. Checked on a G3: patch 97 written with another name, read back with `09`, then restored
+with the original `08` answer and read back identical byte for byte. Swapping two patches this
+way (read both, write each to the other's number, read back) takes about 0.1 s.
 
 ## 3. What the pedal sends by itself
 

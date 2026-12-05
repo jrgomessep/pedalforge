@@ -646,6 +646,7 @@ class FirmwarePage(QWidget):
         box.exec()
         if box.clickedButton() is not go:
             return
+        self.win.live.disconnect()             # the editor holds the MIDI port: free it for the write
         self.flashing = True
         self.cancel_flag = False
         self.win.set_busy(True)

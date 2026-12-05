@@ -82,5 +82,44 @@ QScrollBar:horizontal {{ background: transparent; height: 10px; }}
 QScrollBar::handle:horizontal {{ background: #34373f; border-radius: 4px; min-width: 24px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QFrame#side {{ background: #141519; border-right: 1px solid {BORDER}; }}
+QLabel#caps {{ font-size: 8.5pt; color: {TEXT2}; letter-spacing: 1px; }}
+QListWidget#patchList {{ background: transparent; border: none; padding: 0; outline: none; }}
+QListWidget#patchList::item {{ padding: 7px 8px; border-radius: 7px; }}
+QListWidget#patchList::item:selected {{ background: #262830; color: #ffffff; }}
+QListWidget#patchList::item:hover:!selected {{ background: #1c1d22; }}
+QFrame#banner {{ background: #1d1f24; border: 1px solid {BORDER2}; border-radius: 10px; }}
+QLineEdit#patchName {{ font-family: "Segoe UI"; font-size: 22pt; font-weight: 800; color: #ffffff; background: transparent; border: none; border-bottom: 1px solid #3a3d45; border-radius: 0; padding: 0 0 2px 0; min-width: 260px; }}
+QLineEdit#patchName:focus {{ border-bottom-color: {ACCENT}; }}
+QLabel#patchFloat {{ background: #2e2512; border: 1px solid {ACCENT}; border-radius: 7px; padding: 0 8px; color: #ffe0a8; }}
+QLabel#mono {{ font-family: Consolas, monospace; font-size: 11pt; }}
+QLabel#strong {{ font-weight: 600; }}
+QLabel#dspNum {{ font-family: Consolas, monospace; font-size: 16pt; color: {OK}; }}
+QLabel#dspWarn {{ font-family: Consolas, monospace; font-size: 16pt; color: {ACCENT}; }}
+QLabel#dspBad {{ font-family: Consolas, monospace; font-size: 16pt; color: #ff6b5a; }}
+QFrame#boardWrap {{ background: #5a3a23; border: 1px solid #3b2a1c; border-radius: 14px; }}
+QLabel#boardTitle {{ color: #f0e4d2; font-size: 8.5pt; font-weight: 700; letter-spacing: 1px; }}
+QLabel#boardHint {{ color: #f0e4d2; font-size: 8.5pt; background: rgba(10,10,12,0.6); border-radius: 9px; padding: 3px 10px; }}
+QScrollArea#boardScroll {{ background: transparent; }}
+QLabel#knobName {{ color: #c5c8cf; }}
+QPushButton#chip {{ border-radius: 13px; padding: 4px 11px; min-height: 18px; font-size: 9pt; }}
+QPushButton#chip:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
+QListWidget#library {{ outline: none; }}
+QListWidget#library::item {{ padding: 6px 6px; border-radius: 6px; }}
+QListWidget#library::item:hover {{ background: #26282e; }}
+QSlider::groove:horizontal {{ height: 4px; background: #33363e; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ width: 14px; height: 14px; margin: -6px 0; border-radius: 7px; background: #f4f5f7; border: 2px solid {ACCENT}; }}
+QSlider::handle:horizontal:disabled {{ background: #55585f; border-color: #55585f; }}
+QSlider::sub-page:horizontal:disabled {{ background: #55585f; }}
+QStatusBar {{ background: {PANEL}; color: {OK_TEXT}; }}
+QFrame#chain {{ background: rgba(10,10,12,0.82); border: 1px solid #2a2b30; border-radius: 10px; }}
+QLabel#chainEnd {{ color: #b4b7bf; font-size: 8pt; font-weight: 600; letter-spacing: 1px; padding: 0 8px; }}
+QFrame#wire {{ background: #555862; border: none; }}
+QPushButton#chainItem {{ background: {PANEL2}; border: 1px solid {BORDER2}; border-radius: 6px; padding: 5px 10px; min-height: 18px; font-size: 9pt; }}
+QPushButton#chainItem[sel="true"] {{ border-color: {ACCENT}; }}
+QPushButton#chainItem[off="true"] {{ color: {TEXT3}; }}
+QPushButton#chainItem[drop="true"] {{ border: 2px dashed {ACCENT}; background: {ACCENT_BG}; }}
+QPushButton#chainItem[lifted="true"] {{ color: transparent; border: 1px dashed #555862; background: transparent; }}
 QToolTip {{ background: {PANEL2}; color: {TEXT}; border: 1px solid {BORDER2}; }}
 """

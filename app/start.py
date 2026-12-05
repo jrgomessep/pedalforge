@@ -100,7 +100,6 @@ class StartScreen(QWidget):
         self.detector = Detector(self)
         self.detector.finished.connect(self._detected)
         self._update()
-        self.detect()
 
     def detect(self):
         self.status.setText("Procurando pela USB...")

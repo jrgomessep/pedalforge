@@ -1,0 +1,375 @@
+"""Live connection to the pedal in editor mode. One thread owns the MIDI port: it sends what
+the window queues (knob moves are merged so only the latest value of each knob goes out) and
+turns what the pedal sends into Qt signals."""
+import ctypes
+import queue
+import threading
+import time
+
+from PySide6.QtCore import QObject, Signal
+
+from . import device, patch  # noqa: F401  (device puts loader/ on sys.path)
+
+import zoom_usb                                               # noqa: E402
+
+PATCH_LOAD = 2.0                  # PROTOCOL.md 2.4: a dump 0.6 s after a Program Change still had the old patch
+EFFECT_SETTLE = 0.08              # after an effect type change, before its knobs
+SEND_GAP = 0.012                  # between messages, so a fast knob turn does not flood the pedal
+
+
+class SwapError(Exception):
+    pass
+
+
+class LivePort(zoom_usb.MidiPort):
+    """zoom_usb.MidiPort that also receives and sends short messages (Program Change)."""
+
+    def _on_in(self, h, msg, inst, p1, p2):
+        if msg == 0x3C4:                                       # MIM_LONGDATA
+            self.q.put(p1)
+        elif msg == 0x3C3:                                     # MIM_DATA
+            st = p1 & 0xFF
+            n = 2 if st & 0xF0 in (0xC0, 0xD0) else 1 if st >= 0xF8 else 3
+            self.q.put(("short", bytes((p1 >> (8 * i)) & 0xFF for i in range(n))))
+
+    def recv(self, timeout):
+        end = time.monotonic() + timeout
+        while True:
+            try:
+                item = self.q.get(timeout=max(0.0, end - time.monotonic()))
+            except queue.Empty:
+                return None
+            if isinstance(item, tuple):
+                return item[1]
+            for b, h in self.bufs:
+                if ctypes.addressof(h) == item:
+                    data = b.raw[:h.dwBytesRecorded]
+                    self.winmm.midiInUnprepareHeader(self.hin, ctypes.byref(h), ctypes.sizeof(h))
+                    if self.hin:
+                        self._add(h)
+                    if data:
+                        return data
+
+    def short(self, *data):
+        zoom_usb._check(self.winmm.midiOutShortMsg(self.hout, sum(b << (8 * i) for i, b in enumerate(data))),
+                        "midiOutShortMsg")
+
+
+class Live(QObject):
+    connected = Signal(object)            # device.Found
+    disconnected = Signal(str)            # reason ("" when asked)
+    patch_loaded = Signal(int, object)    # patch number (or -1 if unknown), patch.Patch
+    param_changed = Signal(int, int, int)  # slot, param, value: changed on the pedal
+    program_changed = Signal(int)          # patch selected on the pedal
+    stored = Signal(int)
+    busy = Signal(str)                     # a long job's progress ("" when it ends)
+    patches_swapped = Signal(int, int, str, str)   # a, b, name now in a, name now in b
+    failed = Signal(str)
+    patch_named = Signal(int, str)         # read_all: patch n is called name
+    read_all_done = Signal(object, bool)   # backup file (Path) or None, cancelled
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.thread = None
+        self.stop_flag = False
+        self.out = queue.Queue()
+        self.knobs = {}                    # (slot, param) -> latest value waiting to go out
+        self.lock = threading.Lock()
+        self.found = None
+        self.program = -1
+        self.cancel_read = False
+
+    @property
+    def is_connected(self):
+        return self.thread is not None and self.thread.is_alive() and self.found is not None
+
+    # ---------------------------------------------------------------- window side
+    def connect(self):
+        if self.thread is not None and self.thread.is_alive():
+            return
+        self.stop_flag = False
+        self.found = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def disconnect(self, wait=True):
+        """Editor mode off and port closed (changes not stored are dropped by the pedal)."""
+        self.stop_flag = True
+        if wait and self.thread is not None:
+            self.thread.join(3)
+
+    def set_param(self, slot, p, value):
+        with self.lock:
+            self.knobs[(slot, p)] = value
+
+    def send_sequence(self, params):
+        """[(slot, param, value)] sent in this order (moving effects between slots)."""
+        self.out.put(("sequence", list(params)))
+
+    def send_patch(self, p):
+        """Replaces the patch being edited with p (slots, level, name); nothing is stored."""
+        self.out.put(("load", p))
+
+    def swap_patches(self, a, b, backup_dir):
+        """Patches a and b change places in the pedal's memory (stores twice; backups first)."""
+        self.out.put(("swap", (a, b, backup_dir)))
+
+    def read_all(self, backup_dir, count=100):
+        """Reads every patch (names for the list) and saves them all to one .syx backup."""
+        self.cancel_read = False
+        self.out.put(("read_all", (backup_dir, count)))
+
+    def select_patch(self, n):
+        self.out.put(("program", n))
+
+    def reload(self):
+        self.out.put(("dump", None))
+
+    def store(self, n):
+        self.out.put(("store", n))
+
+    # ---------------------------------------------------------------- port thread
+    def _run(self):
+        try:
+            port = LivePort("ZOOM")
+        except zoom_usb.FlashError as e:
+            self.disconnected.emit(str(e))
+            return
+        reason = ""
+        try:
+            found = self._identify(port)
+            if found is None:
+                reason = "A pedaleira não respondeu. Feche o Edit&Share e tente de novo."
+                return
+            if found.update_mode:
+                reason = "A pedaleira está no modo de atualização. Desligue e ligue para usar o editor."
+                self.found = found
+                self.connected.emit(found)
+                return
+            self.found = found
+            self.model = found.model
+            port.send(patch.editor_mode(self.model, True))
+            self.connected.emit(found)
+            self._dump(port)
+            self._read_all(port, None, 100)                 # names for the list, and which patch is open
+            while not self.stop_flag:
+                self._pump(port)
+                m = port.recv(0.02)
+                while m is not None:
+                    self._incoming(port, m)
+                    m = port.recv(0)
+            with self.lock:                                     # knob moves still waiting go out first
+                knobs, self.knobs = self.knobs, {}
+            for (slot, p), value in knobs.items():
+                port.send(patch.param(self.model, slot, p, value))
+                time.sleep(SEND_GAP)
+        except Exception as e:                                 # noqa: BLE001 (cable pulled, etc.)
+            reason = f"A conexão com a pedaleira caiu: {e}"
+        finally:
+            try:
+                if self.found is not None and not self.found.update_mode:
+                    port.send(patch.editor_mode(self.found.model, False))
+            except Exception:                                   # noqa: BLE001
+                pass
+            port.close()
+            self.found = None
+            self.disconnected.emit(reason)
+
+    def _identify(self, port):
+        for _ in range(4):
+            port.send(bytes([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]))
+            end = time.monotonic() + 1.0
+            while (left := end - time.monotonic()) > 0:
+                m = port.recv(left)
+                if m and len(m) >= 7 and m[1] == 0x7E and m[3:6] == b"\x06\x02\x52":
+                    version = bytes(m[10:14]).decode("ascii", "replace") if len(m) >= 15 else "?"
+                    return device.Found(port.name, m[6], version, device.PEDAL_OF_MODEL.get(m[6]))
+        return None
+
+    def _pump(self, port):
+        with self.lock:
+            knobs, self.knobs = self.knobs, {}
+        for (slot, p), value in knobs.items():
+            port.send(patch.param(self.model, slot, p, value))
+            time.sleep(SEND_GAP)
+        while True:
+            try:
+                kind, arg = self.out.get_nowait()
+            except queue.Empty:
+                return
+            if kind == "program":
+                self._select(port, arg)
+                self._dump(port, wait_change=True)
+            elif kind == "sequence":
+                for slot, p, value in arg:
+                    port.send(patch.param(self.model, slot, p, value))
+                    time.sleep(EFFECT_SETTLE if p == 1 else SEND_GAP)
+            elif kind == "load":
+                port.send(arg.to_message(self.model))
+                time.sleep(0.3)
+                self._dump(port)
+            elif kind == "swap":
+                try:
+                    self._swap(port, *arg)
+                except SwapError as e:
+                    self.failed.emit(str(e))
+                finally:
+                    self.busy.emit("")
+            elif kind == "read_all":
+                try:
+                    self._read_all(port, *arg)
+                finally:
+                    self.busy.emit("")
+            elif kind == "dump":
+                self._dump(port)
+            elif kind == "store":
+                port.send(patch.store(self.model, arg))
+                time.sleep(0.3)
+                m = self._read(port)
+                if m is not None and getattr(self, "memory", None) is not None:
+                    self.memory[arg] = patch.Patch.from_dump(m)
+                self.stored.emit(arg)
+
+    def _select(self, port, n):
+        port.short(0xB0, 0x00, 0x00)
+        port.short(0xB0, 0x20, 0x00)
+        port.short(0xC0, n & 0x7F)
+        self.program = n
+
+    def _read_mem(self, port, n):
+        """(message, Patch) of patch n as stored in memory (09), or None."""
+        port.send(patch.memory_request(self.model, n))
+        end = time.monotonic() + 1.0
+        while (left := end - time.monotonic()) > 0:
+            m = port.recv(left)
+            if m is None:
+                break
+            got = patch.parse_memory(m, self.model)
+            if got is not None and got[0] == n:
+                return m, got[1]
+            if got is None:
+                self._incoming(port, m)
+        return None
+
+    def _write_mem(self, port, n, p):
+        """Writes p to patch n (08) and waits for the pedal's status; True if it answered 0."""
+        port.send(patch.memory_write(self.model, n, p))
+        end = time.monotonic() + 2.0
+        while (left := end - time.monotonic()) > 0:
+            m = port.recv(left)
+            if m is None:
+                break
+            if len(m) == 7 and m[:5] == bytes([0xF0, 0x52, 0x00, self.model, 0x00]):
+                return m[5] == 0
+            self._incoming(port, m)
+        return False
+
+    def _swap(self, port, a, b, backup_dir):
+        """a <-> b straight in memory: read both (09), back them up, write each to the other's
+        number (08) and read them back. The patch on the pedal does not change."""
+        step = lambda text: self.busy.emit(f"Trocando os patches {a:02d} e {b:02d}: {text}")   # noqa: E731
+        step("lendo...")
+        ra, rb = self._read_mem(port, a), self._read_mem(port, b)
+        if ra is None or rb is None:
+            raise SwapError("A pedaleira não mandou os patches. Nada foi gravado.")
+        (ma, pa), (mb, pb) = ra, rb
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        for n, m in ((a, ma), (b, mb)):
+            (backup_dir / f"{stamp}_patch{n:02d}.syx").write_bytes(m)
+        where = (f"Cópias de antes da troca: {backup_dir} ({stamp}_patch{a:02d}.syx e "
+                 f"{stamp}_patch{b:02d}.syx).")
+        step("gravando...")
+        if not self._write_mem(port, b, pa) or not self._write_mem(port, a, pb):
+            raise SwapError("A pedaleira recusou a gravação. " + where)
+        step("conferindo...")
+        for n, want in ((b, pa), (a, pb)):
+            got = self._read_mem(port, n)
+            if got is None or not got[1].same_content(want):
+                raise SwapError(f"O patch {n:02d} não ficou como deveria. " + where)
+        if getattr(self, "memory", None) is not None:
+            self.memory[a], self.memory[b] = pb, pa
+        self.patches_swapped.emit(a, b, pb.name, pa.name)
+        if self.program in (a, b):                       # the open patch moved: follow it
+            self._select(port, b if self.program == a else a)
+            self._dump(port, wait_change=True)
+
+    def _read_all(self, port, backup_dir, count):
+        """Every patch from memory with the 09 request (about 10 ms each; the pedal stays on the
+        patch it is on). backup_dir None: only the names (done on every connection)."""
+        mems, raw = {}, []
+        for n in range(count):
+            if self.cancel_read or self.stop_flag:
+                break
+            port.send(patch.memory_request(self.model, n))
+            end = time.monotonic() + 1.0
+            while (left := end - time.monotonic()) > 0:
+                m = port.recv(left)
+                if m is None:
+                    break
+                got = patch.parse_memory(m, self.model)
+                if got is not None and got[0] == n:
+                    mems[n] = got[1]
+                    raw.append(m)
+                    self.patch_named.emit(n, got[1].name)
+                    break
+                if got is None:
+                    self._incoming(port, m)
+        self.memory = mems
+        path = None
+        if backup_dir is not None and raw:
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            path = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_todos_{len(raw)}_patches.syx"
+            path.write_bytes(b"".join(raw))
+        self.read_all_done.emit(path, len(mems) < count)
+        self._guess_program()
+
+    def _guess_program(self):
+        """Which patch is open, when the pedal did not say: the stored patch equal to it."""
+        cur = getattr(self, "current", None)
+        if self.program >= 0 or cur is None or not getattr(self, "memory", None):
+            return
+        same = [n for n, p in self.memory.items() if p.same_content(cur)]
+        if len(same) == 1:
+            self.program = same[0]
+            self.patch_loaded.emit(self.program, cur)
+
+    def _read(self, port, wait_change=False):
+        """The current patch's dump message (handling other messages meanwhile), or None."""
+        if wait_change:
+            end = time.monotonic() + PATCH_LOAD
+            while time.monotonic() < end:
+                m = port.recv(0.05)
+                if m is not None and not patch.is_dump(m, self.model):
+                    self._incoming(port, m)
+        for _ in range(5):
+            port.send(patch.request_dump(self.model))
+            end = time.monotonic() + 1.0
+            while (left := end - time.monotonic()) > 0:
+                m = port.recv(left)
+                if m is None:
+                    break
+                if patch.is_dump(m, self.model):
+                    return m
+                self._incoming(port, m)
+        return None
+
+    def _dump(self, port, wait_change=False):
+        """Reads the current patch and sends patch_loaded (after a patch change, waits for it to load)."""
+        m = self._read(port, wait_change)
+        if m is not None:
+            self.current = patch.Patch.from_dump(m)
+            self.patch_loaded.emit(self.program, self.current)
+
+    def _incoming(self, port, m):
+        if len(m) == 2 and m[0] & 0xF0 == 0xC0:                # Program Change: patch chosen on the pedal
+            self.program = m[1]
+            self.program_changed.emit(m[1])
+            self._dump(port, wait_change=True)
+            return
+        if patch.is_dump(m, self.model):                       # the pedal sends a dump on its own sometimes
+            self.patch_loaded.emit(self.program, patch.Patch.from_dump(m))
+            return
+        pc = patch.parse_param(m, self.model)
+        if pc is not None:
+            self.param_changed.emit(*pc)

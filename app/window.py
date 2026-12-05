@@ -4,7 +4,9 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLa
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from . import settings
+from .editor import EditorPage
 from .firmware import FirmwarePage
+from .live import Live
 from .start import StartScreen, pedal_name
 from .widgets import Detector, Logo
 
@@ -94,6 +96,10 @@ class SettingsPage(QWidget):
         self.test_btn.setEnabled(False)
         self.test_result.setText("Perguntando à pedaleira...")
         restyle(self.test_result, "muted")
+        live = self.win.live
+        if live.thread is not None and live.thread.is_alive():     # the editor holds the port: ask it instead
+            self._tested(live.found, "" if live.found else "O editor está conectando; tente de novo em instantes.")
+            return
         self.detector.start()
 
     def _tested(self, found, msg):
@@ -116,6 +122,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.cfg = settings.load()
         self.found = None
+        self.live = Live(self)
         self.setWindowTitle("PedalForge")
         self.resize(1280, 820)
         self.root = QStackedWidget()
@@ -132,8 +139,8 @@ class MainWindow(QMainWindow):
         mv.addWidget(self._header())
         self.pages = QStackedWidget()
         self.settings_page = SettingsPage(self)
-        self.pages.addWidget(Placeholder("Editor de patches",
-                                         "Etapa 3: ler o patch pela USB, pedaleira com os visuais, knobs que tocam na hora."))
+        self.editor_page = EditorPage(self)
+        self.pages.addWidget(self.editor_page)
         self.firmware_page = FirmwarePage(self)
         self.pages.addWidget(self.firmware_page)
         self.pages.addWidget(self.settings_page)
@@ -144,6 +151,7 @@ class MainWindow(QMainWindow):
             self._enter()
         else:
             self.root.setCurrentWidget(self.start)
+            self.start.detect()
 
     def _header(self):
         h = QWidget()
@@ -188,13 +196,13 @@ class MainWindow(QMainWindow):
         self.root.setCurrentIndex(1)
         self._go(0)
         self.set_found(self.found)
-        if self.found is None:
-            self.settings_page._test()         # quietly checks the connection; the pill shows the result
+        self.editor_page.connect_pedal()       # editor mode on; the pill shows what answered
 
     def show_start(self):
         if self.firmware_page.flashing:
             QMessageBox.warning(self, "PedalForge", "Espere a gravação na pedaleira terminar.")
             return
+        self.live.disconnect()
         self.root.setCurrentWidget(self.start)
         self.start.detect()
 
@@ -214,6 +222,7 @@ class MainWindow(QMainWindow):
                 "assim?") != QMessageBox.Yes:
             e.ignore()
             return
+        self.live.disconnect()
         e.accept()
 
     def set_found(self, found):
