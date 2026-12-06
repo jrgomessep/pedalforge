@@ -6,8 +6,13 @@ from pathlib import Path
 
 MAP = Path(__file__).resolve().parent.parent / "g3" / "docs" / "g3_effects_map_2.10.md"
 THRU = 107
-CABIR_ID = 9                     # Bomber on the original firmware, CabIR on a PedalForge one
-DSP_LIMIT = 200.0                # measured on the G3 between 190 and 222 (phase F4)
+CABIR_ID = 9                     # Bomber on the original firmware, CabIR or NAM on a PedalForge one
+EMPTIED = {2: "Vazio", 0: "Vazio2"}   # Z-Organ and M-Filter in a NAM image: their code areas hold the weights
+# NAM's declared cost per option = the G3's admission budget (210) - the room left for the other
+# effects (28 / 62), as g3/nam/build_nam.py writes it (OPTIONS, measured 06/12/2026)
+NAM_COST = {"full": 182.0, "eco": 148.0}
+NAM_IRS = 5                      # IRs in the NAM + IR test image (knob IR 0..5)
+DSP_LIMIT = 210.0                # the G3 admits effects up to this sum (209.97 accepted, 210.23 refused)
 DSP_SCALE = 222.0
 DSP_WARN = 180.0                 # amber from here, red from DSP_BAD (Configurações)
 DSP_BAD = 200.0
@@ -76,6 +81,29 @@ def with_cabir(effects, n_irs=10):
                                [("IR", max(0, n_irs - 1), 0), ("HPF", 10, 0), ("LPF", 10, 10), ("Level", 150, 100)],
                                "cab", custom=True)
     return effects
+
+
+def with_nam(effects, option="full", n_irs=NAM_IRS):
+    """The catalogue for a pedal flashed with a NAM image: ID 9 is NAM + IR with the option's
+    declared cost, and Z-Organ/M-Filter play the dry signal. The pedal does not check the DSP sum of
+    a patch sent over MIDI, so the editor's DSP bar is what keeps the patch inside the room."""
+    effects = dict(effects)
+    knobs = [("Input", 100, 50), ("Mix", 100, 100), ("Level", 150, 100)]
+    if n_irs:
+        knobs += [("IR", n_irs, 1), ("HPF", 10, 0), ("LPF", 10, 10)]
+    effects[CABIR_ID] = Effect(CABIR_ID, "NAM", NAM_COST[option], knobs, "amp", custom=True)
+    for i, name in EMPTIED.items():
+        effects[i] = Effect(i, name, effects[i].cost, [], effects[i].cat, custom=True)
+    return effects
+
+
+def catalogue_for(base, slot9):
+    """What ID 9 is on the pedal (Configurações): "cabir", "nam_full", "nam_eco" or "bomber"."""
+    if slot9 == "bomber":
+        return base
+    if slot9 in ("nam_full", "nam_eco"):
+        return with_nam(base, slot9[4:])
+    return with_cabir(base)
 
 
 EQ_GAINS = {"160", "400", "800", "3.2k", "6.4k", "12k", "Gain1", "Gain2"}   # formatter 0xc0023a10, 0..24

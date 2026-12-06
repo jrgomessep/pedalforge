@@ -27,9 +27,62 @@
  * On/off: output = (dry + mix*(wet - dry))*coef[0] + dry*coef[1], the same ramp
  * as cabir_f14.c. With coef[0] = 0 (effect off) the network does not run, and
  * the next engage warms up again (8,192 muted samples, ~190 ms).
+ *
+ * NAM_PROBE (build_nam.py --probe): measures the DSP time of every call with the
+ * C674x time stamp counter (TSCL) and the time between calls (the whole budget for
+ * 8 samples). Every PROBE_N calls it writes, into knobs 4..8 of its own slot in the
+ * patch being edited (FW_EDIT, 11 words per slot; these knobs are bytes 6..10 of
+ * the slot in the 28 dump and the NAM does not use them):
+ *   knob 4/5: average cycles per sample of this effect (low/high byte)
+ *   knob 6/7: cycles per sample between calls = the budget (low/high byte)
+ *   knob 8  : the worst call of the window, cycles per sample / 64 (255 = 16,320 or more)
+ * (no divisions: the firmware has no run-time library; PROBE_N is a power of 2)
+ * Read them with a patch dump (F0 52 00 5A 29 F7). Nothing is stored unless the
+ * patch is saved; the values are rewritten as long as the effect runs.
+ * Every other window is a "page" instead (knob 8 = 128 + page, knobs 4..7 = a
+ * 32-bit value, low byte first), so the timing windows keep knob 8 below 128:
+ *   1 L2CFG   2 L1DCFG   3 L1PCFG   4 work memory start   5 work memory size
+ *   6 MAR of the work memory (bit 0 = cacheable)   7 sizeof(NamState)
+ *   8 worst call since the effect loaded, cycles per sample
+ *   9 calls of the last timing window above 3/4 of the budget (of PROBE_N)
+ *  10 NAM_RATE_STEPS (8 = full rate)
+ *  11 the cabinet's share of the average (NAM_CAB_N), cycles per sample
+ * nam_probe_read.py shows both.
+ *
+ * NAM_RATE_STEPS (build_nam.py --steps N, N < 8): Eco. The network runs N times
+ * per 8-sample callback (44.1 kHz * N / 8), with the cubic resampling of
+ * NAMLite 0.26 (nam_resample.h from ZoomMultistompZDL). Cheaper, duller treble.
+ *
+ * NAM_CAB_N (build_nam.py --ir, nam_cab_g3.h): NAM + IR in one effect. After the
+ * network and Level, a cascade of up to 8 biquads (direct form I, float):
+ * 6 for the cabinet (the IR's magnitude fitted by g3_cab_fit: high-pass, low-pass,
+ * 4 peaking, 0 dB from 200 Hz to 3 kHz), then the HPF and the LPF of CabIR.
+ * Coefficients in the image (.nam_cab), the filter history in work memory after
+ * NamState. Extra knobs:
+ *   3 IR  : 0 = no cabinet, 1..NAM_CAB_N
+ *   4 HPF : 0 off; 1..10 = 40..315 Hz (12 dB/oct.), as CabIR
+ *   5 LPF : 10 off; 0..9 = 3..12 kHz (12 dB/oct.), as CabIR
+ * With NAM_PROBE the probe owns knobs 4..8, so a probe image keeps 3 knobs and
+ * plays the fixed IR/HPF/LPF of NAM_CAB_FIXED_IR/_HPF/_LPF.
  */
 #include "nam_kernel_pedal.h"
 #include "nam_weights_g3.h"
+#ifdef NAM_RATE_STEPS
+#define NAM_ABS(x) _fabsf(x)
+#include "nam_resample.h"
+#endif
+#ifdef NAM_CAB_N
+#include "nam_cab_g3.h"
+#define CAB_SECS 8u                         /* 0..5 cabinet, 6 HPF, 7 LPF */
+typedef struct {
+    float c[CAB_SECS][5];                   /* b0 b1 b2 a1 a2, y = b.x + a1*y1 + a2*y2 */
+    float z[CAB_SECS][4];                   /* x1 x2 y1 y2 */
+} CabState;
+#define CAB_AT(lo)  ((CabState *)((lo) + ((sizeof(NamState) + 7u) & ~7u)))
+#define WORK_NEED   (((sizeof(NamState) + 7u) & ~7u) + sizeof(CabState))
+#else
+#define WORK_NEED   sizeof(NamState)
+#endif
 
 #ifndef FW_CURRENT_SLOT
 #define FW_CURRENT_SLOT 0xC00D7DD8u
@@ -45,6 +98,9 @@
 #endif
 #ifndef FW_WORK
 #define FW_WORK       0xC00C8820u
+#endif
+#ifndef FW_EDIT
+#define FW_EDIT       0xC00C34A8u        /* patch being edited: 6 slots x 11 words (0x28 dump source) */
 #endif
 #ifndef FW_BUF_L
 #define FW_BUF_L      0x11F00140u
@@ -67,6 +123,13 @@
 typedef struct {
     unsigned int mag, phase, clear, warm, ok;
     float mix, in_g, out_g;
+    unsigned int tsc_on, t_prev, n, acc_c, acc_p, max_c;         /* NAM_PROBE */
+    unsigned int max_all, spikes, last_spikes, win, page;        /* NAM_PROBE */
+    unsigned int acc_cab, cab_avg;                               /* NAM_PROBE + NAM_CAB_N */
+    unsigned int cab_key, cab_mask;          /* knobs the coefficients were made for (0 = none yet) */
+#ifdef NAM_RATE_STEPS
+    NamEcoState eco;                                             /* resampler history */
+#endif
 } state_t;
 
 /* phase: 0 = copy the weights, 1 = clear the history, 2 = running */
@@ -96,7 +159,74 @@ static float knob01(int v, int max)
     return (float)v * 0.01f;
 }
 
-void nam_p24(void)
+#ifdef NAM_PROBE
+#include <c6x.h>
+#endif
+
+#ifdef NAM_CAB_N
+/* Knobs -> coefficients, only when they change. A section keeps its history while
+ * its coefficients change (direct form I) and starts from silence when it comes
+ * back on. */
+#pragma FUNC_CANNOT_INLINE(cab_setup)
+static void cab_setup(state_t *st, CabState *cs, unsigned int s)
+{
+    int ir, hpf, lpf;
+    unsigned int key, mask = 0, k, j;
+#ifdef NAM_PROBE
+    ir = NAM_CAB_FIXED_IR; hpf = NAM_CAB_FIXED_HPF; lpf = NAM_CAB_FIXED_LPF;
+    (void)s;
+#else
+    ir = KNOB(s, 3); hpf = KNOB(s, 4); lpf = KNOB(s, 5);
+#endif
+    key = 1u + ((unsigned int)ir & 0xFFu) + (((unsigned int)hpf & 0xFFu) << 8)
+             + (((unsigned int)lpf & 0xFFu) << 16);
+    if (key == st->cab_key)
+        return;
+    st->cab_key = key;
+    if (ir >= 1 && ir <= (int)NAM_CAB_N) {
+        for (k = 0; k < 6u; ++k)
+            for (j = 0; j < 5u; ++j)
+                cs->c[k][j] = nam_cab_ir[ir - 1][k][j];
+        mask |= 0x3Fu;
+    }
+    if (hpf >= 1 && hpf <= 10) {
+        for (j = 0; j < 5u; ++j)
+            cs->c[6][j] = nam_cab_hpf[hpf - 1][j];
+        mask |= 0x40u;
+    }
+    if (lpf >= 0 && lpf <= 9) {
+        for (j = 0; j < 5u; ++j)
+            cs->c[7][j] = nam_cab_lpf[lpf][j];
+        mask |= 0x80u;
+    }
+    for (k = 0; k < CAB_SECS; ++k)
+        if (((mask >> k) & 1u) && !((st->cab_mask >> k) & 1u))
+            for (j = 0; j < 4u; ++j)
+                cs->z[k][j] = 0.0f;
+    st->cab_mask = mask;
+}
+
+/* The active sections over the 8 samples, in place. */
+static inline void cab_run(CabState *restrict cs, unsigned int mask, float *restrict y)
+{
+    unsigned int k, i;
+    for (k = 0; k < CAB_SECS; ++k) {
+        float b0, b1, b2, a1, a2, x1, x2, y1, y2;
+        if (!((mask >> k) & 1u))
+            continue;
+        b0 = cs->c[k][0]; b1 = cs->c[k][1]; b2 = cs->c[k][2]; a1 = cs->c[k][3]; a2 = cs->c[k][4];
+        x1 = cs->z[k][0]; x2 = cs->z[k][1]; y1 = cs->z[k][2]; y2 = cs->z[k][3];
+        for (i = 0; i < 8u; ++i) {
+            float x = y[i], o = b0 * x + b1 * x1 + b2 * x2 + a1 * y1 + a2 * y2;
+            x2 = x1; x1 = x; y2 = y1; y1 = o;
+            y[i] = o;
+        }
+        cs->z[k][0] = x1; cs->z[k][1] = x2; cs->z[k][2] = y1; cs->z[k][3] = y2;
+    }
+}
+#endif
+
+static inline void nam_run(void)
 {
     unsigned int s = CURRENT_SLOT;
     state_t *st;
@@ -118,9 +248,14 @@ void nam_p24(void)
     if (st->mag != MAGIC) {
         st->phase = 0; st->clear = 0; st->warm = 0; st->ok = 0;
         st->mix = 0.0f; st->in_g = 1.0f; st->out_g = 1.0f;
+        st->cab_key = 0; st->cab_mask = 0;
+#ifdef NAM_RATE_STEPS
+        for (i = 0; i < sizeof(st->eco) / sizeof(float); ++i)
+            ((float *)&st->eco)[i] = 0.0f;
+#endif
         st->mag = MAGIC;
     }
-    if (!lo || hi <= lo || hi - lo < sizeof(NamState))
+    if (!lo || hi <= lo || hi - lo < WORK_NEED)
         st->ok = 0, st->phase = 3;               /* no room: dry signal for good */
 
     if (st->phase != 2 || cw == 0.0f) {
@@ -138,6 +273,7 @@ void nam_p24(void)
                 for (i = 0; i < sizeof(net->lpos) / sizeof(net->lpos[0]); ++i)
                     net->lpos[i] = 0;
                 st->warm = 0;
+                st->cab_key = 0; st->cab_mask = 0;   /* the cabinet starts from silence too */
                 st->phase = 2;
             }
         } else if (st->phase == 2) {             /* effect off: park, warm up again later */
@@ -183,7 +319,13 @@ void nam_p24(void)
         }
         st->in_g = in_g; st->out_g = out_g;
     }
+#ifdef NAM_RATE_STEPS
+    nam_eco_down(&st->eco, net->input, NAM_RATE_STEPS);   /* 8 -> N, cubic */
+    nam_block(net, NAM_RATE_STEPS);
+    nam_eco_up(&st->eco, net->output, NAM_RATE_STEPS);    /* N -> 8 */
+#else
     nam_block(net, 8);
+#endif
 
     {
         unsigned int bad = 0;                    /* branch-free check, as in NAMLite 0.26 */
@@ -201,17 +343,121 @@ void nam_p24(void)
         }
     }
     target = st->warm >= WARM ? mix : 0.0f;
+    {
+    float w[8];
+    for (i = 0; i < 8; ++i)
+        w[i] = net->output[i] * net->gain[i];
+#ifdef NAM_CAB_N
+    {
+        CabState *cs = CAB_AT(lo);
+#ifdef NAM_PROBE
+        unsigned int t0 = TSCL;
+#endif
+        cab_setup(st, cs, s);
+        cab_run(cs, st->cab_mask, w);
+#ifdef NAM_PROBE
+        st->acc_cab += TSCL - t0;
+#endif
+    }
+#endif
     for (i = 0; i < 8; ++i) {
-        float l = L[i], r = R[i], y = net->output[i];
+        float l = L[i], r = R[i], y = w[i];
         st->mix += 0.002f * (target - st->mix);
-        y *= net->gain[i];
         if (y > 1.0f) y = 1.0f;
         if (y < -1.0f) y = -1.0f;
         L[i] = (l + st->mix * (y - l)) * cw + l * cd;
         R[i] = (r + st->mix * (y - r)) * cw + r * cd;
     }
+    }
     if (st->warm < WARM) st->warm += 8u;
 }
+
+#ifdef NAM_PROBE
+#define PROBE_N 2048u                        /* calls per window: 16,384 samples, ~0.37 s */
+#define EDIT(k, f) (*(volatile int *)(FW_EDIT + 44u * (k) + 4u * (f)))
+
+void nam_p24(void)
+{
+    unsigned int s = CURRENT_SLOT, t0, t1, k, c, p, worst, dt;
+    state_t *st;
+    if (s > 5u)
+        return;
+    st = (state_t *)STATE(s);
+    if (!st->tsc_on) {                       /* the counter starts on its first write */
+        TSCL = 0;
+        st->tsc_on = 1;
+        st->t_prev = 0;
+    }
+    t0 = TSCL;
+    nam_run();
+    t1 = TSCL;
+    dt = t0 - st->t_prev;
+    st->acc_p += st->t_prev ? dt : 0u;      /* the first call of a load has no period */
+    st->t_prev = t0;
+    c = t1 - t0;
+    st->acc_c += c;
+    if (c > st->max_c) st->max_c = c;
+    if (c > st->max_all) st->max_all = c;
+    /* 3/4 of the budget: the period of the last window (cycles per call) */
+    st->spikes += st->win && c > ((st->win >> 2) * 3u) ? 1u : 0u;
+    if (++st->n < PROBE_N)
+        return;
+    k = s;
+    if ((EDIT(k, 1) & 0xFF) != 9)            /* its own slot in the patch (effect ID 9) */
+        for (k = 0; k < 6u && (EDIT(k, 1) & 0xFF) != 9; ++k)
+            ;
+    st->page = st->page >= 21u ? 0u : st->page + 1u;
+    if (st->page & 1u) {                     /* odd windows: page 1..10 */
+        unsigned int pg = (st->page >> 1) + 1u, v;
+        v = pg == 1u ? *(volatile unsigned int *)0x01840000u
+          : pg == 2u ? *(volatile unsigned int *)0x01840040u
+          : pg == 3u ? *(volatile unsigned int *)0x01840020u
+          : pg == 4u ? WORK_LO(s)
+          : pg == 5u ? WORK_HI(s) - WORK_LO(s)
+          : pg == 6u ? *(volatile unsigned int *)(0x01848000u + 4u * (WORK_LO(s) >> 24))
+          : pg == 7u ? (unsigned int)sizeof(NamState)
+          : pg == 8u ? st->max_all >> 3
+          : pg == 9u ? st->last_spikes
+          : pg == 11u ? st->cab_avg
+#ifdef NAM_RATE_STEPS
+          : NAM_RATE_STEPS;
+#else
+          : 8u;
+#endif
+        if (k < 6u) {
+            EDIT(k, 5) = v & 0xFF;
+            EDIT(k, 6) = (v >> 8) & 0xFF;
+            EDIT(k, 7) = (v >> 16) & 0xFF;
+            EDIT(k, 8) = v >> 24;
+            EDIT(k, 9) = 128u + pg;
+        }
+    } else {
+        c = st->acc_c >> 14;                 /* / (PROBE_N * 8): cycles per sample */
+        p = st->acc_p >> 14;
+        worst = st->max_c >> 9;              /* / 8 / 64 */
+        if (worst > 127u) worst = 127u;
+        if (c > 0xFFFFu) c = 0xFFFFu;
+        if (p > 0xFFFFu) p = 0xFFFFu;
+        if (k < 6u) {
+            EDIT(k, 5) = c & 0xFF;
+            EDIT(k, 6) = c >> 8;
+            EDIT(k, 7) = p & 0xFF;
+            EDIT(k, 8) = p >> 8;
+            EDIT(k, 9) = worst;
+        }
+    }
+    st->win = st->acc_p >> 11;               /* / PROBE_N: cycles per call */
+    st->last_spikes = st->spikes;
+    st->cab_avg = st->acc_cab >> 14;
+    st->acc_cab = 0;
+    st->n = st->acc_c = st->acc_p = st->max_c = st->spikes = 0;
+}
+#else
+void nam_p24(void)
+{
+    nam_run();
+}
+#endif
 
 /* p24 for the entries whose code areas now hold weights (Z-Organ, M-Filter):
  * the dry signal with THRU's gain, so selecting them never runs our data. */

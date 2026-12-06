@@ -57,6 +57,7 @@ def fmt(x):
 
 
 COST_ROLE = Qt.UserRole + 1
+OVER_ROLE = Qt.UserRole + 2            # library: the effect would take the patch past the DSP limit
 
 
 def swatch(colour, on=True):
@@ -76,17 +77,25 @@ def swatch(colour, on=True):
 
 
 class CostDelegate(QStyledItemDelegate):
-    """Library row: the normal item, plus the DSP cost right-aligned in a monospaced font."""
+    """Library row: the normal item, plus the DSP cost right-aligned in a monospaced font. An effect
+    that does not fit the patch's DSP is drawn faded, with its cost in red (it can still be chosen)."""
 
     def paint(self, p, option, index):
+        over = bool(index.data(OVER_ROLE))
+        p.save()
+        if over:
+            p.setOpacity(0.35)
         super().paint(p, option, index)
+        p.restore()
         cost = index.data(COST_ROLE)
         if cost:
             p.save()
             f = QFont("Consolas")
             f.setPointSizeF(9.5)
             p.setFont(f)
-            p.setPen(index.data(Qt.ForegroundRole).color() if index.data(Qt.ForegroundRole) else QColor(theme.TEXT2))
+            if over:
+                p.setOpacity(0.75)
+            p.setPen(QColor(theme.ERROR) if over else QColor(theme.TEXT2))
             p.drawText(option.rect.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, cost)
             p.restore()
 
@@ -535,7 +544,7 @@ class EditorPage(QWidget):
         self.active = None                  # (slot, knob) last turned: its value shows on the board
         self.filter = "all"
         self.fx = effects.load()
-        self.fx_cabir = effects.with_cabir(self.fx)
+        self._cat_key, self._cat = None, None
         self.filling = False
 
         outer = QHBoxLayout(self)
@@ -707,7 +716,7 @@ class EditorPage(QWidget):
         self.dsp_free = label("", "muted")
         row.addWidget(self.dsp_free)
         row.addStretch(1)
-        row.addWidget(label("Limite medido na G3 entre 190 e 222 (fase F4)", "faint"))
+        row.addWidget(label("Limite da G3: 210 (medido no pedal)", "faint"))
         v.addLayout(row)
         self.dsp_meter = DspMeter()
         v.addWidget(self.dsp_meter)
@@ -854,14 +863,17 @@ class EditorPage(QWidget):
         self.fx_none = label("", "faint", wrap=True)
         self.fx_none.hide()
         v.addWidget(self.fx_none)
-        v.addWidget(label("Clique num efeito para colocá-lo no slot selecionado. O custo fica vermelho quando o "
-                          "efeito passaria do limite de DSP.", "faint", wrap=True))
+        v.addWidget(label("Clique num efeito para colocá-lo no slot selecionado. Os apagados, com o custo em "
+                          "vermelho, não cabem no DSP que sobra neste patch.", "faint", wrap=True))
         return f
 
     # ------------------------------------------------------------ connection
     @property
     def catalogue(self):
-        return self.fx_cabir if self.win.cfg.get("cabir", True) else self.fx
+        key = self.win.cfg.get("slot9") or ("cabir" if self.win.cfg.get("cabir", True) else "bomber")
+        if key != self._cat_key:
+            self._cat_key, self._cat = key, effects.catalogue_for(self.fx, key)
+        return self._cat
 
     def connect_pedal(self):
         self.banner_text.setText("Conectando à pedaleira...")
@@ -1590,7 +1602,8 @@ class EditorPage(QWidget):
         if self.patch is None:
             return
         cur = self.patch.slots[self.sel]
-        base = getattr(self, "_dsp_total", 0) - (self.catalogue[cur.effect].cost if cur.effect != effects.THRU else 0)
+        base = sum(self.catalogue[s.effect].cost for k, s in enumerate(self.patch.slots)   # the others' DSP
+                   if k != self.sel and s.effect != effects.THRU)
         self.library.clear()
         query = self.fx_search.text().strip()
         items = sorted((e for e in self.catalogue.values()
@@ -1610,8 +1623,11 @@ class EditorPage(QWidget):
             it.setData(Qt.DecorationRole, QColor(e.colour))
             it.setData(COST_ROLE, cost)
             it.setData(Qt.UserRole, e.id)
-            it.setForeground(QColor(theme.ERROR) if over else QColor(theme.TEXT))
-            it.setToolTip(f"{e.cat_label} · custo {cost or '0'}" + (" · passaria do limite de DSP" if over else ""))
+            it.setData(OVER_ROLE, over)
+            it.setForeground(QColor(theme.TEXT))
+            it.setToolTip(f"{e.cat_label} · custo {cost or '0'}"
+                          + (f" · não cabe: passaria do limite de DSP em {fmt(base + e.cost - effects.DSP_LIMIT)}"
+                             if over else ""))
             if e.id == cur.effect:
                 it.setBackground(QColor(theme.ACCENT_BG))
             self.library.addItem(it)

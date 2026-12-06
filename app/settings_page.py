@@ -295,6 +295,18 @@ class SettingsPage(QWidget):
 
     def _editor(self):
         f, v = self._card("Editor de patches")
+        v.addWidget(label("Efeito no lugar do Bomber (ID 9)", "h3"))
+        self.slot9 = QComboBox()
+        for code, text in (("cabir", "CabIR"), ("nam_full", "NAM + IR · Completa (custo 182)"),
+                           ("nam_eco", "NAM + IR · Econômica (custo 148)"), ("bomber", "Bomber (firmware original)")):
+            self.slot9.addItem(text, code)
+        self.slot9.setFixedWidth(320)
+        self.slot9.currentIndexChanged.connect(
+            lambda i: self._set("slot9", self.slot9.itemData(i), then=self._slot9_changed))
+        v.addWidget(self.slot9)
+        v.addWidget(label("O que está gravado na pedaleira. O NAM ocupa quase todo o DSP: com ele, o medidor mostra "
+                          "quanto sobra para os outros efeitos. Patch mandado pelo app não passa pela conferência da "
+                          "pedaleira, então é o medidor que avisa quando passa.", "faint", wrap=True))
         v.addWidget(label("Medidor de DSP", "h3"))
         r = QHBoxLayout()
         self.spins = {}
@@ -314,7 +326,7 @@ class SettingsPage(QWidget):
             r.addLayout(col)
         r.addStretch(1)
         v.addLayout(r)
-        v.addWidget(label("Na G3 o limite medido ficou entre 190 e 222, conforme os efeitos.", "faint"))
+        v.addWidget(label("Na G3 o pedal aceita efeitos até a soma 210 (medido: 209,97 aceito, 210,23 recusado).", "faint"))
         v.addWidget(label("Roda do mouse nos knobs", "h3"))
         r = QHBoxLayout()
         self.step = QButtonGroup(self)
@@ -546,9 +558,15 @@ class SettingsPage(QWidget):
             subprocess.Popen(["xdg-open", str(folder)])
 
     # ------------------------------------------------------------ refresh
+    def _slot9_changed(self):
+        ed = self.win.editor_page
+        if ed.patch is not None:
+            ed._refresh_all()
+
     def refresh(self):
         self.filling = True
         c = self.cfg
+        self.slot9.setCurrentIndex(max(0, self.slot9.findData(c["slot9"])))
         self.pedal.setText(pedal_name(c["pedal"]))
         for ch in self.checks:
             ch.setChecked(bool(c[ch.key]))

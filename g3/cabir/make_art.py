@@ -31,6 +31,8 @@ F35 = {  # 3x5 (same as ZoomMultistompZDL's Canvas)
     "I": ["111", "010", "010", "010", "111"], "R": ["110", "101", "110", "101", "101"],
     "H": ["101", "101", "111", "101", "101"], "P": ["110", "101", "110", "100", "100"],
     "F": ["111", "100", "110", "100", "100"], "L": ["100", "100", "100", "100", "111"],
+    "N": ["1001", "1101", "1011", "1001", "1001"], "M": ["10001", "11011", "10101", "10001", "10001"],
+    "X": ["101", "101", "010", "101", "101"], "V": ["101", "101", "101", "101", "010"],
 }
 F57 = {
     "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
@@ -38,6 +40,13 @@ F57 = {
     "b": ["10000", "10000", "11110", "10001", "10001", "10001", "11110"],
     "I": ["111", "010", "010", "010", "010", "010", "111"],
     "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+    "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+    "z": ["00000", "00000", "11111", "00010", "00100", "01000", "11111"],
+    "i": ["1", "0", "1", "1", "1", "1", "1"],
+    "o": ["00000", "00000", "01110", "10001", "10001", "10001", "01110"],
 }
 
 
@@ -58,12 +67,18 @@ def width(s, source, scl=1, room=1):
 
 def build_art(m, origin=ZORGAN_ART):
     """CabIR art from the Z-Organ art at origin in firmware m (Mem). Returns (rle, pixels)."""
+    return custom_art(m, "CabIR", ("IR", "HPF", "LPF"), origin)
+
+
+def custom_art(m, title, labels, origin=ZORGAN_ART):
+    """Z-Organ art with `title` on the white panel (5x7 font, 2x) and up to 3 `labels` on the
+    black strip, centred on the knob boxes (empty labels leave the strip blank)."""
     raw, _ = decode(m.raw(origin, 1200))
     p = raw_to_pixels(raw).copy()                 # 1 = ink (black)
 
     # black strip: erase "UPPER LOWER DRY" and write the labels centered in the boxes
     p[4:11, 26:104] = 1
-    for cx, lab in ((41, "IR"), (64, "HPF"), (87, "LPF")):
+    for cx, lab in zip((41, 64, 87), labels):
         w = width(lab, F35)
         text(p, lab, cx - w // 2, 5, F35, 0)
 
@@ -71,8 +86,10 @@ def build_art(m, origin=ZORGAN_ART):
     p[30:57, 30:98] = 0
     for x in range(50, 79):                       # old switch arc below the panel: copy the border
         p[54:62, x] = p[54:62, 46]
-    w = width("CabIR", F57, scl=2)
-    text(p, "CabIR", 64 - w // 2, 31, F57, 1, scl=2)
+    w = width(title, F57, scl=2)
+    if w > 66:
+        raise ValueError(f"title {title!r} too wide for the panel ({w} px)")
+    text(p, title, 64 - w // 2, 31, F57, 1, scl=2)
 
     rle = encode(pixels_to_raw(p))
     raw2, _ = decode(rle)
