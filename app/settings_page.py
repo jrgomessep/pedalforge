@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QHBoxLayout, QLabel, QMessageBox, QPushButton, QRadioButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
+from . import i18n
 from . import device, effects, settings  # noqa: F401  (device puts loader/ on sys.path)
 from .start import pedal_name
 from .widgets import Detector, Task
@@ -403,11 +404,22 @@ class SettingsPage(QWidget):
         col = QVBoxLayout()
         col.setSpacing(4)
         col.addWidget(label("Idioma", "faint"))
-        lang = QComboBox()
-        lang.addItem("Português (Brasil)")
-        lang.setFixedWidth(240)
-        lang.setToolTip("Por enquanto o PedalForge novo só fala português; o inglês vem depois.")
-        col.addWidget(lang)
+        lr = QHBoxLayout()
+        lr.setSpacing(10)
+        self.lang = QComboBox()
+        for code, text in (("", "Automático (idioma do Windows)"), ("pt", "Português (Brasil)"), ("en", "English")):
+            self.lang.addItem(text, code)
+        self.lang.setFixedWidth(240)
+        self.lang.setToolTip("Por enquanto só o tutorial muda de idioma; o resto do app ganha o inglês aos poucos.")
+        self.lang.currentIndexChanged.connect(
+            lambda i: self._set("language", self.lang.itemData(i), then=lambda: i18n.set_lang(self.cfg["language"])))
+        lr.addWidget(self.lang)
+        self.t_tour = QPushButton("Ver o tutorial")
+        self.t_tour.setToolTip("Mostra de novo o tour pelas partes do app")
+        self.t_tour.clicked.connect(lambda: self.win.show_tour())
+        lr.addWidget(self.t_tour)
+        lr.addStretch(1)
+        col.addLayout(lr)
         v.addLayout(col)
         r = QHBoxLayout()
         r.addWidget(self._check("Procurar atualizações ao abrir", "check_updates"))
@@ -568,6 +580,7 @@ class SettingsPage(QWidget):
         c = self.cfg
         self.slot9.setCurrentIndex(max(0, self.slot9.findData(c["slot9"])))
         self.pedal.setText(pedal_name(c["pedal"]))
+        self.lang.setCurrentIndex(max(0, self.lang.findData(c["language"])))
         for ch in self.checks:
             ch.setChecked(bool(c[ch.key]))
         self._fill_ports()
