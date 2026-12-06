@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import theme
+from .i18n import t
 
 F_LO, F_HI = 40.0, 16000.0
 DB_TOP, DB_BOTTOM = 6.0, -36.0
@@ -63,7 +64,7 @@ class ResponsePlot(QWidget):
         p.drawText(QRectF(r.right() - 40, r.bottom() + 16, 40, 14), Qt.AlignRight, "Hz")
 
         if self.grid is None or not self.curves:
-            p.drawText(r, Qt.AlignCenter, self.note or "Escolha um IR para ver a resposta")
+            p.drawText(r, Qt.AlignCenter, self.note or t("Escolha um IR para ver a resposta", "Choose an IR to see its response"))
             return
         ref = self.curves[0][0]
         shift = -float(np.nanmax(ref)) if np.isfinite(np.nanmax(ref)) else 0.0

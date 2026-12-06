@@ -8,6 +8,7 @@ from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPoint, QPoin
 from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion)
 from PySide6.QtWidgets import QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
+from .i18n import num, t
 from . import effects, theme
 
 # ------------------------------------------------------------------ looks (app/looks.py, copied from the mockup)
@@ -130,7 +131,7 @@ class SlotWidget(QWidget):
         p.drawText(QRectF(0, h / 2 - 34, w, 30), Qt.AlignCenter, "+")
         f.setPixelSize(12)
         p.setFont(f)
-        p.drawText(QRectF(0, h / 2 - 6, w, 40), Qt.AlignHCenter | Qt.AlignTop, "slot vazio\nescolha na biblioteca")
+        p.drawText(QRectF(0, h / 2 - 6, w, 40), Qt.AlignHCenter | Qt.AlignTop, t("slot vazio\nescolha na biblioteca", "empty slot\npick from the library"))
 
     def _pedal(self, p, w, h):
         self.hits += paint_pedal(p, self.font(), self.look, self.effect, self.knobs, self.on, self.active_knob,
@@ -157,7 +158,7 @@ class SlotWidget(QWidget):
         f.setBold(False)
         p.setFont(f)
         p.setPen(QColor("#b4b7bf"))
-        cost = f"{self.effect.cost:.2f}".replace(".", ",") if self.effect.id != effects.THRU else "0"
+        cost = num(self.effect.cost) if self.effect.id != effects.THRU else "0"
         text = f"{self.effect.cat_label} · slot {self.slot + 1} · {cost}"
         p.drawText(r.adjusted(10, 0, -8, -5), Qt.AlignLeft | Qt.AlignBottom,
                    p.fontMetrics().elidedText(text, Qt.ElideMiddle, int(r.width() - 18)))
@@ -218,12 +219,12 @@ class SlotWidget(QWidget):
         what = self._hit(e.position())
         if what and what[0] == "knob" and what[1] < len(self.effect.params):
             name, mx, _ = self.effect.params[what[1]]
-            self.setToolTip(f"{name}: {effects.shown(name, self.knobs[what[1]])} (de {effects.shown(name, mx)}) · "
-                            "roda do mouse gira")
+            self.setToolTip(t(f"{name}: {effects.shown(name, self.knobs[what[1]])} (de {effects.shown(name, mx)}) · "
+                            "roda do mouse gira", f"{name}: {effects.shown(name, self.knobs[what[1]])} (of {effects.shown(name, mx)}) · mouse wheel turns it"))
             self.setCursor(Qt.SizeVerCursor)
         else:
-            self.setToolTip("Clique para editar · arraste para trocar de lugar"
-                            + (" · clique no footswitch para ligar/desligar" if what else ""))
+            self.setToolTip(t("Clique para editar · arraste para trocar de lugar", "Click to edit · drag to move it")
+                            + (t(" · clique no footswitch para ligar/desligar", " · click the footswitch to turn it on/off") if what else ""))
             self.setCursor(Qt.PointingHandCursor if what else Qt.OpenHandCursor)
 
     def keyPressEvent(self, e):
@@ -396,8 +397,8 @@ class Board(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect())
         g = QLinearGradient(0, 0, r.width(), 0)
-        for t, c in ((0, "#4f331f"), (0.28, "#6a4429"), (0.55, "#5a3a23"), (0.8, "#6d462a"), (1, "#523520")):
-            g.setColorAt(t, QColor(c))
+        for stop, c in ((0, "#4f331f"), (0.28, "#6a4429"), (0.55, "#5a3a23"), (0.8, "#6d462a"), (1, "#523520")):
+            g.setColorAt(stop, QColor(c))
         p.fillRect(r, QBrush(g))
         p.setPen(QPen(QColor(0, 0, 0, 56), 2))
         for y in range(52, int(r.height()), 52):

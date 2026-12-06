@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 from . import device, theme
+from .i18n import t
 
 
 class Detector(QObject):
@@ -27,7 +28,7 @@ class Detector(QObject):
             except device.NotFound as e:
                 found, msg = None, str(e)
             except Exception as e:                                  # noqa: BLE001 (shown to the user)
-                found, msg = None, f"Erro ao falar com a USB: {e}"
+                found, msg = None, t(f"Erro ao falar com a USB: {e}", f"Error talking to USB: {e}")
             self.busy = False
             self.finished.emit(found, msg)
         threading.Thread(target=run, daemon=True).start()

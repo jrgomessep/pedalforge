@@ -3,12 +3,13 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
                                QWidget)
 
+from .i18n import t
 from . import device
 from .widgets import Detector, Logo
 
-CARDS = [("g3", "Zoom G3", "G3v2 e G3X · firmware 2.10", True),
+CARDS = [("g3", "Zoom G3", t("G3v2 e G3X · firmware 2.10", "G3v2 and G3X · firmware 2.10"), True),
          ("g5", "Zoom G5", "firmware 1.20", True),
-         (None, "Outras pedaleiras", "em breve", False)]
+         (None, t("Outras pedaleiras", "Other pedals"), t("em breve", "coming soon"), False)]
 
 
 class StartScreen(QWidget):
@@ -31,15 +32,15 @@ class StartScreen(QWidget):
         brand.addWidget(name)
         brand.addStretch(1)
         col.addLayout(brand)
-        title = QLabel("Qual pedaleira vamos programar?")
+        title = QLabel(t("Qual pedaleira vamos programar?", "Which pedal are we programming?"))
         title.setObjectName("h1")
         col.addWidget(title)
 
         status_row = QHBoxLayout()
-        self.status = QLabel("Procurando pela USB...")
+        self.status = QLabel(t("Procurando pela USB...", "Searching USB..."))
         self.status.setObjectName("muted")
         status_row.addWidget(self.status)
-        self.retry = QPushButton("Procurar de novo")
+        self.retry = QPushButton(t("Procurar de novo", "Search again"))
         self.retry.clicked.connect(self.detect)
         status_row.addWidget(self.retry)
         status_row.addStretch(1)
@@ -76,7 +77,7 @@ class StartScreen(QWidget):
         cards.addStretch(1)
         col.addLayout(cards)
 
-        self.remember = QCheckBox("Lembrar a escolha e abrir direto da próxima vez")
+        self.remember = QCheckBox(t("Lembrar a escolha e abrir direto da próxima vez", "Remember the choice and open it directly next time"))
         self.remember.setChecked(bool(cfg.get("remember")))
         col.addWidget(self.remember)
         self.go = QPushButton("Continuar")
@@ -87,8 +88,8 @@ class StartScreen(QWidget):
         row.addWidget(self.go)
         row.addStretch(1)
         col.addLayout(row)
-        hint = QLabel("A escolha muda o que o programa sabe da pedaleira (efeitos, firmware, gravação). "
-                      "Dá para trocar depois em Configurações.")
+        hint = QLabel(t("A escolha muda o que o programa sabe da pedaleira (efeitos, firmware, gravação). "
+                      "Dá para trocar depois em Configurações.", "The choice changes what the program knows about the pedal (effects, firmware, flashing). You can change it later in Settings."))
         hint.setObjectName("faint")
         hint.setWordWrap(True)
         col.addWidget(hint)
@@ -102,7 +103,7 @@ class StartScreen(QWidget):
         self._update()
 
     def detect(self):
-        self.status.setText("Procurando pela USB...")
+        self.status.setText(t("Procurando pela USB...", "Searching USB..."))
         self.status.setObjectName("muted")
         self.status.style().polish(self.status)
         self.retry.setEnabled(False)
@@ -112,15 +113,15 @@ class StartScreen(QWidget):
         self.found = found
         self.retry.setEnabled(True)
         if found is None:
-            self.status.setText(f"{msg} Escolha a pedaleira abaixo.")
+            self.status.setText(t(f"{msg} Escolha a pedaleira abaixo.", f"{msg} Choose the pedal below."))
             self.status.setObjectName("muted")
         elif found.pedal:
-            mode = " · modo de atualização" if found.update_mode else ""
-            self.status.setText(f"✓ {found.name} encontrada · versão {found.version}{mode}")
+            mode = t(" · modo de atualização", " · update mode") if found.update_mode else ""
+            self.status.setText(t(f"✓ {found.name} encontrada · versão {found.version}{mode}", f"✓ {found.name} found · version {found.version}{mode}"))
             self.status.setObjectName("ok")
             self.cards[found.pedal].setChecked(True)
         else:
-            self.status.setText(f"Encontrei uma {found.name}, que o PedalForge ainda não suporta.")
+            self.status.setText(t(f"Encontrei uma {found.name}, que o PedalForge ainda não suporta.", f"Found a {found.name}, which PedalForge does not support yet."))
             self.status.setObjectName("error")
         self.status.style().polish(self.status)
 
