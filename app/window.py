@@ -4,6 +4,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
+from .i18n import t
 from . import i18n, settings
 from .editor import EditorPage
 from .firmware import FirmwarePage
@@ -12,7 +13,7 @@ from .settings_page import SettingsPage, apply as apply_settings
 from .start import StartScreen, pedal_name
 from .widgets import Logo
 
-PAGES = ["Patches", "Firmware", "Configurações"]
+PAGES = ["Patches", "Firmware", t("Configurações", "Settings")]
 
 
 def label(text, name=None, wrap=False):
@@ -86,7 +87,7 @@ class MainWindow(QMainWindow):
         old = updates.cleanup_after_update()     # after an update: the old folder goes away
         if old:
             from version import VERSION
-            self.statusBar().showMessage(f"PedalForge atualizado: versão {old} → {VERSION}.", 15000)
+            self.statusBar().showMessage(t(f"PedalForge atualizado: versão {old} → {VERSION}.", f"PedalForge updated: version {old} → {VERSION}."), 15000)
         elif self.cfg["check_updates"]:
             QTimer.singleShot(3000, lambda: self.settings_page.check_updates(quiet=True))
 
@@ -155,7 +156,7 @@ class MainWindow(QMainWindow):
 
     def show_start(self):
         if self.firmware_page.flashing:
-            QMessageBox.warning(self, "PedalForge", "Espere a gravação na pedaleira terminar.")
+            QMessageBox.warning(self, "PedalForge", t("Espere a gravação na pedaleira terminar.", "Wait for the flashing to finish."))
             return
         self.editor_page.before_disconnect()
         self.live.disconnect()
@@ -169,14 +170,14 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         if self.firmware_page.flashing:
-            QMessageBox.warning(self, "PedalForge", "Espere a gravação na pedaleira terminar. Fechar agora deixa a "
-                                "pedaleira no modo de atualização.")
+            QMessageBox.warning(self, "PedalForge", t("Espere a gravação na pedaleira terminar. Fechar agora deixa a "
+                                "pedaleira no modo de atualização.", "Wait for the flashing to finish. Closing now leaves the pedal in update mode."))
             e.ignore()
             return
         if not getattr(self, "updating", False) and self.firmware_page.dirty and self.firmware_page.project.irs \
                 and QMessageBox.question(
-                self, "PedalForge", "O banco de IRs tem alterações que não foram salvas nem gravadas. Sair mesmo "
-                "assim?") != QMessageBox.Yes:
+                self, "PedalForge", t("O banco de IRs tem alterações que não foram salvas nem gravadas. Sair mesmo "
+                "assim?", "The IR bank has changes that were neither saved nor flashed. Quit anyway?")) != QMessageBox.Yes:
             e.ignore()
             return
         self.editor_page.before_disconnect()
@@ -187,10 +188,10 @@ class MainWindow(QMainWindow):
         self.found = found
         pid = self.cfg.get("pedal")
         if found and found.pedal == pid:
-            mode = " · modo de atualização" if found.update_mode else ""
-            self.pill.setText(f"●  {found.name} · versão {found.version}{mode} · USB MIDI")
+            mode = t(" · modo de atualização", " · update mode") if found.update_mode else ""
+            self.pill.setText(t(f"●  {found.name} · versão {found.version}{mode} · USB MIDI", f"●  {found.name} · version {found.version}{mode} · USB MIDI"))
             restyle(self.pill, "pill")
         else:
-            self.pill.setText(f"○  {pedal_name(pid)} · desconectada")
+            self.pill.setText(t(f"○  {pedal_name(pid)} · desconectada", f"○  {pedal_name(pid)} · disconnected"))
             restyle(self.pill, "pillOff")
         self.setWindowTitle(f"PedalForge - {pedal_name(pid)}" if pid else "PedalForge")

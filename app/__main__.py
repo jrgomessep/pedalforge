@@ -4,12 +4,14 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
+from . import i18n, settings
 from .theme import QSS
-from .window import MainWindow
 
 
 def main():
     multiprocessing.freeze_support()      # the CAB fit runs in worker processes (app/fitpool.py), also in the .exe
+    i18n.set_lang(settings.load()["language"])   # before the screens' modules are imported
+    from .window import MainWindow
     app = QApplication(sys.argv)
     app.setApplicationName("PedalForge")
     app.setStyle("Fusion")

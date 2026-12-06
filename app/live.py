@@ -8,6 +8,7 @@ import time
 
 from PySide6.QtCore import QObject, Signal
 
+from .i18n import t
 from . import device, patch  # noqa: F401  (device puts loader/ on sys.path)
 
 import zoom_usb                                               # noqa: E402
@@ -163,10 +164,10 @@ class Live(QObject):
         try:
             found = self._identify(port)
             if found is None:
-                reason = "A pedaleira não respondeu. Feche o Edit&Share e tente de novo."
+                reason = t("A pedaleira não respondeu. Feche o Edit&Share e tente de novo.", "The pedal did not answer. Close Edit&Share and try again.")
                 return
             if found.update_mode:
-                reason = "A pedaleira está no modo de atualização. Desligue e ligue para usar o editor."
+                reason = t("A pedaleira está no modo de atualização. Desligue e ligue para usar o editor.", "The pedal is in update mode. Turn it off and on to use the editor.")
                 self.found = found
                 self.connected.emit(found)
                 return
@@ -198,7 +199,7 @@ class Live(QObject):
                     port.send(arg.to_message(self.model))
                     time.sleep(0.3)
         except Exception as e:                                 # noqa: BLE001 (cable pulled, etc.)
-            reason = f"A conexão com a pedaleira caiu: {e}"
+            reason = t(f"A conexão com a pedaleira caiu: {e}", f"The connection to the pedal dropped: {e}")
         finally:
             try:
                 if self.found is not None and not self.found.update_mode:
@@ -321,7 +322,7 @@ class Live(QObject):
         got = self._read_mem(port, n)
         if got is None or not got[1].same_content(p):
             if not self._write_mem(port, n, p):
-                self.failed.emit(f"A pedaleira recusou a gravação do patch {self.lb(n)}.")
+                self.failed.emit(t(f"A pedaleira recusou a gravação do patch {self.lb(n)}.", f"The pedal refused to write patch {self.lb(n)}."))
                 return
             got = self._read_mem(port, n)
         if got is not None and getattr(self, "memory", None) is not None:
@@ -331,26 +332,26 @@ class Live(QObject):
     def _swap(self, port, a, b, backup_dir):
         """a <-> b straight in memory: read both (09), back them up, write each to the other's
         number (08) and read them back. The patch on the pedal does not change."""
-        step = lambda text: self.busy.emit(f"Trocando os patches {self.lb(a)} e {self.lb(b)}: {text}")   # noqa: E731
-        step("lendo...")
+        step = lambda text: self.busy.emit(t(f"Trocando os patches {self.lb(a)} e {self.lb(b)}: {text}", f"Swapping patches {self.lb(a)} and {self.lb(b)}: {text}"))   # noqa: E731
+        step(t("lendo...", "reading..."))
         ra, rb = self._read_mem(port, a), self._read_mem(port, b)
         if ra is None or rb is None:
-            raise SwapError("A pedaleira não mandou os patches. Nada foi gravado.")
+            raise SwapError(t("A pedaleira não mandou os patches. Nada foi gravado.", "The pedal did not send the patches. Nothing was written."))
         (ma, pa), (mb, pb) = ra, rb
         backup_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         for n, m in ((a, ma), (b, mb)):
             (backup_dir / f"{stamp}_patch{self.lb(n)}.syx").write_bytes(m)
-        where = (f"Cópias de antes da troca: {backup_dir} ({stamp}_patch{self.lb(a)}.syx e "
-                 f"{stamp}_patch{self.lb(b)}.syx).")
-        step("gravando...")
+        where = (t(f"Cópias de antes da troca: {backup_dir} ({stamp}_patch{self.lb(a)}.syx e "
+                 f"{stamp}_patch{self.lb(b)}.syx).", f"Copies from before the swap: {backup_dir} ({stamp}_patch{self.lb(a)}.syx and {stamp}_patch{self.lb(b)}.syx)."))
+        step(t("gravando...", "writing..."))
         if not self._write_mem(port, b, pa) or not self._write_mem(port, a, pb):
-            raise SwapError("A pedaleira recusou a gravação. " + where)
+            raise SwapError(t("A pedaleira recusou a gravação. ", "The pedal refused the write. ") + where)
         step("conferindo...")
         for n, want in ((b, pa), (a, pb)):
             got = self._read_mem(port, n)
             if got is None or not got[1].same_content(want):
-                raise SwapError(f"O patch {self.lb(n)} não ficou como deveria. " + where)
+                raise SwapError(t(f"O patch {self.lb(n)} não ficou como deveria. ", f"Patch {self.lb(n)} did not end up as it should. ") + where)
         if getattr(self, "memory", None) is not None:
             self.memory[a], self.memory[b] = pb, pa
         self.patches_swapped.emit(a, b, pb.name, pa.name)
@@ -376,28 +377,28 @@ class Live(QObject):
         """a -> to straight in memory: the patches from a to `to` are read (09), backed up in one file
         (restorable with "Restaurar backup"), written in their new order (08) and read back."""
         lo, hi = min(a, to), max(a, to)
-        say = lambda text: self.busy.emit(f"Movendo o patch {self.lb(a)} para {self.lb(to)}: {text}")  # noqa: E731
-        say("lendo...")
+        say = lambda text: self.busy.emit(t(f"Movendo o patch {self.lb(a)} para {self.lb(to)}: {text}", f"Moving patch {self.lb(a)} to {self.lb(to)}: {text}"))  # noqa: E731
+        say(t("lendo...", "reading..."))
         got = {}
         for n in range(lo, hi + 1):
             r = self._read_mem(port, n)
             if r is None:
-                raise SwapError(f"A pedaleira não mandou o patch {self.lb(n)}. Nada foi gravado.")
+                raise SwapError(t(f"A pedaleira não mandou o patch {self.lb(n)}. Nada foi gravado.", f"The pedal did not send patch {self.lb(n)}. Nothing was written."))
             got[n] = r
         path = self._backup(backup_dir, f"antes_de_mover_{self.lb(a)}_para_{self.lb(to)}",
                             [got[n][0] for n in range(lo, hi + 1)])
         order = [got[n][1] for n in range(lo, hi + 1)]
         order.insert(to - lo, order.pop(a - lo))
-        where = f"Backup de antes: {path}"
+        where = t(f"Backup de antes: {path}", f"Backup from before: {path}")
         for k, n in enumerate(range(lo, hi + 1)):
-            say(f"gravando {k + 1} de {hi - lo + 1}...")
+            say(t(f"gravando {k + 1} de {hi - lo + 1}...", f"writing {k + 1} of {hi - lo + 1}..."))
             if not self._write_mem(port, n, order[k]):
-                raise SwapError(f"A pedaleira recusou o patch {self.lb(n)}. " + where)
+                raise SwapError(t(f"A pedaleira recusou o patch {self.lb(n)}. ", f"The pedal refused patch {self.lb(n)}. ") + where)
         say("conferindo...")
         for k, n in enumerate(range(lo, hi + 1)):
             r = self._read_mem(port, n)
             if r is None or not r[1].same_content(order[k]):
-                raise SwapError(f"O patch {self.lb(n)} não ficou como deveria. " + where)
+                raise SwapError(t(f"O patch {self.lb(n)} não ficou como deveria. ", f"Patch {self.lb(n)} did not end up as it should. ") + where)
             if getattr(self, "memory", None) is not None:
                 self.memory[n] = r[1]
         self.patches_moved.emit(a, to, lo, hi, [p.name for p in order])
@@ -414,13 +415,13 @@ class Live(QObject):
         self.busy.emit(f"Gravando o patch {self.lb(n)}...")
         rn = self._read_mem(port, n)
         if rn is None:
-            raise SwapError("A pedaleira não mandou o patch. Nada foi gravado.")
+            raise SwapError(t("A pedaleira não mandou o patch. Nada foi gravado.", "The pedal did not send the patch. Nothing was written."))
         path = self._backup(backup_dir, f"antes_de_{why}_{self.lb(n)}", [rn[0]])
         if not self._write_mem(port, n, p):
-            raise SwapError(f"A pedaleira recusou a gravação. Backup de antes: {path}")
+            raise SwapError(t(f"A pedaleira recusou a gravação. Backup de antes: {path}", f"The pedal refused the write. Backup from before: {path}"))
         r = self._read_mem(port, n)
         if r is None or not r[1].same_content(p):
-            raise SwapError(f"O patch {self.lb(n)} não ficou como deveria. Backup de antes: {path}")
+            raise SwapError(t(f"O patch {self.lb(n)} não ficou como deveria. Backup de antes: {path}", f"Patch {self.lb(n)} did not end up as it should. Backup from before: {path}"))
         if getattr(self, "memory", None) is not None:
             self.memory[n] = r[1]
         self.patch_copied.emit(-1, n, r[1].name)
@@ -431,16 +432,16 @@ class Live(QObject):
 
     def _copy(self, port, a, b, backup_dir):
         """b becomes a copy of a (08), after b (and a) are backed up; read back to check."""
-        self.busy.emit(f"Copiando o patch {self.lb(a)} para {self.lb(b)}...")
+        self.busy.emit(t(f"Copiando o patch {self.lb(a)} para {self.lb(b)}...", f"Copying patch {self.lb(a)} to {self.lb(b)}..."))
         ra, rb = self._read_mem(port, a), self._read_mem(port, b)
         if ra is None or rb is None:
-            raise SwapError("A pedaleira não mandou os patches. Nada foi gravado.")
+            raise SwapError(t("A pedaleira não mandou os patches. Nada foi gravado.", "The pedal did not send the patches. Nothing was written."))
         path = self._backup(backup_dir, f"antes_de_copiar_{self.lb(a)}_para_{self.lb(b)}", [rb[0], ra[0]])
         if not self._write_mem(port, b, ra[1]):
-            raise SwapError(f"A pedaleira recusou a gravação. Backup de antes: {path}")
+            raise SwapError(t(f"A pedaleira recusou a gravação. Backup de antes: {path}", f"The pedal refused the write. Backup from before: {path}"))
         r = self._read_mem(port, b)
         if r is None or not r[1].same_content(ra[1]):
-            raise SwapError(f"O patch {self.lb(b)} não ficou como deveria. Backup de antes: {path}")
+            raise SwapError(t(f"O patch {self.lb(b)} não ficou como deveria. Backup de antes: {path}", f"Patch {self.lb(b)} did not end up as it should. Backup from before: {path}"))
         if getattr(self, "memory", None) is not None:
             self.memory[b] = r[1]
         self.patch_copied.emit(a, b, r[1].name)
@@ -450,23 +451,23 @@ class Live(QObject):
             self._dump(port)
 
     def _write_patches(self, port, items, backup_dir):
-        self.busy.emit("Guardando um backup de todos os patches antes de gravar...")
+        self.busy.emit(t("Guardando um backup de todos os patches antes de gravar...", "Keeping a backup of all patches before writing..."))
         raw = []
         for n in range(100):
             got = self._read_mem(port, n)
             if got is None:
-                raise SwapError(f"A pedaleira não mandou o patch {self.lb(n)}. Nada foi gravado.")
+                raise SwapError(t(f"A pedaleira não mandou o patch {self.lb(n)}. Nada foi gravado.", f"The pedal did not send patch {self.lb(n)}. Nothing was written."))
             raw.append(got[0])
         backup_dir.mkdir(parents=True, exist_ok=True)
         path = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_todos_100_patches_antes_de_importar.syx"
         path.write_bytes(b"".join(raw))
         for k, (n, p) in enumerate(items):
-            self.busy.emit(f"Gravando os patches: {k + 1} de {len(items)}...")
+            self.busy.emit(t(f"Gravando os patches: {k + 1} de {len(items)}...", f"Writing the patches: {k + 1} of {len(items)}..."))
             if not self._write_mem(port, n, p):
-                raise SwapError(f"A pedaleira recusou o patch {self.lb(n)}. Backup de antes: {path}")
+                raise SwapError(t(f"A pedaleira recusou o patch {self.lb(n)}. Backup de antes: {path}", f"The pedal refused patch {self.lb(n)}. Backup from before: {path}"))
             got = self._read_mem(port, n)
             if got is None or not got[1].same_content(p):
-                raise SwapError(f"O patch {self.lb(n)} não ficou como deveria. Backup de antes: {path}")
+                raise SwapError(t(f"O patch {self.lb(n)} não ficou como deveria. Backup de antes: {path}", f"Patch {self.lb(n)} did not end up as it should. Backup from before: {path}"))
             if getattr(self, "memory", None) is not None:
                 self.memory[n] = got[1]
             self.patch_named.emit(n, got[1].name)

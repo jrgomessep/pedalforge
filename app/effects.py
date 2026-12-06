@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from .i18n import t
 
 MAP = Path(__file__).resolve().parent.parent / "g3" / "docs" / "g3_effects_map_2.10.md"
 THRU = 107
@@ -18,9 +19,9 @@ DSP_WARN = 180.0                 # amber from here, red from DSP_BAD (Configura�
 DSP_BAD = 200.0
 
 CATS = {
-    "dyn": ("Dinâmica", "#5b6270"), "flt": ("Filtro", "#7d8a2a"), "drv": ("Drive", "#c7781e"),
-    "amp": ("Amp", "#a8402f"), "cab": ("IR", "#8a6a2c"), "mod": ("Modulação", "#2f6fa8"),
-    "dly": ("Delay", "#1f8a7a"), "rev": ("Reverb", "#6b4fa8"), "thru": ("Vazio", "#3a3c42"),
+    "dyn": (t("Dinâmica", "Dynamics"), "#5b6270"), "flt": (t("Filtro", "Filter"), "#7d8a2a"), "drv": ("Drive", "#c7781e"),
+    "amp": ("Amp", "#a8402f"), "cab": ("IR", "#8a6a2c"), "mod": (t("Modulação", "Modulation"), "#2f6fa8"),
+    "dly": ("Delay", "#1f8a7a"), "rev": ("Reverb", "#6b4fa8"), "thru": (t("Vazio", "Empty"), "#3a3c42"),
 }
 SPECIAL = {0: "flt", 1: "mod", 2: "mod", 3: "mod", 4: "dly", 5: "dly", 6: "dly", 7: "dly", 8: "mod", 9: "mod",
            10: "mod", 11: "mod", 12: "flt", 13: "flt", 14: "mod", 15: "dly", 16: "dly", 17: "rev", 18: "rev",
@@ -69,7 +70,7 @@ def load(path=MAP):
         out[i] = Effect(i, name, cost, knobs, category(i))
     if len(out) != 117:
         raise ValueError(f"effect map: {len(out)} effects read from {path}, 117 expected")
-    out[THRU].name = "Vazio"
+    out[THRU].name = t("Vazio", "Empty")
     return out
 
 

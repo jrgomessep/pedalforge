@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QHBoxLayout, QLabel, QMessageBox, QPushButton, QRadioButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
-from . import i18n
+from .i18n import num, t
 from . import device, effects, settings  # noqa: F401  (device puts loader/ on sys.path)
 from .start import pedal_name
 from .widgets import Detector, Task
@@ -25,20 +25,20 @@ import updates                                                # noqa: E402
 import zoom_usb                                               # noqa: E402
 from version import VERSION                                   # noqa: E402
 
-SECTIONS = [("conexao", "Pedaleira e conexão"), ("gravacao", "Gravação do firmware"), ("editshare", "Edit&Share"),
-            ("editor", "Editor de patches"), ("irs", "IRs"), ("geral", "Geral"), ("dados", "Dados locais")]
-AUTO_PORT = "Detectar sozinho (ZOOM)"
+SECTIONS = [("conexao", t("Pedaleira e conexão", "Pedal and connection")), ("gravacao", t("Gravação do firmware", "Firmware flashing")), ("editshare", "Edit&Share"),
+            ("editor", t("Editor de patches", "Patch editor")), ("irs", "IRs"), ("geral", t("Geral", "General")), ("dados", t("Dados locais", "Local data"))]
+AUTO_PORT = t("Detectar sozinho (ZOOM)", "Detect automatically (ZOOM)")
 # Dados locais: (key, title, note, checked by default). Backups and settings start unchecked.
 LOCAL_DATA = [
-    ("cab_fits", "Cache dos ajustes de IR no lugar de um CAB",
-     "Deixa a troca de CAB instantânea para IRs já usados. Se apagar, o próximo uso de cada IR leva uns segundos.", True),
-    ("patch_names", "Nomes dos patches lembrados", "A lista de patches mostra os nomes de novo depois de ler a pedaleira.", True),
-    ("logs", "Registros das gravações", "Usados no diagnóstico.", True),
-    ("editshare", "Arquivos de trabalho do Edit&Share",
-     "O que já está instalado no Edit&Share não muda e ainda pode ser removido.", True),
-    ("backups", "Backups de patches (.syx)", "Os .syx da pasta de backups (Editor de patches, acima). Não dá para desfazer.", False),
-    ("settings", "Configurações",
-     "Pedaleira, porta MIDI, caminhos do updater e das pastas, preferências (também as do Loader antigo).", False),
+    ("cab_fits", t("Cache dos ajustes de IR no lugar de um CAB", "Cache of the IR-in-place-of-a-CAB fits"),
+     t("Deixa a troca de CAB instantânea para IRs já usados. Se apagar, o próximo uso de cada IR leva uns segundos.", "Makes swapping a CAB instant for IRs already used. If deleted, the next use of each IR takes a few seconds."), True),
+    ("patch_names", t("Nomes dos patches lembrados", "Remembered patch names"), t("A lista de patches mostra os nomes de novo depois de ler a pedaleira.", "The patch list shows the names again after reading the pedal."), True),
+    ("logs", t("Registros das gravações", "Flashing logs"), t("Usados no diagnóstico.", "Used in the diagnostics."), True),
+    ("editshare", t("Arquivos de trabalho do Edit&Share", "Edit&Share work files"),
+     t("O que já está instalado no Edit&Share não muda e ainda pode ser removido.", "What is already installed in Edit&Share does not change and can still be removed."), True),
+    ("backups", t("Backups de patches (.syx)", "Patch backups (.syx)"), t("Os .syx da pasta de backups (Editor de patches, acima). Não dá para desfazer.", "The .syx files in the backups folder (Patch editor, above). This cannot be undone."), False),
+    ("settings", t("Configurações", "Settings"),
+     t("Pedaleira, porta MIDI, caminhos do updater e das pastas, preferências (também as do Loader antigo).", "Pedal, MIDI port, updater and folder paths, preferences (also the old Loader's)."), False),
 ]
 LOCAL_DIRS = {"cab_fits": "cab_fits", "logs": "logs", "editshare": "editshare", "backups": "backups"}
 
@@ -46,7 +46,7 @@ LOCAL_DIRS = {"cab_fits": "cab_fits", "logs": "logs", "editshare": "editshare", 
 def human_size(n):
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}".replace(".", ",")
+            return f"{n:.0f} {unit}" if unit == "B" else f"{num(n, 1)} {unit}"
         n /= 1024
 
 
@@ -91,7 +91,7 @@ class SettingsPage(QWidget):
         sv = QVBoxLayout(side)
         sv.setContentsMargins(14, 20, 14, 20)
         sv.setSpacing(4)
-        sv.addWidget(label("CONFIGURAÇÕES", "sideTitle"))
+        sv.addWidget(label(t("CONFIGURAÇÕES", "SETTINGS"), "sideTitle"))
         self.nav = QButtonGroup(self)
         for i, (_, title) in enumerate(SECTIONS):
             b = QPushButton(title.replace("&", "&&"))
@@ -114,8 +114,8 @@ class SettingsPage(QWidget):
         outer.setContentsMargins(28, 24, 28, 40)
         col = QVBoxLayout()
         col.setSpacing(18)
-        col.addWidget(label("Configurações", "h1"))
-        col.addWidget(label("O que se ajusta uma vez. Tudo é salvo na hora, neste computador.", "muted"))
+        col.addWidget(label(t("Configurações", "Settings"), "h1"))
+        col.addWidget(label(t("O que se ajusta uma vez. Tudo é salvo na hora, neste computador.", "What you set once. Everything is saved right away, on this computer."), "muted"))
         self.cards = [self._connection(), self._flashing(), self._editshare(), self._editor(), self._irs(),
                       self._general(), self._local_data()]
         for c in self.cards:
@@ -182,32 +182,32 @@ class SettingsPage(QWidget):
 
     # ------------------------------------------------------------ sections
     def _connection(self):
-        f, v = self._card("Pedaleira e conexão")
+        f, v = self._card(t("Pedaleira e conexão", "Pedal and connection"))
         row = QHBoxLayout()
         col = QVBoxLayout()
         col.setSpacing(2)
-        col.addWidget(label("Pedaleira escolhida", "faint"))
+        col.addWidget(label(t("Pedaleira escolhida", "Chosen pedal"), "faint"))
         self.pedal = label("", "h2")
         col.addWidget(self.pedal)
         row.addLayout(col)
         row.addSpacing(16)
-        swap = QPushButton("Trocar de pedaleira")
+        swap = QPushButton(t("Trocar de pedaleira", "Change pedal"))
         swap.clicked.connect(self.win.show_start)
         row.addWidget(swap, 0, Qt.AlignBottom)
         row.addStretch(1)
         v.addLayout(row)
-        v.addWidget(self._check("Lembrar a escolha e abrir direto no editor", "remember"))
+        v.addWidget(self._check(t("Lembrar a escolha e abrir direto no editor", "Remember the choice and open the editor directly"), "remember"))
         row = QHBoxLayout()
         col = QVBoxLayout()
         col.setSpacing(4)
-        col.addWidget(label("Porta MIDI", "faint"))
+        col.addWidget(label(t("Porta MIDI", "MIDI port"), "faint"))
         self.port = QComboBox()
         self.port.setMinimumWidth(280)
         self.port.activated.connect(self._port_chosen)
         col.addWidget(self.port)
         row.addLayout(col)
         row.addSpacing(12)
-        self.test_btn = QPushButton("Testar conexão")
+        self.test_btn = QPushButton(t("Testar conexão", "Test connection"))
         self.test_btn.clicked.connect(self._test)
         row.addWidget(self.test_btn, 0, Qt.AlignBottom)
         self.test_result = label("", "muted")
@@ -216,13 +216,13 @@ class SettingsPage(QWidget):
         return f
 
     def _flashing(self):
-        f, v = self._card("Gravação do firmware")
+        f, v = self._card(t("Gravação do firmware", "Firmware flashing"))
         self.method = QButtonGroup(self)
         for key, title, sub in (
-                ("usb", "Gravar pela USB (recomendado)",
-                 "O PedalForge grava direto na pedaleira e mostra o progresso. Não abre nenhum programa da Zoom."),
-                ("official", "Usar o updater da Zoom",
-                 "Alternativa: abre o programa oficial com a sua imagem, e você clica em Execute.")):
+                ("usb", t("Gravar pela USB (recomendado)", "Flash over USB (recommended)"),
+                 t("O PedalForge grava direto na pedaleira e mostra o progresso. Não abre nenhum programa da Zoom.", "PedalForge writes straight to the pedal and shows the progress. No Zoom program is opened.")),
+                ("official", t("Usar o updater da Zoom", "Use Zoom's updater"),
+                 t("Alternativa: abre o programa oficial com a sua imagem, e você clica em Execute.", "Alternative: opens the official program with your image, and you click Execute."))):
             b = QRadioButton(f"{title}\n{sub}")
             b.setObjectName("option")
             b.key = key
@@ -235,14 +235,14 @@ class SettingsPage(QWidget):
         bv = QVBoxLayout(box)
         bv.setContentsMargins(14, 12, 14, 12)
         bv.setSpacing(6)
-        bv.addWidget(label("Updater original da Zoom (base do firmware e reconhecimento da pedaleira)", "faint"))
+        bv.addWidget(label(t("Updater original da Zoom (base do firmware e reconhecimento da pedaleira)", "Zoom's original updater (firmware base and pedal recognition)"), "faint"))
         r = QHBoxLayout()
         self.updater_state = label("", "muted")
         r.addWidget(self.updater_state)
         self.updater_file = label("", "faint")
         self.updater_file.setTextInteractionFlags(Qt.TextSelectableByMouse)
         r.addWidget(self.updater_file, 1)
-        b = QPushButton("Trocar arquivo...")
+        b = QPushButton(t("Trocar arquivo...", "Change file..."))
         b.clicked.connect(self._pick_updater)
         r.addWidget(b)
         bv.addLayout(r)
@@ -250,12 +250,12 @@ class SettingsPage(QWidget):
         bv.addWidget(self.updater_note)
         v.addWidget(box)
 
-        v.addWidget(self._check("Guardar cada imagem gravada", "keep_images"))
+        v.addWidget(self._check(t("Guardar cada imagem gravada", "Keep each flashed image"), "keep_images"))
         r = QHBoxLayout()
         r.setContentsMargins(28, 0, 0, 0)
         self.output = label("", "path")
         r.addWidget(self.output)
-        b = QPushButton("Escolher pasta...")
+        b = QPushButton(t("Escolher pasta...", "Choose folder..."))
         b.clicked.connect(self._pick_output)
         r.addWidget(b)
         r.addStretch(1)
@@ -264,25 +264,25 @@ class SettingsPage(QWidget):
         note.setObjectName("okBox")
         nv = QVBoxLayout(note)
         nv.setContentsMargins(14, 12, 14, 12)
-        nv.addWidget(label("Firmware original guardado", "h3"))
+        nv.addWidget(label(t("Firmware original guardado", "Original firmware kept"), "h3"))
         self.original_note = label("", "okText", wrap=True)
         nv.addWidget(self.original_note)
-        nv.addWidget(label("O carregador da pedaleira nunca é regravado: se uma gravação falhar, é só entrar no modo "
-                           "de atualização e gravar outra vez.", "okText", wrap=True))
+        nv.addWidget(label(t("O carregador da pedaleira nunca é regravado: se uma gravação falhar, é só entrar no modo "
+                           "de atualização e gravar outra vez.", "The pedal's boot loader is never rewritten: if a flash fails, just enter update mode and flash again."), "okText", wrap=True))
         v.addWidget(note)
         return f
 
     def _editshare(self):
-        f, v = self._card("Edit&Share", "Faz o Zoom Edit&Share mostrar o CabIR e os nomes dos seus IRs. O Windows pede "
-                          "permissão de administrador para instalar ou remover.")
+        f, v = self._card("Edit&Share", t("Faz o Zoom Edit&Share mostrar o CabIR e os nomes dos seus IRs. O Windows pede "
+                          "permissão de administrador para instalar ou remover.", "Makes Zoom Edit&Share show CabIR and your IRs' names. Windows asks for administrator permission to install or remove it."))
         r = QHBoxLayout()
         self.es_state = label("", "muted")
         self.es_state.setWordWrap(True)
         r.addWidget(self.es_state, 1)
-        self.es_install = QPushButton("Instalar")
+        self.es_install = QPushButton(t("Instalar", "Install"))
         self.es_install.clicked.connect(self._es_install)
         r.addWidget(self.es_install)
-        self.es_remove = QPushButton("Remover")
+        self.es_remove = QPushButton(t("Remover", "Remove"))
         self.es_remove.setObjectName("danger")
         self.es_remove.clicked.connect(self._es_remove)
         r.addWidget(self.es_remove)
@@ -295,24 +295,24 @@ class SettingsPage(QWidget):
         return f
 
     def _editor(self):
-        f, v = self._card("Editor de patches")
-        v.addWidget(label("Efeito no lugar do Bomber (ID 9)", "h3"))
+        f, v = self._card(t("Editor de patches", "Patch editor"))
+        v.addWidget(label(t("Efeito no lugar do Bomber (ID 9)", "Effect in place of the Bomber (ID 9)"), "h3"))
         self.slot9 = QComboBox()
-        for code, text in (("cabir", "CabIR"), ("nam_full", "NAM + IR · Completa (custo 182)"),
-                           ("nam_eco", "NAM + IR · Econômica (custo 148)"), ("bomber", "Bomber (firmware original)")):
+        for code, text in (("cabir", "CabIR"), ("nam_full", t("NAM + IR · Completa (custo 182)", "NAM + IR · Full (cost 182)")),
+                           ("nam_eco", t("NAM + IR · Econômica (custo 148)", "NAM + IR · Economy (cost 148)")), ("bomber", t("Bomber (firmware original)", "Bomber (original firmware)"))):
             self.slot9.addItem(text, code)
         self.slot9.setFixedWidth(320)
         self.slot9.currentIndexChanged.connect(
             lambda i: self._set("slot9", self.slot9.itemData(i), then=self._slot9_changed))
         v.addWidget(self.slot9)
-        v.addWidget(label("O que está gravado na pedaleira. O NAM ocupa quase todo o DSP: com ele, o medidor mostra "
+        v.addWidget(label(t("O que está gravado na pedaleira. O NAM ocupa quase todo o DSP: com ele, o medidor mostra "
                           "quanto sobra para os outros efeitos. Patch mandado pelo app não passa pela conferência da "
-                          "pedaleira, então é o medidor que avisa quando passa.", "faint", wrap=True))
-        v.addWidget(label("Medidor de DSP", "h3"))
+                          "pedaleira, então é o medidor que avisa quando passa.", "What is flashed on the pedal. NAM takes almost all the DSP: with it, the meter shows how much is left for the other effects. A patch sent from the app skips the pedal's check, so the meter is what warns when it goes past."), "faint", wrap=True))
+        v.addWidget(label(t("Medidor de DSP", "DSP meter"), "h3"))
         r = QHBoxLayout()
         self.spins = {}
-        for key, text in (("dsp_limit", "Limite"), ("dsp_warn", "Âmbar a partir de"),
-                          ("dsp_bad", "Vermelho a partir de")):
+        for key, text in (("dsp_limit", t("Limite", "Limit")), ("dsp_warn", t("Âmbar a partir de", "Amber from")),
+                          ("dsp_bad", t("Vermelho a partir de", "Red from"))):
             col = QVBoxLayout()
             col.setSpacing(4)
             col.addWidget(label(text, "faint"))
@@ -327,12 +327,12 @@ class SettingsPage(QWidget):
             r.addLayout(col)
         r.addStretch(1)
         v.addLayout(r)
-        v.addWidget(label("Na G3 o pedal aceita efeitos até a soma 210 (medido: 209,97 aceito, 210,23 recusado).", "faint"))
-        v.addWidget(label("Roda do mouse nos knobs", "h3"))
+        v.addWidget(label(t("Na G3 o pedal aceita efeitos até a soma 210 (medido: 209,97 aceito, 210,23 recusado).", "On the G3 the pedal accepts effects up to a sum of 210 (measured: 209.97 accepted, 210.23 refused)."), "faint"))
+        v.addWidget(label(t("Roda do mouse nos knobs", "Mouse wheel on the knobs"), "h3"))
         r = QHBoxLayout()
         self.step = QButtonGroup(self)
-        for key, title, sub in (("normal", "Normal", "passo 1, ou 1% da faixa nos tempos"),
-                                ("fine", "Fino", "sempre de 1 em 1")):
+        for key, title, sub in (("normal", "Normal", t("passo 1, ou 1% da faixa nos tempos", "step 1, or 1% of the range for times")),
+                                ("fine", t("Fino", "Fine"), t("sempre de 1 em 1", "always 1 by 1"))):
             b = QRadioButton(f"{title}\n{sub}")
             b.setObjectName("option")
             b.key = key
@@ -341,47 +341,47 @@ class SettingsPage(QWidget):
         r.addStretch(1)
         self.step.buttonToggled.connect(lambda b, on: on and self._set("wheel_step", b.key))
         v.addLayout(r)
-        v.addWidget(self._check("Inverter a direção (rolar para baixo aumenta)", "wheel_invert"))
-        v.addWidget(self._check("Mudanças tocam na hora na pedaleira (modo editor)", "live_edit"))
-        v.addWidget(label("Desligado, o que você muda fica só na tela até \"Salvar no pedal\".", "faint"))
-        v.addWidget(self._check("Pedir confirmação antes de \"Salvar no pedal\"", "confirm_store"))
-        v.addWidget(label("Pasta dos backups de patches", "h3"))
+        v.addWidget(self._check(t("Inverter a direção (rolar para baixo aumenta)", "Invert the direction (scrolling down increases)"), "wheel_invert"))
+        v.addWidget(self._check(t("Mudanças tocam na hora na pedaleira (modo editor)", "Changes play right away on the pedal (editor mode)"), "live_edit"))
+        v.addWidget(label(t("Desligado, o que você muda fica só na tela até \"Salvar no pedal\".", "Off, what you change stays on screen until \"Save to pedal\"."), "faint"))
+        v.addWidget(self._check(t("Pedir confirmação antes de \"Salvar no pedal\"", "Ask for confirmation before \"Save to pedal\""), "confirm_store"))
+        v.addWidget(label(t("Pasta dos backups de patches", "Patch backups folder"), "h3"))
         r = QHBoxLayout()
         self.backup_dir = label("", "path")
         self.backup_dir.setTextInteractionFlags(Qt.TextSelectableByMouse)
         r.addWidget(self.backup_dir)
-        b = QPushButton("Escolher pasta...")
+        b = QPushButton(t("Escolher pasta...", "Choose folder..."))
         b.clicked.connect(self._pick_backups)
         r.addWidget(b)
-        b = QPushButton("Abrir a pasta")
+        b = QPushButton(t("Abrir a pasta", "Open the folder"))
         b.clicked.connect(lambda: self._open_folder(settings.backups(self.cfg)))
         r.addWidget(b)
         r.addStretch(1)
         v.addLayout(r)
-        v.addWidget(label("O backup manual pergunta onde salvar, começando por aqui. Os automáticos (antes de importar, "
+        v.addWidget(label(t("O backup manual pergunta onde salvar, começando por aqui. Os automáticos (antes de importar, "
                           "restaurar ou trocar patches) vão direto para esta pasta. Para voltar a um backup: "
-                          "Patches → \"Restaurar backup...\".", "faint", wrap=True))
+                          "Patches → \"Restaurar backup...\".", "The manual backup asks where to save, starting here. The automatic ones (before importing, restoring or swapping patches) go straight to this folder. To go back to a backup: Patches → \"Restore backup...\"."), "faint", wrap=True))
         return f
 
     def _pick_backups(self):
         old = settings.backups(self.cfg)
-        folder = QFileDialog.getExistingDirectory(self, "Pasta dos backups de patches", str(old))
+        folder = QFileDialog.getExistingDirectory(self, t("Pasta dos backups de patches", "Patch backups folder"), str(old))
         if not folder or Path(folder).resolve() == old.resolve():
             return
         n = len(list(old.glob("*.syx"))) if old.is_dir() else 0
-        if n and QMessageBox.question(self, "PedalForge", f"Mover os {n} backup(s) que já existem para a pasta nova?"
+        if n and QMessageBox.question(self, "PedalForge", t(f"Mover os {n} backup(s) que já existem para a pasta nova?", f"Move the {n} existing backup(s) to the new folder?")
                                       ) == QMessageBox.Yes:
             try:
                 settings.move_backups(old, folder)
             except OSError as e:
-                QMessageBox.warning(self, "PedalForge", f"Nem todos os backups foram movidos:\n\n{e}")
+                QMessageBox.warning(self, "PedalForge", t(f"Nem todos os backups foram movidos:\n\n{e}", f"Not all backups were moved:\n\n{e}"))
         self._set("backup_dir", folder)
         self.backup_dir.setText(folder)
         self._refresh_local_data()
 
     def _irs(self):
-        f, v = self._card("IRs", "Como cada IR novo entra no CabIR. Dá para mudar depois, IR por IR.")
-        v.addWidget(label("Resolução inicial", "faint"))
+        f, v = self._card("IRs", t("Como cada IR novo entra no CabIR. Dá para mudar depois, IR por IR.", "How each new IR goes into CabIR. You can change it later, IR by IR."))
+        v.addWidget(label(t("Resolução inicial", "Initial resolution"), "faint"))
         r = QHBoxLayout()
         r.setSpacing(0)
         self.taps = QButtonGroup(self)
@@ -395,56 +395,56 @@ class SettingsPage(QWidget):
         r.addStretch(1)
         self.taps.idClicked.connect(lambda n: self._set("ir_taps", n))
         v.addLayout(r)
-        v.addWidget(self._check("Igualar volume", "ir_normalize"))
-        v.addWidget(self._check("Cortar silêncio inicial", "ir_trim"))
+        v.addWidget(self._check(t("Igualar volume", "Match volume"), "ir_normalize"))
+        v.addWidget(self._check(t("Cortar silêncio inicial", "Trim leading silence"), "ir_trim"))
         return f
 
     def _general(self):
-        f, v = self._card("Geral")
+        f, v = self._card(t("Geral", "General"))
         col = QVBoxLayout()
         col.setSpacing(4)
-        col.addWidget(label("Idioma", "faint"))
+        col.addWidget(label(t("Idioma", "Language"), "faint"))
         lr = QHBoxLayout()
         lr.setSpacing(10)
         self.lang = QComboBox()
-        for code, text in (("", "Automático (idioma do Windows)"), ("pt", "Português (Brasil)"), ("en", "English")):
+        for code, text in (("", t("Automático (idioma do Windows)", "Automatic (Windows language)")), ("pt", t("Português (Brasil)", "Português (Brasil)")), ("en", "English")):
             self.lang.addItem(text, code)
         self.lang.setFixedWidth(240)
-        self.lang.setToolTip("Por enquanto só o tutorial muda de idioma; o resto do app ganha o inglês aos poucos.")
+        self.lang.setToolTip(t("Por enquanto só o tutorial muda de idioma; o resto do app ganha o inglês aos poucos.", "Changing the language takes effect when PedalForge opens again."))
         self.lang.currentIndexChanged.connect(
-            lambda i: self._set("language", self.lang.itemData(i), then=lambda: i18n.set_lang(self.cfg["language"])))
+            lambda i: self._set("language", self.lang.itemData(i), then=self._lang_changed))
         lr.addWidget(self.lang)
-        self.t_tour = QPushButton("Ver o tutorial")
-        self.t_tour.setToolTip("Mostra de novo o tour pelas partes do app")
+        self.t_tour = QPushButton(t("Ver o tutorial", "Show the tour"))
+        self.t_tour.setToolTip(t("Mostra de novo o tour pelas partes do app", "Shows the tour of the app's parts again"))
         self.t_tour.clicked.connect(lambda: self.win.show_tour())
         lr.addWidget(self.t_tour)
         lr.addStretch(1)
         col.addLayout(lr)
         v.addLayout(col)
         r = QHBoxLayout()
-        r.addWidget(self._check("Procurar atualizações ao abrir", "check_updates"))
+        r.addWidget(self._check(t("Procurar atualizações ao abrir", "Check for updates on startup"), "check_updates"))
         self.update_state = label(f"PedalForge {VERSION}", "muted")
         r.addWidget(self.update_state)
         self.update_info = None
-        self.btn_update = QPushButton("Atualizar")
+        self.btn_update = QPushButton(t("Atualizar", "Update"))
         self.btn_update.setObjectName("primary")
         self.btn_update.clicked.connect(self._update)
         self.btn_update.hide()
         r.addWidget(self.btn_update)
-        b = QPushButton("Procurar agora")
+        b = QPushButton(t("Procurar agora", "Check now"))
         b.clicked.connect(self.check_updates)
         r.addWidget(b)
         r.addStretch(1)
         v.addLayout(r)
-        v.addWidget(label("Diagnóstico", "h3"))
-        v.addWidget(label("Se uma gravação ou a conexão der problema, mande o diagnóstico junto com a dúvida. Ele traz "
-                          "versões, porta MIDI e o registro da última gravação; não traz seus patches nem arquivos.",
+        v.addWidget(label(t("Diagnóstico", "Diagnostics"), "h3"))
+        v.addWidget(label(t("Se uma gravação ou a conexão der problema, mande o diagnóstico junto com a dúvida. Ele traz "
+                          "versões, porta MIDI e o registro da última gravação; não traz seus patches nem arquivos.", "If a flash or the connection has a problem, send the diagnostics along with the question. It has versions, MIDI port and the last flash's log; it does not have your patches or files."),
                           "muted", wrap=True))
         r = QHBoxLayout()
-        self.copy_btn = QPushButton("Copiar diagnóstico")
+        self.copy_btn = QPushButton(t("Copiar diagnóstico", "Copy diagnostics"))
         self.copy_btn.clicked.connect(self._copy_diagnostics)
         r.addWidget(self.copy_btn)
-        b = QPushButton("Abrir pasta de registros")
+        b = QPushButton(t("Abrir pasta de registros", "Open logs folder"))
         b.clicked.connect(self._open_logs)
         r.addWidget(b)
         r.addStretch(1)
@@ -452,9 +452,9 @@ class SettingsPage(QWidget):
         return f
 
     def _local_data(self):
-        f, v = self._card("Dados locais", "O que o PedalForge guarda neste computador, em %APPDATA%\\pedalforge (os "
+        f, v = self._card(t("Dados locais", "Local data"), t("O que o PedalForge guarda neste computador, em %APPDATA%\\pedalforge (os "
                           "backups de patches ficam na pasta escolhida em Editor de patches). Imagens geradas, projetos "
-                          "e IRs nas suas pastas nunca são apagados por aqui.")
+                          "e IRs nas suas pastas nunca são apagados por aqui.", "What PedalForge keeps on this computer, in %APPDATA%\\pedalforge (patch backups are in the folder chosen in Patch editor). Generated images, projects and IRs in your folders are never deleted from here."))
         self.data_checks = {}
         for key, title, note, on in LOCAL_DATA:
             box = QVBoxLayout()
@@ -469,11 +469,11 @@ class SettingsPage(QWidget):
             v.addLayout(box)
             self.data_checks[key] = c
         r = QHBoxLayout()
-        self.clear_btn = QPushButton("Limpar selecionados...")
+        self.clear_btn = QPushButton(t("Limpar selecionados...", "Clear selected..."))
         self.clear_btn.setObjectName("danger")
         self.clear_btn.clicked.connect(self._clear_data)
         r.addWidget(self.clear_btn)
-        b = QPushButton("Abrir a pasta")
+        b = QPushButton(t("Abrir a pasta", "Open the folder"))
         b.clicked.connect(lambda: self._open_folder(settings.DIR))
         r.addWidget(b)
         self.data_total = label("", "muted")
@@ -503,23 +503,23 @@ class SettingsPage(QWidget):
     def _data_selection(self, *_):
         keys = [k for k, c in self.data_checks.items() if c.isChecked()]
         self.clear_btn.setEnabled(bool(keys))
-        self.data_total.setText(f"{human_size(sum(self._data_size(k) for k in keys))} selecionados" if keys else "")
+        self.data_total.setText(t(f"{human_size(sum(self._data_size(k) for k in keys))} selecionados", f"{human_size(sum(self._data_size(k) for k in keys))} selected") if keys else "")
 
     def _clear_data(self):
         keys = [k for k, c in self.data_checks.items() if c.isChecked()]
         if not keys:
             return
         if self.win.firmware_page.flashing:
-            QMessageBox.warning(self, "PedalForge", "Espere a gravação na pedaleira terminar.")
+            QMessageBox.warning(self, "PedalForge", t("Espere a gravação na pedaleira terminar.", "Wait for the flashing to finish."))
             return
         titles = {k: t for k, t, _n, _o in LOCAL_DATA}
-        text = "Apagar do computador:\n\n" + "\n".join(f"•  {titles[k]}" for k in keys)
+        text = t("Apagar do computador:\n\n", "Delete from the computer:\n\n") + "\n".join(f"•  {titles[k]}" for k in keys)
         if "backups" in keys:
-            text += "\n\nOs backups de patches não podem ser recuperados depois."
+            text += t("\n\nOs backups de patches não podem ser recuperados depois.", "\n\nPatch backups cannot be recovered afterwards.")
         if "settings" in keys:
-            text += "\n\nAs configurações voltam ao padrão e o PedalForge volta à tela de escolher a pedaleira."
+            text += t("\n\nAs configurações voltam ao padrão e o PedalForge volta à tela de escolher a pedaleira.", "\n\nThe settings go back to the defaults and PedalForge goes back to the pedal choice screen.")
         box = QMessageBox(QMessageBox.Warning, "PedalForge", text, QMessageBox.Cancel, self)
-        go = box.addButton("Apagar", QMessageBox.DestructiveRole)
+        go = box.addButton(t("Apagar", "Delete"), QMessageBox.DestructiveRole)
         box.setDefaultButton(QMessageBox.Cancel)
         box.exec()
         if box.clickedButton() is not go:
@@ -553,10 +553,10 @@ class SettingsPage(QWidget):
             self.win.editor_page._fill_patches()
         self._refresh_local_data()
         if errors:
-            QMessageBox.warning(self, "PedalForge", "Algumas coisas não puderam ser apagadas (arquivo aberto em outro "
-                                "programa?):\n\n" + "\n".join(errors))
+            QMessageBox.warning(self, "PedalForge", t("Algumas coisas não puderam ser apagadas (arquivo aberto em outro "
+                                "programa?):\n\n", "Some things could not be deleted (file open in another program?):\n\n") + "\n".join(errors))
         else:
-            QMessageBox.information(self, "PedalForge", f"Pronto: {human_size(freed)} liberados.")
+            QMessageBox.information(self, "PedalForge", t(f"Pronto: {human_size(freed)} liberados.", f"Done: {human_size(freed)} freed."))
         if "settings" in keys:
             self.win.show_start()
         else:
@@ -570,6 +570,10 @@ class SettingsPage(QWidget):
             subprocess.Popen(["xdg-open", str(folder)])
 
     # ------------------------------------------------------------ refresh
+    def _lang_changed(self):
+        QMessageBox.information(self, "PedalForge", t("O idioma muda quando o PedalForge abrir de novo.",
+                                                      "The language changes when PedalForge opens again."))
+
     def _slot9_changed(self):
         self.cfg["slot9_irs"] = None                  # chosen by hand: the flashed IRs' names are not known
         settings.save(self.cfg)
@@ -595,7 +599,7 @@ class SettingsPage(QWidget):
         b = self.taps.button(int(c["ir_taps"]))
         if b:
             b.setChecked(True)
-        self.output.setText(c["output"] or "escolhida na primeira vez que gerar")
+        self.output.setText(c["output"] or t("escolhida na primeira vez que gerar", "chosen the first time you build"))
         self.backup_dir.setText(str(settings.backups(c)))
         self.filling = False
         self._updater_note()
@@ -614,7 +618,7 @@ class SettingsPage(QWidget):
             self.port.addItem(name, name)
         cur = self.cfg["midi_port"]
         if cur and self.port.findData(cur) < 0:
-            self.port.addItem(f"{cur} (não encontrada)", cur)
+            self.port.addItem(t(f"{cur} (não encontrada)", f"{cur} (not found)"), cur)
         self.port.setCurrentIndex(max(0, self.port.findData(cur)))
 
     def _port_chosen(self, _i):
@@ -623,8 +627,8 @@ class SettingsPage(QWidget):
 
     def _updater_note(self):
         usb = self.cfg["flash_method"] == "usb"
-        self.updater_note.setText("Só é lido, nunca aberto: a imagem original e a identificação vêm dele." if usb else
-                                  "O PedalForge monta uma cópia dele com a sua imagem e abre essa cópia.")
+        self.updater_note.setText(t("Só é lido, nunca aberto: a imagem original e a identificação vêm dele.", "Only read, never opened: the original image and the identification come from it.") if usb else
+                                  t("O PedalForge monta uma cópia dele com a sua imagem e abre essa cópia.", "PedalForge makes a copy of it with your image and opens that copy."))
 
     def _refresh_updater(self):
         fwp = self.win.firmware_page
@@ -638,16 +642,16 @@ class SettingsPage(QWidget):
                 fwp.fw_task.done.connect(lambda _: self._refresh_updater())
                 fwp.fw_task.failed.connect(lambda _: self._refresh_updater())
         if fwp.fw is not None:
-            self.updater_state.setText(f"● {p.name} {p.firmware} reconhecido")
+            self.updater_state.setText(t(f"● {p.name} {p.firmware} reconhecido", f"● {p.name} {p.firmware} recognized"))
             restyle(self.updater_state, "ok")
         elif path:
-            self.updater_state.setText("lendo..." if fwp.fw_task else "✗ não reconhecido")
+            self.updater_state.setText(t("lendo...", "reading...") if fwp.fw_task else t("✗ não reconhecido", "✗ not recognized"))
             restyle(self.updater_state, "muted" if fwp.fw_task else "error")
         else:
-            self.updater_state.setText(f"Nenhum. Indique o updater da {p.name} {p.firmware}.")
+            self.updater_state.setText(t(f"Nenhum. Indique o updater da {p.name} {p.firmware}.", f"None. Point to the {p.name} {p.firmware} updater."))
             restyle(self.updater_state, "error")
-        self.original_note.setText(f"A imagem original da {p.name} {p.firmware} sai do próprio updater. Em Firmware, "
-                                   "\"Firmware original\" grava ela de novo pela USB.")
+        self.original_note.setText(t(f"A imagem original da {p.name} {p.firmware} sai do próprio updater. Em Firmware, "
+                                   "\"Firmware original\" grava ela de novo pela USB.", f"The original image of the {p.name} {p.firmware} comes from the updater itself. In Firmware, \"Original firmware\" flashes it again over USB."))
 
     def _pick_updater(self):
         self.win.firmware_page._pick_updater()
@@ -662,11 +666,11 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------ connection test
     def _test(self):
         self.test_btn.setEnabled(False)
-        self.test_result.setText("Perguntando à pedaleira...")
+        self.test_result.setText(t("Perguntando à pedaleira...", "Asking the pedal..."))
         restyle(self.test_result, "muted")
         live = self.win.live
         if live.thread is not None and live.thread.is_alive():     # the editor holds the port: ask it instead
-            self._tested(live.found, "" if live.found else "O editor está conectando; tente de novo em instantes.")
+            self._tested(live.found, "" if live.found else t("O editor está conectando; tente de novo em instantes.", "The editor is connecting; try again in a moment."))
             return
         self.detector.start()
 
@@ -677,11 +681,11 @@ class SettingsPage(QWidget):
             self.test_result.setText(msg)
             restyle(self.test_result, "error")
         elif found.pedal != self.cfg["pedal"]:
-            self.test_result.setText(f"Respondeu {found.name}, mas a escolhida é a {pedal_name(self.cfg['pedal'])}.")
+            self.test_result.setText(t(f"Respondeu {found.name}, mas a escolhida é a {pedal_name(self.cfg['pedal'])}.", f"{found.name} answered, but the chosen one is the {pedal_name(self.cfg['pedal'])}."))
             restyle(self.test_result, "error")
         else:
-            mode = " · modo de atualização" if found.update_mode else " · pronta"
-            self.test_result.setText(f"Respondeu: {found.name} · versão {found.version}{mode}")
+            mode = t(" · modo de atualização", " · update mode") if found.update_mode else " · pronta"
+            self.test_result.setText(t(f"Respondeu: {found.name} · versão {found.version}{mode}", f"Answered: {found.name} · version {found.version}{mode}"))
             restyle(self.test_result, "ok")
 
     # ------------------------------------------------------------ Edit&Share
@@ -696,13 +700,13 @@ class SettingsPage(QWidget):
         self.es_locate.setVisible(res is None)
         self.es_names.setText("")
         if not supported:
-            self.es_state.setText(f"Ainda não disponível para a {pedal_name(pid)}.")
+            self.es_state.setText(t(f"Ainda não disponível para a {pedal_name(pid)}.", f"Not available yet for the {pedal_name(pid)}."))
             restyle(self.es_state, "muted")
             self.es_install.hide()
             self.es_remove.hide()
             return
         if res is None:
-            self.es_state.setText("Edit&Share não encontrado neste PC. Se ele estiver instalado, localize a pasta.")
+            self.es_state.setText(t("Edit&Share não encontrado neste PC. Se ele estiver instalado, localize a pasta.", "Edit&Share not found on this PC. If it is installed, locate the folder."))
             restyle(self.es_state, "error")
             self.es_install.hide()
             self.es_remove.hide()
@@ -711,29 +715,29 @@ class SettingsPage(QWidget):
         mine = es.names_from_lines([ir.lines for ir in irs]) if irs else []
         if names:
             same = names == mine
-            self.es_state.setText("● CabIR instalado" + (" · mesmos IRs do banco aberto em Firmware" if same else ""))
+            self.es_state.setText(t("● CabIR instalado", "● CabIR installed") + (t(" · mesmos IRs do banco aberto em Firmware", " · same IRs as the bank open in Firmware") if same else ""))
             restyle(self.es_state, "ok")
-            self.es_names.setText("IRs no Edit&Share: " + " · ".join(f"{i} {n}" for i, n in enumerate(names)))
-            self.es_install.setText("Atualizar nomes dos IRs")
+            self.es_names.setText(t("IRs no Edit&Share: ", "IRs in Edit&Share: ") + " · ".join(f"{i} {n}" for i, n in enumerate(names)))
+            self.es_install.setText(t("Atualizar nomes dos IRs", "Update the IR names"))
             self.es_install.setVisible(bool(mine) and not same)
             self.es_remove.show()
         else:
-            self.es_state.setText("○ O Edit&Share mostra o Bomber original.")
+            self.es_state.setText(t("○ O Edit&Share mostra o Bomber original.", "○ Edit&Share shows the original Bomber."))
             restyle(self.es_state, "muted")
-            self.es_install.setText("Instalar")
+            self.es_install.setText(t("Instalar", "Install"))
             self.es_install.show()
             self.es_remove.hide()
         self.es_install.setEnabled(bool(mine))
-        self.es_install.setToolTip("" if mine else "Abra ou monte o banco de IRs em Firmware primeiro: o Edit&Share "
-                                   "mostra os nomes dos IRs que estão na pedaleira.")
+        self.es_install.setToolTip("" if mine else t("Abra ou monte o banco de IRs em Firmware primeiro: o Edit&Share "
+                                   "mostra os nomes dos IRs que estão na pedaleira.", "Open or build the IR bank in Firmware first: Edit&Share shows the names of the IRs that are on the pedal."))
 
     def _es_locate(self):
-        folder = QFileDialog.getExistingDirectory(self, "Pasta do Zoom Edit&Share (a que tem bin e resources)")
+        folder = QFileDialog.getExistingDirectory(self, t("Pasta do Zoom Edit&Share (a que tem bin e resources)", "Zoom Edit&Share folder (the one with bin and resources)"))
         if not folder:
             return
         res = es.resources_in(folder)
         if res is None:
-            QMessageBox.warning(self, "PedalForge", "Esta pasta não é do Edit&Share 5 (falta resources\\G3X\\Module.xml).")
+            QMessageBox.warning(self, "PedalForge", t("Esta pasta não é do Edit&Share 5 (falta resources\\G3X\\Module.xml).", "This folder is not Edit&Share 5's (resources\\G3X\\Module.xml is missing)."))
             return
         self._set("editshare_path", str(res))
         self._refresh_editshare()
@@ -741,7 +745,7 @@ class SettingsPage(QWidget):
     def _es_run(self, fn, done_text):
         self.es_install.setEnabled(False)
         self.es_remove.setEnabled(False)
-        self.es_state.setText("Esperando a permissão do Windows...")
+        self.es_state.setText(t("Esperando a permissão do Windows...", "Waiting for Windows' permission..."))
         restyle(self.es_state, "muted")
         task = Task(fn, self)
         self.tasks.append(task)
@@ -753,7 +757,7 @@ class SettingsPage(QWidget):
             if err is None:
                 QMessageBox.information(self, "PedalForge", done_text)
             else:
-                QMessageBox.warning(self, "PedalForge", f"Não deu certo:\n{err}")
+                QMessageBox.warning(self, "PedalForge", t(f"Não deu certo:\n{err}", f"It did not work:\n{err}"))
         task.done.connect(lambda _: end())
         task.failed.connect(end)
         task.start()
@@ -762,25 +766,25 @@ class SettingsPage(QWidget):
         pid, res = self.cfg["pedal"], self._es_resources()
         names = es.names_from_lines([ir.lines for ir in self.win.firmware_page.project.irs])
         out = settings.DIR / "editshare"
-        if QMessageBox.question(self, "PedalForge", "Instalar o CabIR no Edit&Share com estes IRs?\n\n"
+        if QMessageBox.question(self, "PedalForge", t("Instalar o CabIR no Edit&Share com estes IRs?\n\n", "Install CabIR in Edit&Share with these IRs?\n\n")
                                 + "\n".join(f"{i}  {n}" for i, n in enumerate(names))
-                                + "\n\nUse depois de gravar este banco na pedaleira: o Edit&Share deve mostrar os "
-                                "mesmos IRs que estão nela. O Module.xml original fica guardado.") != QMessageBox.Yes:
+                                + t("\n\nUse depois de gravar este banco na pedaleira: o Edit&Share deve mostrar os "
+                                "mesmos IRs que estão nela. O Module.xml original fica guardado.", "\n\nUse it after flashing this bank to the pedal: Edit&Share should show the same IRs that are on it. The original Module.xml is kept.")) != QMessageBox.Yes:
             return
 
         def run():
             es.build(pid, names, out, res)
             if not es.is_installed(pid, out, res):
                 es.install_elevated(pid, out, res)
-        self._es_run(run, "Instalado. Se o Edit&Share estiver aberto, feche e abra de novo.")
+        self._es_run(run, t("Instalado. Se o Edit&Share estiver aberto, feche e abra de novo.", "Installed. If Edit&Share is open, close it and open it again."))
 
     def _es_remove(self):
-        if QMessageBox.question(self, "PedalForge", "Voltar o Edit&Share ao original (Bomber no lugar do CabIR)?") \
+        if QMessageBox.question(self, "PedalForge", t("Voltar o Edit&Share ao original (Bomber no lugar do CabIR)?", "Put Edit&Share back to the original (Bomber in place of CabIR)?")) \
                 != QMessageBox.Yes:
             return
         pid, res = self.cfg["pedal"], self._es_resources()
         self._es_run(lambda: es.uninstall_elevated(pid, settings.DIR / "editshare", res),
-                     "O Edit&Share voltou ao original. Se ele estiver aberto, feche e abra de novo.")
+                     t("O Edit&Share voltou ao original. Se ele estiver aberto, feche e abra de novo.", "Edit&Share is back to the original. If it is open, close it and open it again."))
 
     # ------------------------------------------------------------ general
     def _update(self):
@@ -795,18 +799,18 @@ class SettingsPage(QWidget):
             return
         fw = self.win.firmware_page
         if fw.flashing:
-            QMessageBox.warning(self, "PedalForge", "Espere a gravação na pedaleira terminar.")
+            QMessageBox.warning(self, "PedalForge", t("Espere a gravação na pedaleira terminar.", "Wait for the flashing to finish."))
             return
-        if QMessageBox.question(self, "PedalForge", f"Atualizar para a versão {info['version']}?\n\nO PedalForge "
+        if QMessageBox.question(self, "PedalForge", t(f"Atualizar para a versão {info['version']}?\n\nO PedalForge "
                                 "baixa a versão nova do GitHub, confere o arquivo (SHA-256), fecha e abre de novo já "
-                                "atualizado. A versão atual fica guardada até a nova abrir.") != QMessageBox.Yes:
+                                "atualizado. A versão atual fica guardada até a nova abrir.", f"Update to version {info['version']}?\n\nPedalForge downloads the new version from GitHub, checks the file (SHA-256), closes and opens again already updated. The current version is kept until the new one opens.")) != QMessageBox.Yes:
             return
         if fw.dirty and fw.project.irs and QMessageBox.question(
-                self, "PedalForge", "O banco de IRs tem alterações que não foram salvas nem gravadas. Atualizar "
-                "mesmo assim?") != QMessageBox.Yes:
+                self, "PedalForge", t("O banco de IRs tem alterações que não foram salvas nem gravadas. Atualizar "
+                "mesmo assim?", "The IR bank has changes that were neither saved nor flashed. Update anyway?")) != QMessageBox.Yes:
             return
         self.btn_update.setEnabled(False)
-        self.update_state.setText(f"PedalForge {VERSION} · baixando a versão {info['version']}...")
+        self.update_state.setText(t(f"PedalForge {VERSION} · baixando a versão {info['version']}...", f"PedalForge {VERSION} · downloading version {info['version']}..."))
         task = Task(lambda: updates.download(info, log=lambda p: None), self)
         self.tasks.append(task)
 
@@ -824,8 +828,8 @@ class SettingsPage(QWidget):
             if task in self.tasks:
                 self.tasks.remove(task)
             self.btn_update.setEnabled(True)
-            self.update_state.setText(f"PedalForge {VERSION} · versão {info['version']} disponível")
-            QMessageBox.critical(self, "PedalForge", f"A atualização não foi feita (nada mudou):\n{e}")
+            self.update_state.setText(t(f"PedalForge {VERSION} · versão {info['version']} disponível", f"PedalForge {VERSION} · version {info['version']} available"))
+            QMessageBox.critical(self, "PedalForge", t(f"A atualização não foi feita (nada mudou):\n{e}", f"The update was not done (nothing changed):\n{e}"))
         task.done.connect(ok)
         task.failed.connect(bad)
         task.start()
@@ -844,20 +848,20 @@ class SettingsPage(QWidget):
             if info:
                 ver = info["version"]
                 self.update_info = info
-                self.update_state.setText(f"PedalForge {VERSION} · versão {ver} disponível")
+                self.update_state.setText(t(f"PedalForge {VERSION} · versão {ver} disponível", f"PedalForge {VERSION} · version {ver} available"))
                 restyle(self.update_state, "warn")
-                self.btn_update.setText(f"Atualizar para {ver}" if updates.can_self_update(info) is None
+                self.btn_update.setText(t(f"Atualizar para {ver}", f"Update to {ver}") if updates.can_self_update(info) is None
                                         else "Baixar...")
                 self.btn_update.show()
                 if quiet:
-                    self.win.statusBar().showMessage(f"PedalForge {ver} disponível (Configurações > Geral)", 15000)
+                    self.win.statusBar().showMessage(t(f"PedalForge {ver} disponível (Configurações > Geral)", f"PedalForge {ver} available (Settings > General)"), 15000)
             else:
-                self.update_state.setText(f"PedalForge {VERSION} · você está na mais nova")
+                self.update_state.setText(t(f"PedalForge {VERSION} · você está na mais nova", f"PedalForge {VERSION} · you are on the newest"))
                 restyle(self.update_state, "muted")
 
         def bad(e):
             self.tasks.remove(task)
-            self.update_state.setText(f"PedalForge {VERSION} · não consegui procurar ({e})")
+            self.update_state.setText(t(f"PedalForge {VERSION} · não consegui procurar ({e})", f"PedalForge {VERSION} · could not check ({e})"))
             restyle(self.update_state, "muted")
         task.done.connect(ok)
         task.failed.connect(bad)
@@ -890,7 +894,7 @@ class SettingsPage(QWidget):
 
     def _copy_diagnostics(self):
         QApplication.clipboard().setText(self.diagnostics())
-        self.copy_btn.setText("Diagnóstico copiado")
+        self.copy_btn.setText(t("Diagnóstico copiado", "Diagnostics copied"))
 
     def _open_logs(self):
         settings.LOGS.mkdir(parents=True, exist_ok=True)
