@@ -145,25 +145,33 @@ def generate_kernel(repo, model, work, steps=8):
                          gear_model=meta.get("gear_model"))
 
 
-def write_weights(work, weights):
-    bits = weights.view(np.uint32).tolist()
-    total = sum(v ^ i for i, v in enumerate(bits)) & 0xFFFFFFFF      # = nam_copy_weights
+def split_weights(weights):
+    """The weights' bits in chunks over WEIGHT_AREAS, and their sum (= nam_copy_weights)."""
+    bits = np.asarray(weights, dtype=np.float32).view(np.uint32).tolist()
+    total = sum(v ^ i for i, v in enumerate(bits)) & 0xFFFFFFFF
     chunks, at = [], 0
     for name, lo, hi in WEIGHT_AREAS:
         n = min((hi - lo) // 4, len(bits) - at)
         chunks.append((name, bits[at:at + n]))
         at += n
     if at != len(bits) or any(not c for _, c in chunks):
-        sys.exit("the weights do not fit the areas")
-    h = [f"#define NAM_NWEIGHTS {len(bits)}u", f"#define NAM_WCHUNKS {len(chunks)}u",
-         f"#define NAM_WSUM 0x{total:08X}u"]
+        raise ValueError("the weights do not fit the areas")
+    return chunks, total
+
+
+def write_weights(work, weights):
+    chunks, total = split_weights(weights)
+    bits_n = sum(len(c) for _, c in chunks)
+    # the sum is data (not an immediate in the code), so the compiled code is the same for every capture
+    h = [f"#define NAM_NWEIGHTS {bits_n}u", f"#define NAM_WCHUNKS {len(chunks)}u",
+         "extern const unsigned int nam_wsum;", "#define NAM_WSUM nam_wsum"]
     h += [f"extern const unsigned int nam_w{i}[{len(c)}];" for i, (_, c) in enumerate(chunks)]
     h.append("static const unsigned int *const nam_wchunk[NAM_WCHUNKS] = { "
              + ", ".join(f"nam_w{i}" for i in range(len(chunks))) + " };")
     h.append("static const unsigned int nam_wchunk_n[NAM_WCHUNKS] = { "
              + ", ".join(f"{len(c)}u" for _, c in chunks) + " };")
     (work / "nam_weights_g3.h").write_text("\n".join(h) + "\n")
-    c = ['#include "nam_weights_g3.h"']
+    c = ['#include "nam_weights_g3.h"', f"const unsigned int nam_wsum = 0x{total:08X}u;"]
     for i, (_, ch) in enumerate(chunks):
         c += [f'#pragma DATA_SECTION(nam_w{i}, ".nam_w{i}")', f"#pragma DATA_ALIGN(nam_w{i}, 8)",
               f"const unsigned int nam_w{i}[{len(ch)}] = {{",
@@ -173,51 +181,150 @@ def write_weights(work, weights):
     return chunks, total
 
 
-def fit_irs(paths):
-    """Each IR -> 6 biquads (block sign, gain in the 1st), 0 dB from 200 Hz to 3 kHz."""
-    from concurrent.futures import ProcessPoolExecutor
+# ZoomMultistompZDL tools/nam_prototype/generate.py (Roman Rusinov, MIT): the A2 Lite shape
+A2_D = (1, 3, 7, 17, 41, 101, 239, 1, 3, 7, 17, 41, 101, 239, 1, 13, 1, 3, 7, 17, 41, 101, 239)
+A2_K = (6,) * 14 + (15, 15) + (6,) * 7
+
+
+def read_capture(path):
+    """The weights of an A2 Lite capture in the kernel's order, and its metadata, with no compiler and
+    no ZoomMultistompZDL (its generate.load and generate_compact's order, ported). ValueError if the
+    capture is not an A2 Lite (3-channel WaveNet, 1,871 weights)."""
+    try:
+        root = json.loads(Path(path).read_text(encoding="utf-8"))
+        m = root
+        if root.get("architecture") == "SlimmableContainer":
+            m = root["config"]["submodels"][0]["model"]
+        cfg = m["config"]
+        l = cfg["layers"][0]
+        ok = (m["architecture"] == "WaveNet" and len(cfg["layers"]) == 1 and cfg["head"] is None
+              and (l["channels"], l["bottleneck"], l["input_size"], l["condition_size"]) == (3, 3, 1, 1)
+              and tuple(l["kernel_sizes"]) == A2_K and tuple(l["dilations"]) == A2_D
+              and l["head"] == {"out_channels": 1, "kernel_size": 16, "bias": True}
+              and l["layer1x1"]["active"] and l["layer1x1"]["groups"] == 1
+              and not l["head1x1"]["active"] and l["groups_input"] == l["groups_input_mixin"] == 1
+              and l["gating_mode"] == ["none"] * 23
+              and all(a["type"] == "LeakyReLU" and a["negative_slope"] == .01 for a in l["activation"])
+              and not any(v.get("active", False) for k, v in l.items() if "film" in k))
+        w = np.asarray(m["weights"], np.float32)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
+        raise ValueError(f"{Path(path).name}: not a NAM capture we can read ({e!r})") from e
+    if not ok or w.size != N_WEIGHTS:
+        raise ValueError(f"{Path(path).name}: not an A2 Lite capture (3-channel WaveNet, {N_WEIGHTS} weights)")
+    at = 0
+
+    def take(*shape):
+        nonlocal at
+        n = int(np.prod(shape))
+        v = w[at:at + n].reshape(shape)
+        at += n
+        return v
+    out = [take(3)]
+    for k in A2_K:
+        cw, b, mix, rw, rb = take(3, 3, k), take(3), take(3), take(3, 3), take(3)
+        out += [cw.transpose(2, 0, 1).ravel(), b, mix, rw.ravel(), rb]
+    out += [take(3, 16).ravel(), take(1), take(1)]
+    weights = np.concatenate(out).astype(np.float32)
+    meta = root.get("metadata") or {}
+    return weights, dict(sample_rate=root.get("sample_rate"), name=meta.get("name"),
+                         modeled_by=meta.get("modeled_by"), gear_make=meta.get("gear_make"),
+                         gear_model=meta.get("gear_model"))
+
+
+def fit_ir(path, pool=None, progress=None):
+    """One IR -> 6 biquads (block sign, gain in the 1st), 0 dB from 200 Hz to 3 kHz.
+    pool: executor for the 48 restarts (same result); progress(done, total)."""
     import g3_cab_fit as cf
+    target, _ = cf.ir_target(path)
+    target = target - np.mean(target[cf.BAND])
+    secs, rms, mx = cf.fit(target, restarts=48, pool=pool, progress=progress)
+    for b0, b1, b2, a1, a2 in secs:
+        if max(abs(np.roots([1, -a1, -a2]))) >= 0.9999:
+            raise ValueError(f"{Path(path).name}: unstable fit")
+    return dict(name=Path(path).name, secs=[[float(v) for v in sec] for sec in secs],
+                rms=round(float(rms), 3), max=round(float(mx), 3))
+
+
+def fit_irs(paths):
+    from concurrent.futures import ProcessPoolExecutor
     out = []
     with ProcessPoolExecutor() as pool:
         for path in paths:
-            target, _ = cf.ir_target(path)
-            target = target - np.mean(target[cf.BAND])
-            secs, rms, mx = cf.fit(target, restarts=48, pool=pool)
-            for b0, b1, b2, a1, a2 in secs:
-                if max(abs(np.roots([1, -a1, -a2]))) >= 0.9999:
-                    sys.exit(f"{path.name}: unstable fit")
-            print(f"  IR {len(out) + 1}: {path.name}: fit RMS {rms:.2f} dB, max {mx:.2f} dB", flush=True)
-            out.append(dict(name=path.name, secs=secs, rms=round(rms, 3), max=round(mx, 3)))
+            try:
+                ir = fit_ir(path, pool)
+            except ValueError as e:
+                sys.exit(str(e))
+            print(f"  IR {len(out) + 1}: {ir['name']}: fit RMS {ir['rms']:.2f} dB, max {ir['max']:.2f} dB", flush=True)
+            out.append(ir)
     return out
 
 
-def write_cab(work, irs):
-    """nam_cab_g3.h/.c: the cabinet biquads and CabIR's HPF/LPF, in .nam_cab."""
+def cab_tables(irs):
+    """{symbol: float32 rows} of the .nam_cab tables: CAB_MAX_IRS cabinets (unused ones zero, the
+    effect only reads the first nam_cab_count) and CabIR's HPF/LPF."""
     from g3_cab_fit import rbj
     q = 2 ** -0.5
+    ir = [list(x["secs"]) for x in irs] + [[[0.0] * 5] * 6] * (CAB_MAX_IRS - len(irs))
+    return {"nam_cab_ir": [v for secs in ir for sec in secs for v in sec],
+            "nam_cab_hpf": [v for f in HPF_HZ for v in rbj("hp", f, q)],
+            "nam_cab_lpf": [v for f in LPF_HZ for v in rbj("lp", f, q)]}
 
-    def rows(secs):
-        return ",\n    ".join("{" + ", ".join(f"{float(np.float32(v)):.9e}f" for v in sec) + "}" for sec in secs)
-    n = len(irs)
+
+NAME_LIMITS = (6, 5, 6)              # IR name on the display, per line (CabIR's, measured 29/11)
+
+
+def name_lines(ir):
+    """The 3 display lines of a fitted cabinet: its "lines" if given, else from the first 3
+    words of its name. Printable ASCII without quotes or backslash, cut to NAME_LIMITS."""
+    import re
+    lines = ir.get("lines")
+    if not lines:
+        words = Path(str(ir.get("name") or "IR")).stem.replace("_", " ").replace("-", " ").split()
+        lines = [re.sub(r"(\d)X(\d)", r"\1x\2", w.upper()) for w in words[:3]]
+    out = []
+    for j, x in enumerate((list(lines) + ["", "", ""])[:3]):
+        x = "".join(c for c in str(x) if 32 <= ord(c) < 127 and c not in '"\\')
+        out.append(x[:NAME_LIMITS[j]].rstrip())
+    if not any(out):
+        out[0] = "IR"
+    return out
+
+
+def name_table(irs):
+    """nam_cab_name[CAB_MAX_IRS][3][12] as bytes (unused rows zero)."""
+    b = bytearray(CAB_MAX_IRS * 36)
+    for i, ir in enumerate(irs):
+        for j, x in enumerate(name_lines(ir)):
+            b[36 * i + 12 * j:36 * i + 12 * j + len(x)] = x.encode("ascii")
+    return bytes(b)
+
+
+def write_cab(work, irs):
+    """nam_cab_g3.h/.c: the cabinet biquads and CabIR's HPF/LPF in .nam_cab, the count in .const."""
+    tabs = cab_tables(irs)
+
+    def rows(vals):
+        return ",\n    ".join("{" + ", ".join(f"{float(np.float32(v)):.9e}f" for v in vals[i:i + 5]) + "}"
+                              for i in range(0, len(vals), 5))
     (work / "nam_cab_g3.h").write_text(
-        "/* generated by build_nam.py; NAM_CAB_N comes from the command line */\n"
+        "/* generated by build_nam.py; NAM_CAB_N (room for cabinets) comes from the command line */\n"
+        "extern const unsigned int nam_cab_count;\n"
         "extern const float nam_cab_ir[NAM_CAB_N][6][5];\n"
-        "extern const float nam_cab_hpf[10][5];\nextern const float nam_cab_lpf[10][5];\n")
-    c = ['#include "nam_cab_g3.h"']
-    for sym, body in (("nam_cab_ir[NAM_CAB_N][6][5]",
-                       ",\n  ".join("{ /* " + ir["name"].replace("*/", "") + " */\n    " + rows(ir["secs"]) + "}"
-                                     for ir in irs)),
-                      ("nam_cab_hpf[10][5]", rows([rbj("hp", f, q) for f in HPF_HZ])),
-                      ("nam_cab_lpf[10][5]", rows([rbj("lp", f, q) for f in LPF_HZ]))):
-        name = sym.split("[")[0]
-        c += [f'#pragma DATA_SECTION({name}, ".nam_cab")', f"#pragma DATA_ALIGN({name}, 8)",
-              f"const float {sym} = {{\n  {body}}};"]
+        "extern const float nam_cab_hpf[10][5];\nextern const float nam_cab_lpf[10][5];\n"
+        "extern const char nam_cab_name[NAM_CAB_N][3][12];\n")
+    c = ['#include "nam_cab_g3.h"', f"const unsigned int nam_cab_count = {len(irs)}u;"]
+    for sym, n in (("nam_cab_ir", "[NAM_CAB_N][6][5]"), ("nam_cab_hpf", "[10][5]"), ("nam_cab_lpf", "[10][5]")):
+        c += [f'#pragma DATA_SECTION({sym}, ".nam_cab")', f"#pragma DATA_ALIGN({sym}, 8)",
+              f"const float {sym}{n} = {{\n    {rows(tabs[sym])}}};"]
+    names = name_table(irs)
+    c.append("const char nam_cab_name[NAM_CAB_N][3][12] = {" + ", ".join(str(v) for v in names) + "};")
     (work / "nam_cab_g3.c").write_text("\n".join(c) + "\n")
-    return 4 * (30 * n + 100)
+    return 4 * sum(len(v) for v in tabs.values())
 
 
-def compile_link(cgt, work, source, defines=(), includes=(), chunks=None, cab=False):
+def compile_link(cgt, work, source, defines=(), includes=(), chunks=None, cab=False, ui=False):
     sources = [source, work / "nam_weights_g3.c"] + ([work / "nam_cab_g3.c"] if cab else [])
+    sources += [HERE / "nam_ui_stubs.asm"] if ui else []
     cl6x = cgt / "bin" / "cl6x.exe"
     subprocess.run([str(cl6x), "--c99", "-mv6740", "--abi=eabi", "-O2", "--opt_for_speed=5",
                     "--mem_model:data=far", "--mem_model:const=far",
@@ -253,6 +360,30 @@ def weight_regions(chunks):
     name, lo, hi = WEIGHT_AREAS[-1]
     regs.append(("CAB", regs[-1][2], hi))
     return regs
+
+
+# the knob page's calls that draw the amps' CAB name (as CabIR, g3/cabir/build_cabir_section.py)
+UI = ((0xC004F610, "nam_cond", 0xC00419CC), (0xC004F684, "nam_draw", 0xC000EB58))
+UI_CMPEQ = (0xC004F624, bytes.fromhex("5a2a0100"), bytes.fromhex("5aa30400"))   # CMPEQ 9 -> MVK 1
+
+
+def ui_changes(mem, sym):
+    """The IR knob shows the cabinet's name: the 2 CALLPs -> nam_cond/nam_draw, CMPEQ -> MVK."""
+    alts = []
+    for addr, s, old_target in UI:
+        old = struct.unpack("<I", mem.raw(addr, 4))[0]
+        cst = (old >> 7) & 0x1FFFFF
+        cst = cst - (1 << 21) if cst & (1 << 20) else cst
+        if ((addr & ~31) + 4 * cst) & 0xFFFFFFFF != old_target or (old & 0x7C) != 0x10:
+            raise ValueError(f"{addr:#x} is not the expected CALLP")
+        new = (old & ~(0x1FFFFF << 7)) | ((((sym[s] - (addr & ~31)) >> 2) & 0x1FFFFF) << 7)
+        alts.append(dict(addr=hex(addr), before=old.to_bytes(4, "little").hex(),
+                         after=struct.pack("<I", new).hex(), desc=f"UI: CALLP {old_target:#x} -> {s}"))
+    addr, before, after = UI_CMPEQ
+    if mem.raw(addr, 4) != before:
+        raise ValueError(f"{addr:#x} is not the expected CMPEQ")
+    alts.append(dict(addr=hex(addr), before=before.hex(), after=after.hex(), desc="UI: CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0"))
+    return alts
 
 
 def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None, arts=None, knobs=KNOBS):
@@ -319,28 +450,174 @@ def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None, arts=None, k
         struct.pack_into("<I", d, 0x18, sym["nam_empty"])
         alt(onoff + 40, d[:0x1C], f"{desc[:8].rstrip(bytes(1)).decode()}: name {new_name}, "
                                   f"p24 -> nam_empty={sym['nam_empty']:#x} (its code area holds NAM weights)")
+    if "nam_draw" in sym:
+        alts += ui_changes(mem, sym)
     return alts
+
+
+TEMPLATE_FORMAT = "pedalforge-nam-template-1"
+TEMPLATES = HERE / "templates"
+
+
+def template_path(option, cab):
+    """The shipped template for an option ("full"/"eco"), with or without cabinets."""
+    return TEMPLATES / f"nam_{option}{'_ir' if cab else ''}.json"
+
+
+def compile_template(cgt, repo, model, work, steps=8, cab=False, probe=False, probe_cab=None,
+                     source=HERE / "nam_g3.c"):
+    """Compiles nam_g3.c into a template: the new section's bytes and the addresses where the
+    capture-dependent data goes. Needs the TI compiler and ZoomMultistompZDL (for the kernel); the
+    weights of `model` only shape the kernel, which is the same for every A2 Lite capture."""
+    weights, _ = generate_kernel(repo, model, work, steps)
+    chunks, _ = write_weights(work, weights)
+    defines = (["NAM_PROBE=1"] if probe else []) + ([f"NAM_RATE_STEPS={steps}"] if steps < 8 else [])
+    if cab:
+        cab_bytes = write_cab(work, [])
+        defines.append(f"NAM_CAB_N={CAB_MAX_IRS}")
+        if probe:
+            fixed = [int(v) for v in (probe_cab or "1,0,10").split(",")]
+            if len(fixed) != 3:
+                raise ValueError("probe_cab: IR,HPF,LPF")
+            defines += [f"NAM_CAB_FIXED_{k}={v}" for k, v in zip(("IR", "HPF", "LPF"), fixed)]
+        room = WEIGHT_AREAS[-1][2] - weight_regions(chunks)[-1][1]
+        if cab_bytes > room:
+            raise ValueError(f"cabinet tables {cab_bytes} B, only {room} B after the weights")
+    ui = cab and not probe
+    data = compile_link(cgt, work, Path(source).resolve(), defines,
+                        [Path(repo) / "src" / "hardware_probes" / "namlite"], chunks, cab, ui)
+    secs = elf_sections(data)
+    alloc = [x for x in secs if x["flags"] & 2 and x["size"]]
+    allowed = {".text", ".const", ".nam_cab"} | {f".nam_w{i}" for i in range(len(WEIGHT_AREAS))}
+    bad = [x["name"] for x in alloc if x["name"] not in allowed or x["type"] == 8]
+    if bad:
+        raise ValueError(f"sections not allowed: {bad}")
+    tpl = dict(format=TEMPLATE_FORMAT, steps=steps, cab=cab, probe=probe,
+               probe_cab=probe_cab if cab and probe else None, sym={})
+    newsec = []
+    for x in alloc:
+        if x["name"].startswith(".nam_w"):
+            n, lo, hi = WEIGHT_AREAS[int(x["name"][6:])]
+            if x["addr"] != lo or x["addr"] + x["size"] > hi:
+                raise ValueError(f"{x['name']} outside {n}")
+        elif x["name"] == ".nam_cab":
+            _, lo, hi = weight_regions(chunks)[-1]
+            if x["addr"] < lo or x["addr"] + x["size"] > hi:
+                raise ValueError(".nam_cab outside the room after the weights")
+            tpl["cab_lo"], tpl["cab_size"] = x["addr"], x["size"]
+        else:
+            newsec.append(x)
+    end = max(x["addr"] + x["size"] for x in newsec)
+    if min(x["addr"] for x in newsec) < SEC_LO or end > SEC_LO + SEC_SIZE:
+        raise ValueError(f"new section outside the region: ends at {end:#x}")
+    sec = bytearray((end - SEC_LO + 3) // 4 * 4)
+    for x in newsec:
+        o = x["addr"] - SEC_LO
+        sec[o:o + x["size"]] = data[x["off"]:x["off"] + x["size"]]
+    names = ["nam_p24", "nam_empty", "nam_wsum"] + (["nam_cab_count", "nam_cab_ir", "nam_cab_hpf", "nam_cab_lpf"]
+                                                    if cab else []) + (["nam_cab_name", "nam_cond", "nam_draw"] if ui else [])
+    for n in names:
+        tpl["sym"][n] = symbol(data, secs, n)
+    for n in ("nam_wsum", "nam_cab_count", "nam_cab_name"):
+        if n in tpl["sym"] and not SEC_LO <= tpl["sym"][n] < SEC_LO + len(sec):
+            raise ValueError(f"{n} is not in the new section")
+    tpl["section"] = bytes(sec).hex()
+    return tpl
+
+
+def assemble(tpl, weights, irs, mem, name="NAM", cost=None):
+    """A template + a capture's weights (read_capture) + fitted cabinets (dicts with name and
+    secs, as fit_irs gives them) -> (patches for g3_rebuild_image.py --changes, new section,
+    info). No compiler: this is what the app runs."""
+    if tpl.get("format") != TEMPLATE_FORMAT:
+        raise ValueError("not a NAM template of this version")
+    if tpl["cab"] and not 1 <= len(irs) <= CAB_MAX_IRS:
+        raise ValueError(f"this template takes 1 to {CAB_MAX_IRS} IRs")
+    if not tpl["cab"] and irs:
+        raise ValueError("this template has no cabinets (use the one with IRs)")
+    sym = {k: int(v) for k, v in tpl["sym"].items()}
+    chunks, total = split_weights(weights)
+    sec = bytearray.fromhex(tpl["section"])
+
+    def put32(addr, value):
+        struct.pack_into("<I", sec, addr - SEC_LO, value)
+    put32(sym["nam_wsum"], total)
+    in_place, at = [], 0
+    for (n, lo, _), (_, ch) in zip(WEIGHT_AREAS, chunks):
+        in_place.append((lo, struct.pack(f"<{len(ch)}I", *ch),
+                         f"NAM weights {at}..{at + len(ch) - 1} ({4 * len(ch)} B) in the {n} code area"))
+        at += len(ch)
+    knobs = KNOBS
+    if tpl["cab"]:
+        put32(sym["nam_cab_count"], len(irs))
+        if "nam_cab_name" in sym:
+            names = name_table(irs)
+            o = sym["nam_cab_name"] - SEC_LO
+            sec[o:o + len(names)] = names
+        lo = int(tpl["cab_lo"])
+        cab = bytearray(int(tpl["cab_size"]))
+        for n, vals in cab_tables(irs).items():
+            struct.pack_into(f"<{len(vals)}f", cab, sym[n] - lo, *vals)
+        in_place.append((lo, bytes(cab), f"NAM + IR: {len(irs)} cabinets + HPF/LPF tables "
+                                         f"({len(cab)} B) after the weights in the Bomber area"))
+        if not tpl["probe"]:
+            knobs = cab_knobs(len(irs))
+    # display art: the name is drawn in it, so NAM and the emptied Z-Organ need their own.
+    # Each goes in what is left of the Bomber area if it fits there, else in the new section.
+    from make_art import custom_art
+    arts, where = {}, []
+    _, room_lo, room_hi = weight_regions(chunks)[-1]
+    room_lo = max([room_lo] + [ad + len(b) for ad, b, _ in in_place if room_lo <= ad < room_hi])
+    for key, title, labels in (("nam", name, ("IN", "MIX", "LVL")), ("empty", "Vazio", ())):
+        rle, _ = custom_art(mem, title, labels)
+        at = (room_lo + 3) & ~3
+        if at + len(rle) <= room_hi:
+            arts[key] = at
+            room_lo = at + len(rle)
+            in_place.append((at, rle, f"display art {title} ({len(rle)} B) in the Bomber area"))
+            where.append((title, at, len(rle), "Bomber area"))
+            continue
+        sec += bytes(-len(sec) % 4)
+        arts[key] = SEC_LO + len(sec)
+        sec += rle
+        where.append((title, arts[key], len(rle), "new section"))
+    sec += bytes(-len(sec) % 4)
+    if len(sec) > SEC_SIZE:
+        raise ValueError(f"new section too big with the art: {len(sec)} of {SEC_SIZE} B")
+    alts = entry_changes(mem, {k: sym[k] for k in ("nam_p24", "nam_empty", "nam_cond", "nam_draw") if k in sym},
+                         in_place,
+                         name=name, cost=cost, arts=arts, knobs=knobs)
+    info = dict(weight_sum=f"{total:#010x}", section_bytes=len(sec),
+                section_sha256=hashlib.sha256(sec).hexdigest(), knobs=[k[0] for k in knobs],
+                arts=where, ir_names=[name_lines(i) for i in irs], in_place=[(hex(a), len(b), d) for a, b, d in in_place])
+    return alts, bytes(sec), info
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model", type=Path, help="A2 Lite capture (.nam)")
-    ap.add_argument("--zdl-repo", type=Path, default=os.environ.get("ZOOM_ZDL_REPO"),
-                    help="clone of ZoomMultistompZDL (or ZOOM_ZDL_REPO)")
-    ap.add_argument("--source", type=Path, default=HERE / "nam_g3.c")
     ap.add_argument("--name", default="NAM", help="effect name (up to 7 characters)")
     ap.add_argument("--option", choices=sorted(OPTIONS), default="full",
                     help="full = full rate, room for one light effect; eco = half rate, room for ~62 more")
     ap.add_argument("--cost", type=float, help="declared DSP cost (default: from --option)")
-    ap.add_argument("--output", type=Path, required=True)
-    ap.add_argument("--section", type=Path, required=True)
+    ap.add_argument("--ir", type=Path, action="append", default=[],
+                    help=f"cabinet IR (.wav), up to {CAB_MAX_IRS}: NAM + IR (knobs IR, HPF, LPF)")
+    ap.add_argument("--output", type=Path, help="patches (.json) for g3_rebuild_image.py --changes")
+    ap.add_argument("--section", type=Path, help="new section (.bin) for --new-section C0108000=")
+    ap.add_argument("--template", type=Path, help="template to assemble from (default: the shipped one "
+                                                  "for --option, with or without IRs)")
+    ap.add_argument("--compile", action="store_true", help="compile the template now instead of a shipped one")
+    ap.add_argument("--make-template", type=Path, metavar="OUT",
+                    help="compile the template for --option/--ir/--probe/--steps, write it and stop "
+                         "(the capture only shapes the kernel; any A2 Lite will do)")
+    ap.add_argument("--zdl-repo", type=Path, default=os.environ.get("ZOOM_ZDL_REPO"),
+                    help="compiling: clone of ZoomMultistompZDL (or ZOOM_ZDL_REPO)")
+    ap.add_argument("--source", type=Path, default=HERE / "nam_g3.c")
     ap.add_argument("--cgt", type=Path)
     ap.add_argument("--probe", action="store_true",
                     help="measure the DSP time (TSCL) and report it in knobs 4..8 of the patch being edited")
     ap.add_argument("--steps", type=int, choices=(4, 6, 7, 8),
                     help="tests: network steps per 8 samples (default: from --option; 8 full, 4 half rate)")
-    ap.add_argument("--ir", type=Path, action="append", default=[],
-                    help=f"cabinet IR (.wav), up to {CAB_MAX_IRS}: NAM + IR (knobs IR, HPF, LPF)")
     ap.add_argument("--probe-cab", default="1,0,10",
                     help="IR,HPF,LPF a --probe image with --ir plays (its knobs 4..8 are the probe's)")
     a = ap.parse_args()
@@ -354,111 +631,53 @@ def main():
     for f in a.ir:
         if not f.is_file():
             sys.exit(f"--ir: {f} not found")
-    if not a.zdl_repo or not (Path(a.zdl_repo) / "tools" / "nam_prototype" / "generate_block.py").exists():
-        sys.exit("--zdl-repo: point to a clone of ZoomMultistompZDL (tools/nam_prototype)")
     if not 1 <= len(a.name) <= 7 or not a.name.isascii():
         sys.exit("--name: 1 to 7 ASCII characters")
-    cgt = find_cgt(a.cgt)
-    mem = Mem(SECTIONS)
-
-    work = Path(tempfile.mkdtemp(prefix="nam_g3_", dir=os.environ.get("NAM_TMP")))
-    weights, meta = generate_kernel(Path(a.zdl_repo), a.model.resolve(), work, a.steps)
-    chunks, wsum = write_weights(work, weights)
-    defines = (["NAM_PROBE=1"] if a.probe else []) + ([f"NAM_RATE_STEPS={a.steps}"] if a.steps < 8 else [])
-    irs, knobs = [], KNOBS
-    if a.ir:
-        irs = fit_irs(a.ir)
-        cab_bytes = write_cab(work, irs)
-        defines.append(f"NAM_CAB_N={len(irs)}")
-        if a.probe:
-            fixed = [int(v) for v in a.probe_cab.split(",")]
-            if len(fixed) != 3:
-                sys.exit("--probe-cab: IR,HPF,LPF")
-            defines += [f"NAM_CAB_FIXED_{k}={v}" for k, v in zip(("IR", "HPF", "LPF"), fixed)]
-        else:
-            knobs = cab_knobs(len(irs))
-        room = WEIGHT_AREAS[-1][2] - weight_regions(chunks)[-1][1]
-        print(f"  cabinet tables {cab_bytes} B, {room} B free after the weights", flush=True)
-        if cab_bytes > room:
-            sys.exit("too many IRs for the room after the weights")
-    data = compile_link(cgt, work, a.source.resolve(), defines,
-                        [Path(a.zdl_repo) / "src" / "hardware_probes" / "namlite"], chunks, bool(irs))
-
-    secs = elf_sections(data)
-    alloc = [s for s in secs if s["flags"] & 2 and s["size"]]
-    allowed = {".text", ".const", ".nam_cab"} | {f".nam_w{i}" for i in range(len(WEIGHT_AREAS))}
-    bad = [s["name"] for s in alloc if s["name"] not in allowed or s["type"] == 8]
-    if bad:
-        sys.exit(f"sections not allowed: {bad}")
-    in_place, newsec = [], []
-    for s in alloc:
-        blob = data[s["off"]:s["off"] + s["size"]]
-        if s["name"].startswith(".nam_w"):
-            i = int(s["name"][6:])
-            n, lo, hi = WEIGHT_AREAS[i]
-            if s["addr"] != lo or s["addr"] + s["size"] > hi or len(blob) != 4 * len(chunks[i][1]):
-                sys.exit(f"{s['name']} outside {n}")
-            if list(struct.unpack(f"<{len(blob) // 4}I", blob)) != chunks[i][1]:
-                sys.exit(f"{s['name']} read back wrong")
-            in_place.append((lo, blob, f"NAM weights {sum(len(c) for _, c in chunks[:i])}.."
-                                       f"{sum(len(c) for _, c in chunks[:i + 1]) - 1} "
-                                       f"({len(blob)} B) in the {n} code area"))
-            print(f"  {s['name']:8s} {s['addr']:#x} {s['size']:5d} B ({n}, {hi - lo - s['size']} B to spare)")
-        elif s["name"] == ".nam_cab":
-            _, lo, hi = weight_regions(chunks)[-1]
-            if s["addr"] < lo or s["addr"] + s["size"] > hi:
-                sys.exit(".nam_cab outside the room after the weights")
-            in_place.append((s["addr"], blob, f"NAM + IR: {len(irs)} cabinets + HPF/LPF tables "
-                                              f"({len(blob)} B) after the weights in the Bomber area"))
-            print(f"  {s['name']:8s} {s['addr']:#x} {s['size']:5d} B (Bomber area, after the weights)")
-        else:
-            newsec.append(s)
-    end = max(s["addr"] + s["size"] for s in newsec)
-    if min(s["addr"] for s in newsec) < SEC_LO or end > SEC_LO + SEC_SIZE:
-        sys.exit(f"new section outside the region: ends at {end:#x}")
-    sec = bytearray((end - SEC_LO + 3) // 4 * 4)
-    for s in newsec:
-        o = s["addr"] - SEC_LO
-        sec[o:o + s["size"]] = data[s["off"]:s["off"] + s["size"]]
-        print(f"  {s['name']:8s} {s['addr']:#x} {s['size']:5d} B (new section)")
-    sym = {n: symbol(data, secs, n) for n in ("nam_p24", "nam_empty")}
-    # display art: the name is drawn in it, so NAM and the emptied Z-Organ need their own.
-    # Each goes in what is left of the Bomber area if it fits there, else in the new section.
-    from make_art import custom_art
-    arts = {}
-    _, room_lo, room_hi = weight_regions(chunks)[-1]
-    room_lo = max([room_lo] + [ad + len(b) for ad, b, _ in in_place if room_lo <= ad < room_hi])
-    for key, title, labels in (("nam", a.name, ("IN", "MIX", "LVL")), ("empty", "Vazio", ())):
-        rle, _ = custom_art(mem, title, labels)
-        at = (room_lo + 3) & ~3
-        if at + len(rle) <= room_hi:
-            arts[key] = at
-            room_lo = at + len(rle)
-            in_place.append((at, rle, f"display art {title} ({len(rle)} B) in the Bomber area"))
-            print(f"  art {title:6s} {at:#x} {len(rle):5d} B (Bomber area)")
-            continue
-        sec += bytes(-len(sec) % 4)
-        arts[key] = SEC_LO + len(sec)
-        sec += rle
-        print(f"  art {title:6s} {arts[key]:#x} {len(rle):5d} B (new section)")
-    sec += bytes(-len(sec) % 4)
-    if len(sec) > SEC_SIZE:
-        sys.exit(f"new section too big with the art: {len(sec)} of {SEC_SIZE} B")
-    a.section.write_bytes(bytes(sec))
+    cab = bool(a.ir)
+    shipped = template_path(a.option, cab)
+    compiling = a.make_template or a.compile or (not a.template and (a.probe or a.steps != opt["steps"]
+                                                                     or not shipped.exists()))
+    if compiling:
+        if not a.zdl_repo or not (Path(a.zdl_repo) / "tools" / "nam_prototype" / "generate_block.py").exists():
+            sys.exit("--zdl-repo: point to a clone of ZoomMultistompZDL (tools/nam_prototype)")
+        work = Path(tempfile.mkdtemp(prefix="nam_g3_", dir=os.environ.get("NAM_TMP")))
+        tpl = compile_template(find_cgt(a.cgt), Path(a.zdl_repo), a.model.resolve(), work, a.steps, cab,
+                               a.probe, a.probe_cab if a.probe else None, a.source)
+        print(f"  compiled template: section {len(tpl['section']) // 2} B; temporary files in {work}")
+        if a.make_template:
+            tpl.update(option=a.option if a.steps == opt["steps"] else None, source_sha256=hashlib.sha256(
+                a.source.read_bytes()).hexdigest())
+            a.make_template.parent.mkdir(parents=True, exist_ok=True)
+            a.make_template.write_text(json.dumps(tpl, indent=1), encoding="utf-8")
+            print(f"template -> {a.make_template}")
+            return
+    else:
+        path = a.template or shipped
+        tpl = json.loads(path.read_text(encoding="utf-8"))
+        print(f"  template {path.name} (steps {tpl['steps']}, {'NAM + IR' if tpl['cab'] else 'NAM'})")
+    if not a.output or not a.section:
+        sys.exit("--output and --section are needed to build")
+    try:
+        weights, meta = read_capture(a.model)
+    except ValueError as e:
+        sys.exit(str(e))
+    irs = fit_irs(a.ir) if a.ir else []
+    alts, sec, info = assemble(tpl, weights, irs, Mem(SECTIONS), name=a.name, cost=a.cost)
+    for title, at, n, place in info["arts"]:
+        print(f"  art {title:6s} {at:#x} {n:5d} B ({place})")
+    a.section.write_bytes(sec)
     print(f"  section {SEC_LO:#x}..{SEC_LO + len(sec):#x} ({len(sec)} of {SEC_SIZE} B) -> {a.section}")
-
-    alts = entry_changes(mem, sym, in_place, name=a.name, cost=a.cost, arts=arts, knobs=knobs)
     a.output.write_text(json.dumps(alts, indent=1), encoding="utf-8")
     report = dict(model=a.model.name, model_sha256=hashlib.sha256(a.model.read_bytes()).hexdigest(),
-                  **meta, weights=N_WEIGHTS, weight_sum=f"{wsum:#010x}",
-                  section_bytes=len(sec), section_sha256=hashlib.sha256(sec).hexdigest(),
-                  symbols={k: hex(v) for k, v in sym.items()}, patches=len(alts),
-                  option=a.option, cost=a.cost, steps=a.steps, probe=a.probe, knobs=[k[0] for k in knobs],
+                  **meta, weights=N_WEIGHTS, weight_sum=info["weight_sum"],
+                  section_bytes=len(sec), section_sha256=info["section_sha256"],
+                  symbols={k: hex(v) for k, v in tpl["sym"].items()}, patches=len(alts),
+                  option=a.option, cost=a.cost, steps=tpl["steps"], probe=tpl["probe"], knobs=info["knobs"],
                   irs=[dict(n=i + 1, name=ir["name"], fit_rms_db=ir["rms"], fit_max_db=ir["max"])
                        for i, ir in enumerate(irs)],
-                  probe_cab=a.probe_cab if irs and a.probe else None)
+                  probe_cab=tpl.get("probe_cab"))
     a.output.with_suffix(".report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
-    print(f"{len(alts)} patches -> {a.output}; temporary files in {work}")
+    print(f"{len(alts)} patches -> {a.output}")
 
 
 if __name__ == "__main__":

@@ -24,8 +24,10 @@ DEFAULTS = {
     "syx_folder": "",
     "backup_dir": "",                    # patch backups; "" = Documents\PedalForge\Backups
     "slot9": "cabir",                    # what ID 9 is on the pedal: cabir, nam_full, nam_eco or bomber (DSP costs)
+    "slot9_irs": None,                   # display names of the IRs flashed with it (None = not known)
     "language": "",                      # "" = Windows' language, "pt" or "en" (the tour and new screens so far)
     "tour_done": False,                  # first-run tour: shown at every start until "Não mostrar mais"
+    "nam": {},                           # Firmware > NAM: {capture, option, irs} (core.NamProject without format)
 }
 OLD_BACKUPS = DIR / "backups"            # where backups went before backup_dir existed
 

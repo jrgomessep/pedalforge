@@ -15,9 +15,10 @@ from PySide6.QtCore import QPoint, QRect, QRectF, QRegularExpression, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
-                               QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+                               QRadioButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import device, fitpool, settings, theme  # noqa: F401  (device puts loader/ on sys.path)
+from .i18n import t
 from .plot import ResponsePlot
 from .widgets import Task
 
@@ -355,9 +356,9 @@ class IRCard(QFrame):
             if e.text() != text:
                 e.setText(text)
         self.lcd.set_lines(ir.lines)
-        for t, b in self.tap_btns.items():
-            b.setVisible(t in SHOWN_TAPS or t == ir.taps)
-            b.setChecked(t == ir.taps)
+        for taps, b in self.tap_btns.items():
+            b.setVisible(taps in SHOWN_TAPS or taps == ir.taps)
+            b.setChecked(taps == ir.taps)
         self.norm.setChecked(ir.normalize)
         self.trim.setChecked(ir.trim_start)
         self.graph_btn.setChecked(is_open)
@@ -549,6 +550,14 @@ class FirmwarePage(QWidget):
         self.fit_prog = {}                   # n_cab -> (done, total) of the fit running for it
         self.phase = "idle"                  # idle | built | searching | erasing | writing | stopped | done | error
         self.flash_original = False
+        self.built_kind = None               # what the last image puts in ID 9: "cabir", "nam_full", "nam_eco" or None
+        self.built_irs = []                  # the display names of its IRs (Patches shows them on the IR knob)
+        try:
+            self.nam = core.NamProject.from_json(dict(win.cfg.get("nam") or {}, format=core.NAM_FORMAT))
+        except (ValueError, TypeError):
+            self.nam = core.NamProject()
+        self.nam_read = (None, None, None)   # (path, metadata, error) of the capture last read
+        self.setAcceptDrops(True)
 
         page = QHBoxLayout(self)
         page.setContentsMargins(0, 0, 0, 0)
@@ -688,39 +697,247 @@ class FirmwarePage(QWidget):
     # ------------------------------------------------------------ layout: NAM
     def _nam_page(self):
         scroll, v = self._page()
-        self._title(v, "Captura NAM", "Uma captura A2 Lite como efeito, no lugar do Bomber. Uma captura por imagem.",
-                    badge="Experimental")
-        drop, dv = frame("dropZone", (28, 28, 28, 28), 10)
-        dv.addWidget(label("Arraste um arquivo .nam aqui", "h3"), 0, Qt.AlignHCenter)
-        pick = QPushButton("Escolher arquivo...")
-        pick.setEnabled(False)
-        dv.addWidget(pick, 0, Qt.AlignHCenter)
-        soon = label("Ainda não disponível no app: a imagem de teste com NAM está pronta no projeto (g3/nam), mas "
-                     "falta testar com uma captura sua na pedaleira.", "faint", wrap=True)
-        soon.setAlignment(Qt.AlignCenter)
-        dv.addWidget(soon)
-        v.addWidget(drop)
-        info, iv = frame("card", (16, 16, 16, 16), 12)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(24)
-        grid.setVerticalSpacing(12)
-        for k, (name, value) in enumerate((("Arquivo", "—"), ("Formato", "A2 Lite · 1.871 pesos"),
-                                           ("Taxa", "48 kHz (toca a 44,1 kHz, sem conversão)"),
-                                           ("Knobs", "Input · Mix · Level"))):
-            col = QVBoxLayout()
-            col.setSpacing(3)
-            col.addWidget(label(name, "tiny"))
-            col.addWidget(label(value))
-            grid.addLayout(col, k // 2, k % 2)
-        iv.addLayout(grid)
-        v.addWidget(info)
+        self.btn_nam_pick = QPushButton(t("Escolher captura...", "Choose capture..."))
+        self.btn_nam_pick.setObjectName("primary")
+        self.btn_nam_pick.clicked.connect(self._nam_pick)
+        self._title(v, t("Captura NAM", "NAM capture"),
+                    t("Uma captura A2 Lite como efeito, no lugar do Bomber, com até 7 gabinetes (IRs). Arraste um "
+                      ".nam ou arquivos .wav para esta página.",
+                      "An A2 Lite capture as an effect, in place of the Bomber, with up to 7 cabinets (IRs). Drop a "
+                      ".nam or .wav files on this page."), [self.btn_nam_pick], badge="Beta")
+        cap, cv = frame("card", (16, 14, 16, 14), 6)
+        cv.addWidget(label(t("Captura", "Capture"), "tiny"))
+        self.nam_file = label("", "h3")
+        cv.addWidget(self.nam_file)
+        self.nam_gear = label("", "muted", wrap=True)
+        cv.addWidget(self.nam_gear)
+        v.addWidget(cap)
+        opt, ov = frame("card", (16, 14, 16, 14), 10)
+        ov.addWidget(label(t("Opção", "Option"), "h3"))
+        row = QVBoxLayout()
+        row.setSpacing(8)
+        self.nam_opts = QButtonGroup(self)
+        self.nam_opt_btns = {}
+        for key, title, sub in (
+                ("full", t("Completa", "Full"),
+                 t("Som fiel da captura (44,1 kHz). Cabe mais um efeito leve:\ndelay, reverb Spring, chorus ou "
+                   "gate (até 28 de DSP).", "The capture's own sound (44.1 kHz). Room for one light effect:\n"
+                   "delay, Spring reverb, chorus or gate (up to 28 of DSP).")),
+                ("eco", t("Econômica", "Economy"),
+                 t("A rede em meia taxa: som mais escuro (os agudos acima de 4 kHz caem).\nCabe um drive na frente "
+                   "e mais 2 ou 3 efeitos (até 62 de DSP).", "The network at half rate: darker (highs above 4 kHz "
+                   "drop).\nRoom for a drive in front and 2 or 3 more effects (up to 62 of DSP)."))):
+            b = QRadioButton(f"{title} · {t('custo', 'cost')} {core.nam_cost(key):.0f}\n{sub}")
+            b.setObjectName("option")
+            b.setCursor(Qt.PointingHandCursor)
+            self.nam_opts.addButton(b)
+            self.nam_opt_btns[key] = b
+            b.toggled.connect(lambda on, key=key: on and self._nam_option(key))
+            row.addWidget(b)
+        ov.addLayout(row)
+        ov.addWidget(label(t("Medido numa G3: além disso o som estala. A pedaleira e o medidor de DSP do editor "
+                             "recusam o que passa.", "Measured on a G3: past that the sound crackles. The pedal and "
+                             "the editor's DSP meter refuse what goes past."), "faint", wrap=True))
+        v.addWidget(opt)
+        irs, iv = frame("card", (16, 14, 16, 14), 8)
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(label(t("Gabinetes (IRs)", "Cabinets (IRs)"), "h3"))
+        self.nam_ir_count = label("", "mono")
+        head.addWidget(self.nam_ir_count)
+        head.addStretch(1)
+        self.btn_nam_irs = QPushButton(t("Adicionar IRs...", "Add IRs..."))
+        self.btn_nam_irs.clicked.connect(lambda: self._nam_add_irs())
+        head.addWidget(self.btn_nam_irs)
+        iv.addLayout(head)
+        self.nam_ir_box = QVBoxLayout()
+        self.nam_ir_box.setSpacing(6)
+        iv.addLayout(self.nam_ir_box)
+        self.nam_ir_rows = []
+        self.nam_ir_note = label("", "faint", wrap=True)
+        iv.addWidget(self.nam_ir_note)
+        v.addWidget(irs)
         warn, wv = frame("warnBox", (16, 14, 16, 14), 6)
-        wv.addWidget(label("Esta imagem não tem o CabIR", "h3"))
-        wv.addWidget(label("Z-Organ e M-Filter viram \"Vazio\" e \"Vazio2\". O custo real de DSP do NAM ainda não foi "
-                           "medido na G3: teste com ele sozinho no patch.", "warnText", wrap=True))
+        wv.addWidget(label(t("Esta imagem não tem o CabIR", "This image has no CabIR"), "h3"))
+        wv.addWidget(label(t("O NAM entra no lugar do Bomber, e o Z-Organ e o M-Filter viram \"Vazio\" e \"Vazio2\" "
+                             "(os pesos da rede ficam no espaço deles). Para voltar, grave o CabIR ou o firmware "
+                             "original.", "NAM takes the Bomber's place, and Z-Organ and M-Filter become \"Vazio\" and "
+                             "\"Vazio2\" (the network's weights live in their space). To go back, flash CabIR or the "
+                             "original firmware."), "warnText", wrap=True))
         v.addWidget(warn)
         v.addStretch(1)
+        self._fill_nam()
         return scroll
+
+    def _nam_check(self):
+        """Reads the capture when it changed: (metadata, error)."""
+        path = self.nam.capture
+        if path and self.nam_read[0] != path:
+            try:
+                import build_nam
+                _, meta = build_nam.read_capture(path)
+                self.nam_read = (path, meta, None)
+            except (ValueError, OSError) as e:
+                self.nam_read = (path, None, t("não é uma captura A2 Lite (rede WaveNet de 3 canais, 1.871 pesos). "
+                                               "Capturas Standard, Lite e Feather são grandes demais para a G3.",
+                                               "not an A2 Lite capture (3-channel WaveNet, 1,871 weights). "
+                                               "Standard, Lite and Feather captures are too big for the G3.")
+                                 if "A2 Lite" in str(e) else str(e))
+        return (self.nam_read[1], self.nam_read[2]) if path else (None, None)
+
+    def _fill_nam(self):
+        meta, err = self._nam_check()
+        if not self.nam.capture:
+            self.nam_file.setText(t("Nenhuma captura", "No capture"))
+            self.nam_gear.setText(t("Escolha um arquivo .nam (A2 Lite).", "Choose a .nam file (A2 Lite)."))
+            restyle(self.nam_gear, "muted")
+        else:
+            missing = not Path(self.nam.capture).exists()
+            self.nam_file.setText(Path(self.nam.capture).name)
+            if missing:
+                self.nam_gear.setText(t("✗ arquivo não encontrado", "✗ file not found"))
+            elif err:
+                self.nam_gear.setText("✗ " + err)
+            else:
+                gear = " ".join(x for x in (meta.get("gear_make"), meta.get("gear_model")) if x)
+                by = meta.get("modeled_by")
+                self.nam_gear.setText("✓ A2 Lite" + (f" · {gear}" if gear else "") + (f" · {t('por', 'by')} {by}" if by else ""))
+            restyle(self.nam_gear, "error" if missing or err else "muted")
+        self.nam_opt_btns[self.nam.option if self.nam.option in self.nam_opt_btns else "full"].setChecked(True)
+        while self.nam_ir_rows:
+            w = self.nam_ir_rows.pop()
+            w.setParent(None)
+            w.deleteLater()
+        self.nam.sync_names()
+        for k, path in enumerate(self.nam.irs):
+            row, rl = frame("irRow", (10, 8, 8, 8), 10, horizontal=True)
+            rl.addWidget(label(f"IR {k + 1}", "mono"))
+            lcd = Lcd()
+            lcd.set_lines(self.nam.names[k])
+            rl.addWidget(lcd)
+            mid = QVBoxLayout()
+            mid.setSpacing(6)
+            name = label(Path(path).name + ("" if Path(path).exists() else t("  (não encontrado)", "  (not found)")),
+                         "error" if not Path(path).exists() else None)
+            mid.addWidget(name)
+            lines = QHBoxLayout()
+            lines.setSpacing(6)
+            for j, lim in enumerate(core.LIMITS):
+                e = QLineEdit(self.nam.names[k][j])
+                e.setMaxLength(lim)
+                e.setValidator(QRegularExpressionValidator(NAME_CHARS, e))
+                e.setPlaceholderText(t("Linha {n}", "Line {n}").format(n=j + 1))
+                e.setFixedWidth(84)
+                e.setToolTip(t("Nome no display da G3: até {n} caracteres, sem acentos",
+                               "Name on the G3's display: up to {n} characters, no accents").format(n=lim))
+                e.setEnabled(not self.flashing)
+                e.textEdited.connect(lambda text, k=k, j=j, lcd=lcd: self._nam_name(k, j, text, lcd))
+                lines.addWidget(e)
+            lines.addStretch(1)
+            mid.addLayout(lines)
+            rl.addLayout(mid, 1)
+            for text, tip, fn, ok in (("↑", t("Subir", "Up"), lambda _=False, k=k: self._nam_move(k, -1), k > 0),
+                                      ("↓", t("Descer", "Down"), lambda _=False, k=k: self._nam_move(k, 1),
+                                       k < len(self.nam.irs) - 1),
+                                      ("✕", t("Tirar", "Remove"), lambda _=False, k=k: self._nam_remove(k), True)):
+                b = QPushButton(text)
+                b.setObjectName("iconBtn")
+                b.setFixedSize(30, 28)
+                b.setToolTip(tip)
+                b.setEnabled(ok and not self.flashing)
+                b.clicked.connect(fn)
+                rl.addWidget(b)
+            self.nam_ir_box.addWidget(row)
+            self.nam_ir_rows.append(row)
+        n = len(self.nam.irs)
+        self.nam_ir_count.setText(f"{n} {t('de', 'of')} 7")
+        self.btn_nam_irs.setEnabled(n < 7 and not self.flashing)
+        self.btn_nam_pick.setEnabled(not self.flashing)
+        self.nam_ir_note.setText(
+            t("Sem IR, a captura toca como foi gravada: use assim se ela já tem o gabinete (full rig). Com IRs, o efeito "
+              "ganha os knobs IR (0 = sem gabinete), HPF e LPF; cada IR vira 6 filtros, ajustados na hora de gerar.",
+              "With no IR the capture plays as recorded: use it like that if it already has the cabinet (full rig). "
+              "With IRs the effect gets the IR (0 = no cabinet), HPF and LPF knobs; each IR becomes 6 filters, "
+              "fitted when the image is built.") if not n else
+            t("Knob IR: 0 = sem gabinete (NO CAB), 1 a {n} = os IRs nesta ordem, com o nome de 3 linhas no display. "
+              "Cada IR vira 6 filtros (como no \"IR no lugar de um CAB\"), ajustados na hora de gerar.",
+              "IR knob: 0 = no cabinet (NO CAB), 1 to {n} = these IRs in this order, with the 3-line name on the "
+              "display. Each IR becomes 6 filters (as in \"IR in place of a CAB\"), fitted when the image is "
+              "built.").format(n=n))
+
+    def _nam_save(self):
+        self.win.cfg["nam"] = {k: v for k, v in self.nam.to_json().items() if k != "format"}
+        settings.save(self.win.cfg)
+        if self.mode == "nam":
+            self._changed()
+        self._fill_nam()
+        self._update_all()
+
+    def _nam_set_capture(self, path):
+        self.nam.capture = str(path)
+        self.nam_read = (None, None, None)
+        self._nam_save()
+
+    def _nam_pick(self):
+        start = str(Path(self.nam.capture).parent) if self.nam.capture else ""
+        path, _ = QFileDialog.getOpenFileName(self, t("Escolher captura NAM", "Choose NAM capture"), start,
+                                              t("Capturas NAM (*.nam)", "NAM captures (*.nam)"))
+        if path:
+            self._nam_set_capture(path)
+
+    def _nam_add_irs(self, paths=None):
+        if paths is None:
+            start = str(Path(self.nam.irs[-1]).parent) if self.nam.irs else ""
+            paths, _ = QFileDialog.getOpenFileNames(self, t("Adicionar IRs", "Add IRs"), start, "IR (*.wav)")
+        room = 7 - len(self.nam.irs)
+        if len(paths) > room:
+            QMessageBox.information(self, "PedalForge", t("Cabem 7 IRs; entraram os {n} primeiros.",
+                                                          "7 IRs fit; the first {n} went in.").format(n=room))
+        self.nam.irs += [str(p) for p in paths[:room]]
+        if paths:
+            self._nam_save()
+
+    def _nam_move(self, k, d):
+        for lst in (self.nam.irs, self.nam.names):
+            lst[k], lst[k + d] = lst[k + d], lst[k]
+        self._nam_save()
+
+    def _nam_remove(self, k):
+        del self.nam.irs[k]
+        del self.nam.names[k]
+        self._nam_save()
+
+    def _nam_name(self, k, j, text, lcd):
+        """A display line typed: saved without rebuilding the rows (the field keeps the focus)."""
+        self.nam.names[k][j] = text
+        lcd.set_lines(self.nam.names[k])
+        self.win.cfg["nam"] = {key: v for key, v in self.nam.to_json().items() if key != "format"}
+        settings.save(self.win.cfg)
+        if self.mode == "nam":
+            self._changed()
+            self._update_all()
+
+    def _nam_option(self, key):
+        if self.nam.option != key:
+            self.nam.option = key
+            self._nam_save()
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and any(u.toLocalFile().lower().endswith((".nam", ".wav")) for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        files = [u.toLocalFile() for u in e.mimeData().urls()]
+        nams = [f for f in files if f.lower().endswith(".nam")]
+        wavs = [f for f in files if f.lower().endswith(".wav")]
+        if self.flashing or not (nams or (wavs and self.mode == "nam")):
+            return
+        if nams:
+            self._set_mode("nam")
+            self._nam_set_capture(nams[0])
+        if wavs and self.mode == "nam":
+            self._nam_add_irs(wavs)
+        e.acceptProposedAction()
 
     # ------------------------------------------------------------ layout: IR in place of a CAB
     def _cab_page(self):
@@ -1154,7 +1371,10 @@ class FirmwarePage(QWidget):
 
     def _summary_text(self):
         if self.mode == "nam":
-            return "Vai na imagem: uma captura NAM, no lugar do CabIR."
+            n = len(self.nam.irs)
+            opt = t("Completa", "Full") if self.nam.option == "full" else t("Econômica", "Economy")
+            return t("Vai na imagem: NAM {opt} (custo {cost:.0f})", "Goes in the image: NAM {opt} (cost {cost:.0f})").format(
+                opt=opt, cost=core.nam_cost(self.nam.option)) + (t(" com {n} IR(s)", " with {n} IR(s)").format(n=n) if n else "")
         parts = []
         if self.project.irs:
             parts.append(f"CabIR com {len(self.project.irs)} IR(s)")
@@ -1178,7 +1398,17 @@ class FirmwarePage(QWidget):
         if self.fw is None:
             return "Indique o updater oficial em Configurações."
         if self.mode == "nam":
-            return "A captura NAM ainda não está disponível no app."
+            if self.pedal.id != "g3":
+                return t("O NAM por enquanto só existe na G3.", "NAM exists only on the G3 for now.")
+            if not self.nam.capture:
+                return t("Escolha uma captura .nam.", "Choose a .nam capture.")
+            if not Path(self.nam.capture).exists():
+                return t("A captura não foi encontrada.", "The capture was not found.")
+            _, err = self._nam_check()
+            if err:
+                return err
+            missing = [Path(p).name for p in self.nam.irs if not Path(p).exists()]
+            return t("IRs não encontrados: ", "IRs not found: ") + ", ".join(missing) if missing else None
         if not self.project.irs and not self.project.cabs:
             return "Adicione IRs ao CabIR ou troque um CAB."
         if self._space()["free"] < 0:
@@ -1190,7 +1420,8 @@ class FirmwarePage(QWidget):
         m = self.model()
         n = len(self.project.irs)
         self.mode_btns["cabir"].setText(f"CabIR\nAté {m.nir_max} IRs como efeito")
-        self.mode_btns["nam"].setText("NAM (teste)\nUma captura A2 Lite")
+        self.mode_btns["nam"].setText(t("NAM\nUma captura A2 Lite", "NAM\nAn A2 Lite capture"))
+        self.mode_btns["nam"].setEnabled(self.pedal.id == "g3")
         cabs = len(self.project.cabs)
         self.mode_btns["cab"].setText("IR no lugar de um CAB\n" + (f"{cabs} CAB(s) trocado(s)" if cabs else
                                                                     "Sem efeito novo"))
@@ -1233,10 +1464,10 @@ class FirmwarePage(QWidget):
              "Não desligue nem tire o cabo." if ph in ("erasing", "writing") else "✓ Firmware gravado" if ph == "done"
              else "", "warn" if ph in ("erasing", "writing") else "ok"),
         ]
-        for k, ((badge, title, text, status), (t, x, s, style)) in enumerate(zip(self.steps, texts)):
+        for k, ((badge, title, text, status), (tt, x, s, style)) in enumerate(zip(self.steps, texts)):
             badge.setText("✓" if k < stage else str(k + 1))
             restyle(badge, "stepBadgeOn" if k <= min(2, stage) else "stepBadge")
-            title.setText(t)
+            title.setText(tt)
             text.setText(x)
             status.setText(s)
             status.setVisible(bool(s))
@@ -1550,11 +1781,22 @@ class FirmwarePage(QWidget):
         fw, project = self.fw, core.Project(irs=list(self.project.irs), cabs=dict(self.project.cabs))
         fits = dict(self.fits)
         task = Task(None, self)
-        task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit)
+        if self.mode == "nam":
+            nam = core.NamProject.from_json(self.nam.to_json())
+            kind = f"nam_{nam.option}"
+            irs = [" ".join(x for x in n if x) for n in nam.names]
+            task.fn = lambda: core.generate_nam(fw, nam, out, pool=fitpool.get(), cache_dir=fitpool.CACHE_DIR,
+                                                log=task.message.emit)[0]
+        else:
+            kind = "cabir" if project.irs else None
+            irs = [" ".join(x for x in ir.lines if x) for ir in project.irs]
+            task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit)
         task.message.connect(self.log_write)
 
         def ok(path):
             self._building = False
+            self.built_kind = kind
+            self.built_irs = irs
             self.last_bin = Path(path)
             self.dirty = False
             self.phase = "built"
@@ -1722,11 +1964,15 @@ class FirmwarePage(QWidget):
             self.phase = "done"
             self.progress.setValue(self.progress.maximum())
             self.pct.setText("100%")
-            after = ("A pedaleira volta a ter o Bomber." if self.flash_original else
-                     "O CabIR fica no lugar do Bomber." if self.project.irs else "Os CABs trocados já valem.")
-            slot9 = "bomber" if self.flash_original else "cabir" if self.project.irs else None
-            if slot9 and self.win.cfg.get("slot9") != slot9:     # the editor's catalogue and DSP costs follow it
+            kind = "bomber" if self.flash_original else self.built_kind
+            after = {"bomber": "A pedaleira volta a ter o Bomber.", "cabir": "O CabIR fica no lugar do Bomber.",
+                     "nam_full": t("O NAM (Completa) fica no lugar do Bomber.", "NAM (Full) takes the Bomber's place."),
+                     "nam_eco": t("O NAM (Econômica) fica no lugar do Bomber.", "NAM (Economy) takes the Bomber's place."),
+                     }.get(kind, "Os CABs trocados já valem.")
+            slot9 = kind
+            if slot9:                                            # the editor's catalogue and DSP costs follow it
                 self.win.cfg["slot9"] = slot9
+                self.win.cfg["slot9_irs"] = [] if slot9 == "bomber" else list(self.built_irs)
                 settings.save(self.win.cfg)
                 self.win.settings_page.refresh()
             self._update_all()

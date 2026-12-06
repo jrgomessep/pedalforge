@@ -29,17 +29,28 @@
 
 ## Como montar
 
-Você precisa do compilador TI C6000 (`C6000_CGT` ou `--cgt`), do ambiente Python do projeto, de um clone do [ZoomMultistompZDL](https://github.com/themanro/ZoomMultistompZDL) (`--zdl-repo` ou `ZOOM_ZDL_REPO`), das seções 2.10 extraídas (`g3/work/sections_2.10`) e de um `.nam` A2 Lite (por exemplo do [TONE3000](https://www.tone3000.com/)).
+O jeito simples é o app: **Firmware → NAM** escolhe a captura, a opção e os IRs, gera e grava a imagem.
+
+Pela linha de comando, você precisa do ambiente Python do projeto, das seções 2.10 extraídas (`g3/work/sections_2.10`) e de um `.nam` A2 Lite (por exemplo do [TONE3000](https://www.tone3000.com/)). **Não precisa de compilador:** o código compilado é o mesmo para qualquer captura A2 Lite, então ele vem pronto em `templates/` (um molde por opção, com e sem IRs). A montagem só preenche os pesos, a soma de conferência, as tabelas dos gabinetes, os knobs e o custo.
 
 ```sh
 cd g3
-python nam/build_nam.py <captura.nam> --zdl-repo <ZoomMultistompZDL> \
+python nam/build_nam.py <captura.nam> --option full \
   --output <saida>/nam_changes.json --section <saida>/nam_section.bin
 python g3_rebuild_image.py "<updater.exe>" <saida>/imagem \
   --changes <saida>/nam_changes.json --new-section C0108000=<saida>/nam_section.bin
 ```
 
-O `build_nam.py` também grava o `nam_changes.report.json` (captura, checksum dos pesos, tamanhos). Grave o `bin_resource_mod.bin` como descrito no [README da G3](../README.pt-BR.md). Para voltar, grave o CabIR de novo (pelo loader) ou o updater oficial.
+O `build_nam.py` também grava o `nam_changes.report.json` (captura, checksum dos pesos, tamanhos).
+
+Quando o `nam_g3.c` muda, os moldes precisam ser compilados de novo, e aí sim entram o compilador TI C6000 (`C6000_CGT` ou `--cgt`) e um clone do [ZoomMultistompZDL](https://github.com/themanro/ZoomMultistompZDL) (`--zdl-repo` ou `ZOOM_ZDL_REPO`), que gera o kernel:
+
+```sh
+python nam/build_nam.py <qualquer A2 Lite.nam> --zdl-repo <ZoomMultistompZDL> --option full \
+  --make-template nam/templates/nam_full.json            # e nam_eco, e os dois com --ir <um .wav>
+```
+
+`--compile` monta compilando na hora em vez de usar o molde. As imagens de teste (`--probe`, `--steps`) sempre compilam. Conferido em 06/12/2026: a mesma captura montada pelo molde e compilada do zero dá a imagem idêntica byte a byte. Grave o `bin_resource_mod.bin` como descrito no [README da G3](../README.pt-BR.md). Para voltar, grave o CabIR de novo (pelo loader) ou o updater oficial.
 
 ## Plano de teste
 
@@ -53,11 +64,11 @@ Antes, faça backup dos patches. Em cada passo, anote o que ouviu.
 
 ## NAM + IR (`--ir`)
 
-Com `--ir <arquivo.wav>` (até 7), o efeito vira **NAM + IR**: depois da rede e do Level, uma cascata de biquads faz o gabinete. Cada IR é aproximado por 6 biquads (o mesmo ajuste do `g3_cab_fit.py`: passa-altas, passa-baixas e 4 picos, só a magnitude, 0 dB entre 200 Hz e 3 kHz), seguidos pelo HPF e pelo LPF do CabIR. As tabelas ficam na sobra da área do Bomber, depois dos pesos (1.000 B para 5 IRs). Knobs a mais:
+Com `--ir <arquivo.wav>` (até 7), o efeito vira **NAM + IR**: depois da rede e do Level, uma cascata de biquads faz o gabinete. Cada IR é aproximado por 6 biquads (o mesmo ajuste do `g3_cab_fit.py`: passa-altas, passa-baixas e 4 picos, só a magnitude, 0 dB entre 200 Hz e 3 kHz), seguidos pelo HPF e pelo LPF do CabIR. As tabelas ficam na sobra da área do Bomber, depois dos pesos (1.240 B, sempre com lugar para 7). Knobs a mais:
 
 | Knob | Faixa | |
 |---|---|---|
-| IR | 0–N | 0 = sem gabinete, 1..N = os `--ir` na ordem dada. |
+| IR | 0–N | 0 = sem gabinete, 1..N = os `--ir` na ordem dada. O display mostra o nome do IR em 3 linhas (como o CabIR: as duas chamadas da página de knobs que desenham o CAB dos amps são desviadas para `nam_cond`/`nam_draw`, em `nam_ui_stubs.asm`); 0 aparece como NO CAB. Pela linha de comando o nome sai das 3 primeiras palavras do arquivo; no app, dá para editar. |
 | HPF | 0–10 | 0 desligado; 1..10 = 40..315 Hz (12 dB/oit.), como no CabIR. |
 | LPF | 0–10 | 10 desligado; 0..9 = 3..12 kHz (12 dB/oit.), como no CabIR. |
 
@@ -70,5 +81,6 @@ Para testes: `--steps 6` (Eco 6/8, descartado: ainda estala e perde brilho) e `-
 | Arquivo | Para quê |
 |---|---|
 | `nam_g3.c` | O efeito da G3: knobs, aquecimento, cópia dos pesos, mix e a rampa de liga/desliga. Inclui o kernel gerado. |
-| `build_nam.py` | Gera o kernel a partir do `.nam`, divide os pesos, compila, liga e grava as alterações. |
+| `build_nam.py` | Lê o `.nam`, ajusta os IRs e monta as alterações a partir do molde (`assemble`, usado pelo app); `--make-template` compila o molde. |
+| `templates/` | Os moldes compilados: `nam_full`, `nam_eco` e os dois com IRs (`_ir`, até 7). |
 | `nam_probe_read.py` | Lê a sonda (`--probe`) pelos dumps de patch; `--setup` monta um patch de teste por MIDI e restaura o original. |

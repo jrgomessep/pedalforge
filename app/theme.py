@@ -159,6 +159,8 @@ QFrame#sideRight {{ background: #141519; border-left: 1px solid {BORDER}; }}
 QFrame#irCard {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 12px; }}
 QFrame#graphPanel {{ background: #111216; border: 1px solid #2a2c33; border-radius: 10px; }}
 QFrame#dropZone {{ background: #15161a; border: 2px dashed #3a3d45; border-radius: 12px; }}
+QFrame#irRow {{ background: #1a1b20; border: 1px solid #2c2e35; border-radius: 8px; }}
+QPushButton#iconBtn {{ padding: 0; min-height: 0; min-width: 30px; max-width: 30px; border-radius: 6px; }}
 QFrame#warnBox {{ background: #241a10; border: 1px solid #5a4520; border-radius: 12px; }}
 QLabel#warnText {{ color: #f1d9ad; }}
 QFrame#dangerBox {{ background: #221615; border: 1px solid #4a2a26; border-radius: 10px; }}

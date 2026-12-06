@@ -29,17 +29,28 @@
 
 ## Building
 
-You need the TI C6000 compiler (`C6000_CGT` or `--cgt`), the project's Python environment, a clone of [ZoomMultistompZDL](https://github.com/themanro/ZoomMultistompZDL) (`--zdl-repo` or `ZOOM_ZDL_REPO`), the extracted 2.10 sections (`g3/work/sections_2.10`) and an A2 Lite `.nam` (for example from [TONE3000](https://www.tone3000.com/)).
+The easy way is the app: **Firmware → NAM** picks the capture, the option and the IRs, builds the image and flashes it.
+
+From the command line you need the project's Python environment, the extracted 2.10 sections (`g3/work/sections_2.10`) and an A2 Lite `.nam` (for example from [TONE3000](https://www.tone3000.com/)). **No compiler needed:** the compiled code is the same for every A2 Lite capture, so it ships ready in `templates/` (one template per option, with and without IRs). Assembling only fills in the weights, the checksum, the cabinet tables, the knobs and the cost.
 
 ```sh
 cd g3
-python nam/build_nam.py <capture.nam> --zdl-repo <ZoomMultistompZDL> \
+python nam/build_nam.py <capture.nam> --option full \
   --output <out>/nam_changes.json --section <out>/nam_section.bin
 python g3_rebuild_image.py "<updater.exe>" <out>/image \
   --changes <out>/nam_changes.json --new-section C0108000=<out>/nam_section.bin
 ```
 
-`build_nam.py` also writes `nam_changes.report.json` (capture, weight checksum, sizes). Flash `bin_resource_mod.bin` as described in the [G3 README](../README.md#flashing). To go back, flash CabIR again (from the loader) or the official updater.
+`build_nam.py` also writes `nam_changes.report.json` (capture, weight checksum, sizes).
+
+When `nam_g3.c` changes, the templates must be compiled again, and that needs the TI C6000 compiler (`C6000_CGT` or `--cgt`) and a clone of [ZoomMultistompZDL](https://github.com/themanro/ZoomMultistompZDL) (`--zdl-repo` or `ZOOM_ZDL_REPO`), which generates the kernel:
+
+```sh
+python nam/build_nam.py <any A2 Lite.nam> --zdl-repo <ZoomMultistompZDL> --option full \
+  --make-template nam/templates/nam_full.json            # and nam_eco, and both with --ir <a .wav>
+```
+
+`--compile` assembles by compiling on the spot instead of using the template. Test images (`--probe`, `--steps`) always compile. Checked on 06/12/2026: the same capture assembled from the template and compiled from scratch gives a byte-identical image. Flash `bin_resource_mod.bin` as described in the [G3 README](../README.md#flashing). To go back, flash CabIR again (from the loader) or the official updater.
 
 ## Test plan
 
@@ -53,11 +64,11 @@ Back up your patches first. In each step, note what you hear.
 
 ## NAM + IR (`--ir`)
 
-With `--ir <file.wav>` (up to 7) the effect becomes **NAM + IR**: after the network and Level, a biquad cascade plays the cabinet. Each IR is approximated by 6 biquads (the `g3_cab_fit.py` fit: high-pass, low-pass and 4 peaking, magnitude only, 0 dB from 200 Hz to 3 kHz), followed by CabIR's HPF and LPF. The tables go in what is left of the Bomber area after the weights (1,000 B for 5 IRs). Extra knobs:
+With `--ir <file.wav>` (up to 7) the effect becomes **NAM + IR**: after the network and Level, a biquad cascade plays the cabinet. Each IR is approximated by 6 biquads (the `g3_cab_fit.py` fit: high-pass, low-pass and 4 peaking, magnitude only, 0 dB from 200 Hz to 3 kHz), followed by CabIR's HPF and LPF. The tables go in what is left of the Bomber area after the weights (1,240 B, always with room for 7). Extra knobs:
 
 | Knob | Range | |
 |---|---|---|
-| IR | 0–N | 0 = no cabinet, 1..N = the `--ir` files in the order given. |
+| IR | 0–N | 0 = no cabinet, 1..N = the `--ir` files in the order given. The display shows the IR's name on 3 lines (as CabIR: the knob page's two calls that draw the amps' CAB are redirected to `nam_cond`/`nam_draw`, in `nam_ui_stubs.asm`); 0 shows NO CAB. From the command line the name comes from the file's first 3 words; in the app it can be edited. |
 | HPF | 0–10 | 0 off; 1..10 = 40..315 Hz (12 dB/oct.), as in CabIR. |
 | LPF | 0–10 | 10 off; 0..9 = 3..12 kHz (12 dB/oct.), as in CabIR. |
 
@@ -70,5 +81,6 @@ For tests: `--steps 6` (Eco 6/8, discarded: still crackles and loses brightness)
 | File | Purpose |
 |---|---|
 | `nam_g3.c` | The G3 effect: knobs, warm-up, weight copy, mix and the on/off ramp. Includes the generated kernel. |
-| `build_nam.py` | Generates the kernel from the `.nam`, splits the weights, compiles, links and writes the patches. |
+| `build_nam.py` | Reads the `.nam`, fits the IRs and assembles the patches from the template (`assemble`, used by the app); `--make-template` compiles the template. |
+| `templates/` | The compiled templates: `nam_full`, `nam_eco` and both with IRs (`_ir`, up to 7). |
 | `nam_probe_read.py` | Reads the probe (`--probe`) from patch dumps; `--setup` builds a test patch over MIDI and restores the original. |
