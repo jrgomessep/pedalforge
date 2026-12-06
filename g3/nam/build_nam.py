@@ -56,6 +56,7 @@ WEIGHT_AREAS = (("ZORGAN", 0xC001DEE0, 0xC001ECE0),          # Z-Organ p24 (CabI
                 ("BOMBER", 0xC002CB40, 0xC002D380))          # Bomber p24 (CabIR F12-F14 code)
 ZORGAN_ONOFF = 0xC008ED08                                    # OnOff, descriptor (+40), knobs (+80..)
 ZORGAN_IMG = 0xC0067A48                                      # image struct of ID 2 (ID field)
+ZORGAN_ART = 0xC0081C80                                      # its display art (Zoom RLE), at +8
 BOMBER_ONOFF, BOMBER_IMG = 0xC008C978, 0xC0067918
 MFILTER_ONOFF = 0xC008AA98
 # knobs: (name, Z-Organ record index, max, default)
@@ -70,7 +71,7 @@ def find_cgt(arg):
     sys.exit("TI C6000 CGT not found: use --cgt or the C6000_CGT variable")
 
 
-def generate_kernel(repo, model, work):
+def generate_kernel(repo, model, work, steps=8):
     """A2 Lite block kernel (engine 0.26, no tone stack/gate) + the weights, float32."""
     sys.path.insert(0, str(repo / "tools" / "nam_prototype"))
     from generate import load                                # noqa: E402
@@ -81,7 +82,7 @@ def generate_kernel(repo, model, work):
     except (AssertionError, KeyError, TypeError) as e:
         sys.exit(f"{model}: not an A2 Lite capture (3-channel WaveNet, 1,871 weights) ({e!r})")
     generate_block(model, work)
-    exact_rings.apply(work, interleave=True, regacc=True)
+    exact_rings.apply(work, interleave=True, regacc=True, extra_counts=(steps,) if steps < 8 else ())
     # weight order of generate_compact.compact (the kernel's table)
     w = list(pre)
     for cw, b, mix, rw, rb in layers:
@@ -142,13 +143,14 @@ def write_weights(work, weights):
     return chunks, total
 
 
-def compile_link(cgt, work, source):
+def compile_link(cgt, work, source, defines=(), includes=()):
     sources = [source, work / "nam_weights_g3.c"]
     cl6x = cgt / "bin" / "cl6x.exe"
     subprocess.run([str(cl6x), "--c99", "-mv6740", "--abi=eabi", "-O2", "--opt_for_speed=5",
                     "--mem_model:data=far", "--mem_model:const=far",
-                    "--fp_mode=strict", "--fp_reassoc=off",
+                    "--fp_mode=strict", "--fp_reassoc=off", *[f"--define={d}" for d in defines],
                     f"--include_path={cgt / 'include'}", f"--include_path={work}",
+                    *[f"--include_path={i}" for i in includes],
                     f"--obj_directory={work}", "--keep_asm", f"--asm_directory={work}", "-c"]
                    + [str(f) for f in sources], check=True)
     mem = [f"NEWSEC: o = 0x{SEC_LO:08X} l = 0x{SEC_SIZE:X}"]
@@ -166,7 +168,7 @@ def compile_link(cgt, work, source):
     return out.read_bytes()
 
 
-def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None):
+def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None, arts=None):
     """Patches to the original 2.10 image; each "before" is read from mem."""
     alts = []
 
@@ -209,7 +211,15 @@ def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None):
         raise ValueError("image structs do not match")
     if struct.unpack_from("<I", zi, 16)[0] != 3:
         raise ValueError("Z-Organ image struct with a box count other than 3")
-    alt(BOMBER_IMG + 4, zi[4:56], "NAM: image struct = Z-Organ's (3 boxes, Z-Organ art)")
+    if struct.unpack_from("<I", zi, 8)[0] != ZORGAN_ART:
+        raise ValueError("Z-Organ image struct does not point to its art")
+    zi = bytearray(zi)
+    if arts:
+        struct.pack_into("<I", zi, 8, arts["nam"])
+        alt(BOMBER_IMG + 4, zi[4:56], f"NAM: image struct = Z-Organ's (3 boxes), art {name} at {arts['nam']:#x}")
+        alt(ZORGAN_IMG + 8, struct.pack("<I", arts["empty"]), f"Z-Organ: art Vazio at {arts['empty']:#x}")
+    else:
+        alt(BOMBER_IMG + 4, zi[4:56], "NAM: image struct = Z-Organ's (3 boxes, Z-Organ art)")
 
     # Z-Organ and M-Filter: their code areas hold weights now
     for onoff, desc, new_name in ((ZORGAN_ONOFF, zdesc, "Vazio"), (MFILTER_ONOFF, mdesc, "Vazio2")):
@@ -232,6 +242,10 @@ def main():
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--section", type=Path, required=True)
     ap.add_argument("--cgt", type=Path)
+    ap.add_argument("--probe", action="store_true",
+                    help="measure the DSP time (TSCL) and report it in knobs 4..8 of the patch being edited")
+    ap.add_argument("--steps", type=int, default=8, choices=(4, 6, 7, 8),
+                    help="network steps per 8 samples: 8 = full rate, 6 = Eco, 4 = half rate")
     a = ap.parse_args()
     if not a.zdl_repo or not (Path(a.zdl_repo) / "tools" / "nam_prototype" / "generate_block.py").exists():
         sys.exit("--zdl-repo: point to a clone of ZoomMultistompZDL (tools/nam_prototype)")
@@ -241,9 +255,11 @@ def main():
     mem = Mem(SECTIONS)
 
     work = Path(tempfile.mkdtemp(prefix="nam_g3_", dir=os.environ.get("NAM_TMP")))
-    weights, meta = generate_kernel(Path(a.zdl_repo), a.model.resolve(), work)
+    weights, meta = generate_kernel(Path(a.zdl_repo), a.model.resolve(), work, a.steps)
     chunks, wsum = write_weights(work, weights)
-    data = compile_link(cgt, work, a.source.resolve())
+    defines = (["NAM_PROBE=1"] if a.probe else []) + ([f"NAM_RATE_STEPS={a.steps}"] if a.steps < 8 else [])
+    data = compile_link(cgt, work, a.source.resolve(), defines,
+                        [Path(a.zdl_repo) / "src" / "hardware_probes" / "namlite"])
 
     secs = elf_sections(data)
     alloc = [s for s in secs if s["flags"] & 2 and s["size"]]
@@ -276,10 +292,22 @@ def main():
         sec[o:o + s["size"]] = data[s["off"]:s["off"] + s["size"]]
         print(f"  {s['name']:8s} {s['addr']:#x} {s['size']:5d} B (new section)")
     sym = {n: symbol(data, secs, n) for n in ("nam_p24", "nam_empty")}
+    # display art: the name is drawn in it, so NAM and the emptied Z-Organ need their own
+    from make_art import custom_art
+    arts = {}
+    for key, title, labels in (("nam", a.name, ("IN", "MIX", "LVL")), ("empty", "Vazio", ())):
+        rle, _ = custom_art(mem, title, labels)
+        sec += bytes(-len(sec) % 4)
+        arts[key] = SEC_LO + len(sec)
+        sec += rle
+        print(f"  art {title:6s} {arts[key]:#x} {len(rle):5d} B (new section)")
+    sec += bytes(-len(sec) % 4)
+    if len(sec) > SEC_SIZE:
+        sys.exit(f"new section too big with the art: {len(sec)} of {SEC_SIZE} B")
     a.section.write_bytes(bytes(sec))
     print(f"  section {SEC_LO:#x}..{SEC_LO + len(sec):#x} ({len(sec)} of {SEC_SIZE} B) -> {a.section}")
 
-    alts = entry_changes(mem, sym, in_place, name=a.name, cost=a.cost)
+    alts = entry_changes(mem, sym, in_place, name=a.name, cost=a.cost, arts=arts)
     a.output.write_text(json.dumps(alts, indent=1), encoding="utf-8")
     report = dict(model=a.model.name, model_sha256=hashlib.sha256(a.model.read_bytes()).hexdigest(),
                   **meta, weights=N_WEIGHTS, weight_sum=f"{wsum:#010x}",
