@@ -183,7 +183,7 @@ static void cab_setup(state_t *st, CabState *cs, unsigned int s)
     if (key == st->cab_key)
         return;
     st->cab_key = key;
-    if (ir >= 1 && ir <= (int)NAM_CAB_N) {
+    if (ir >= 1 && ir <= (int)nam_cab_count) {                  /* IRs in this image (<= NAM_CAB_N) */
         for (k = 0; k < 6u; ++k)
             for (j = 0; j < 5u; ++j)
                 cs->c[k][j] = nam_cab_ir[ir - 1][k][j];

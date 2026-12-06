@@ -33,7 +33,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-for _p in (HERE, ROOT / "g3", ROOT / "g3" / "cabir", ROOT / "editshare"):
+for _p in (HERE, ROOT / "g3", ROOT / "g3" / "cabir", ROOT / "g3" / "nam", ROOT / "editshare"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 import pedals                                                   # noqa: E402
@@ -570,6 +570,16 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
                 raise ValueError(t("rotulo do CAB {n}: {error}", n=n, error=error or t(
                     "textos que nao existem no firmware: {texts}", texts=", ".join(missing))))
             args += ["--label", f"{n}={'/'.join(swap.label)}"]
+    _run_builder(fw, output, args, log)
+    project.save(output / "loader_project.json")
+    if project.irs:
+        editshare_files(pedal, project, output, log, editshare)
+    return output / "bin_resource_mod.bin"
+
+
+def _run_builder(fw, output, args, log):
+    """Runs the pedal's image builder (g3_rebuild_image.py / g5_image.py) with its usual checks."""
+    pedal = fw.pedal
     cmd = [sys.executable, str(pedal.builder), str(fw.path), str(output)] + args
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=str(pedal.builder.parent),
                        env=dict(os.environ, PYTHONIOENCODING="utf-8"))
@@ -578,10 +588,109 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
             log(line)
     if r.returncode != 0:
         raise RuntimeError(t("{script} recusou a imagem (veja o registro)", script=pedal.builder.name))
-    project.save(output / "loader_project.json")
-    if project.irs:
-        editshare_files(pedal, project, output, log, editshare)
-    return output / "bin_resource_mod.bin"
+
+
+# ---------------------------------------------------------------- NAM (G3)
+NAM_FORMAT = "pedalforge-nam-1"
+NAM_FIT_VERSION = 1                    # bump when build_nam.fit_ir changes its result
+
+
+@dataclass
+class NamProject:
+    """A NAM image: one A2 Lite capture, the option (full rate / half rate) and up to 7 cabinet IRs."""
+    capture: str = ""
+    option: str = "full"                                        # "full" | "eco" (build_nam.OPTIONS)
+    irs: list = field(default_factory=list)                     # [path of a .wav]
+
+    def to_json(self):
+        return dict(format=NAM_FORMAT, capture=self.capture, option=self.option, irs=list(self.irs))
+
+    @classmethod
+    def from_json(cls, d):
+        if d.get("format") != NAM_FORMAT:
+            raise ValueError(t("arquivo de projeto desconhecido"))
+        return cls(capture=d.get("capture", ""), option=d.get("option", "full"), irs=list(d.get("irs", [])))
+
+    def save(self, path):
+        Path(path).write_text(json.dumps(self.to_json(), indent=1, ensure_ascii=False), encoding="utf-8")
+
+    @classmethod
+    def load(cls, path):
+        return cls.from_json(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def nam_cost(option):
+    """The NAM's declared DSP cost for an option (182 full, 148 eco)."""
+    import build_nam as bn
+    return round(bn.ADMISSION - bn.OPTIONS[option]["room"], 2)
+
+
+def nam_ir_fit(path, pool=None, progress=None, cache_dir=None):
+    """A cabinet IR fitted for NAM + IR (build_nam.fit_ir), kept on disk by the IR's bytes."""
+    import hashlib
+    import build_nam as bn
+    cached = None
+    if cache_dir is not None:
+        h = hashlib.sha256(Path(path).read_bytes())
+        h.update(f"|nam|{NAM_FIT_VERSION}".encode())
+        cached = Path(cache_dir) / f"nam_{h.hexdigest()[:32]}.json"
+        try:
+            fit = json.loads(cached.read_text(encoding="utf-8"))
+            return dict(fit, name=Path(path).name, cached=True)
+        except (OSError, ValueError):
+            pass
+    fit = bn.fit_ir(path, pool=pool, progress=progress)
+    if cached is not None:
+        try:
+            cached.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cached.with_suffix(".tmp")
+            tmp.write_text(json.dumps(fit), encoding="utf-8")
+            tmp.replace(cached)
+        except OSError:
+            pass
+    return fit
+
+
+def nam_space(n_irs):
+    """Bytes of the new section a NAM image takes (the art goes after the weights when it fits)."""
+    import build_nam as bn
+    tpl = json.loads(bn.template_path("full", bool(n_irs)).read_text(encoding="utf-8"))
+    return dict(total=len(tpl["section"]) // 2, limit=bn.SEC_SIZE)
+
+
+def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print):
+    """Generates <output>/bin_resource_mod.bin with the NAM capture in place of the Bomber (G3 2.10),
+    from the shipped template: no compiler. Returns (path of the .bin, info)."""
+    import build_nam as bn
+    if fw.pedal.id != "g3":
+        raise ValueError(t("o NAM por enquanto só existe na G3"))
+    output = Path(output).resolve()
+    if inside_app(output):
+        raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto PedalForge"))
+    if nam.option not in bn.OPTIONS:
+        raise ValueError(f"option {nam.option!r}")
+    if len(nam.irs) > bn.CAB_MAX_IRS:
+        raise ValueError(t("no maximo {n} IRs no NAM", n=bn.CAB_MAX_IRS))
+    weights, meta = bn.read_capture(nam.capture)
+    log(t("captura: {filename} ({gear})", filename=Path(nam.capture).name,
+          gear=" ".join(x for x in (meta.get("gear_make"), meta.get("gear_model")) if x) or "A2 Lite"))
+    irs = []
+    for k, path in enumerate(nam.irs):
+        fit = nam_ir_fit(path, pool=pool, cache_dir=cache_dir)
+        irs.append(fit)
+        log(t("IR {k}: {filename}, erro RMS {rms} dB", k=k + 1, filename=Path(path).name, rms=fit["rms"]))
+    tpl = json.loads(bn.template_path(nam.option, bool(irs)).read_text(encoding="utf-8"))
+    cost = nam_cost(nam.option)
+    alts, sec, info = bn.assemble(tpl, weights, irs, fw.mem, cost=cost)
+    log(t("secao nova: {n} de {size} B ({free} B livres)", n=len(sec), size=bn.SEC_SIZE, free=bn.SEC_SIZE - len(sec)))
+    tmp = Path(tempfile.mkdtemp(prefix="pedalforge_nam_"))
+    (tmp / "nam.json").write_text(json.dumps(alts, indent=1), encoding="utf-8")
+    (tmp / "section.bin").write_bytes(sec)
+    _run_builder(fw, output, ["--changes", str(tmp / "nam.json"), "--new-section", f"{bn.SEC_LO:X}={tmp / 'section.bin'}"],
+                 log)
+    nam.save(output / "nam_project.json")
+    return output / "bin_resource_mod.bin", dict(info, cost=cost, option=nam.option, irs=[i["name"] for i in irs],
+                                                 meta=meta)
 
 
 # ---------------------------------------------------------------- Zoom Edit&Share
