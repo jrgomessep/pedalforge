@@ -48,9 +48,24 @@ Antes, faça backup dos patches. Em cada passo, anote o que ouviu.
 4. **Folga:** se ficar limpo sozinho, acrescente efeitos de custo conhecido, um de cada vez (coluna de custo em [`g3_effects_map_2.10.md`](../docs/g3_effects_map_2.10.md)), e anote o total em que os estalos começam. Custo real do NAM ≈ esse total − 23,28.
 5. **Salvar:** salve um patch com o NAM, desligue e ligue a pedaleira.
 
+## NAM + IR (`--ir`)
+
+Com `--ir <arquivo.wav>` (até 7), o efeito vira **NAM + IR**: depois da rede e do Level, uma cascata de biquads faz o gabinete. Cada IR é aproximado por 6 biquads (o mesmo ajuste do `g3_cab_fit.py`: passa-altas, passa-baixas e 4 picos, só a magnitude, 0 dB entre 200 Hz e 3 kHz), seguidos pelo HPF e pelo LPF do CabIR. As tabelas ficam na sobra da área do Bomber, depois dos pesos (1.000 B para 5 IRs). Knobs a mais:
+
+| Knob | Faixa | |
+|---|---|---|
+| IR | 0–N | 0 = sem gabinete, 1..N = os `--ir` na ordem dada. |
+| HPF | 0–10 | 0 desligado; 1..10 = 40..315 Hz (12 dB/oit.), como no CabIR. |
+| LPF | 0–10 | 10 desligado; 0..9 = 3..12 kHz (12 dB/oit.), como no CabIR. |
+
+O ajuste é uma aproximação. O relatório (`nam_changes.report.json`) traz o erro de cada IR: para os 5 do CabIR, o erro RMS fica entre 1,3 e 2,9 dB, e o maior erro está acima de 10 kHz. Um IR com pico forte (o JCM900 2-nt2 tem +13,5 dB) pode pedir o Level mais baixo.
+
+Outras opções: `--steps 6` (Eco, a rede roda 6 de cada 8 amostras) e `--steps 4` (meia taxa); `--probe` mede o tempo de DSP (leia com `nam_probe_read.py`). Uma imagem `--probe` com `--ir` fica com 3 knobs, porque a sonda usa os knobs 4..8, e toca o IR/HPF/LPF fixo de `--probe-cab` (padrão `1,0,10`). Eco 6/8 com `--probe` e `--ir` não cabe na seção nova.
+
 ## Arquivos
 
 | Arquivo | Para quê |
 |---|---|
 | `nam_g3.c` | O efeito da G3: knobs, aquecimento, cópia dos pesos, mix e a rampa de liga/desliga. Inclui o kernel gerado. |
 | `build_nam.py` | Gera o kernel a partir do `.nam`, divide os pesos, compila, liga e grava as alterações. |
+| `nam_probe_read.py` | Lê a sonda (`--probe`) pelos dumps de patch; `--setup` monta um patch de teste por MIDI e restaura o original. |

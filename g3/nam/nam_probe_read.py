@@ -27,7 +27,8 @@ NAM_ID = 9
 PAGES = {1: "L2CFG", 2: "L1DCFG", 3: "L1PCFG", 4: "memória de trabalho: início",
          5: "memória de trabalho: tamanho", 6: "MAR da memória (bit 0 = cache)",
          7: "sizeof(NamState)", 8: "pior chamada desde a carga (ciclos/amostra)",
-         9: "chamadas > 3/4 do orçamento (de 2048)", 10: "passos por 8 amostras"}
+         9: "chamadas > 3/4 do orçamento (de 2048)", 10: "passos por 8 amostras",
+         11: "gabinete (NAM + IR), ciclos/amostra"}
 
 
 def ask_dump(port, model, tries=5):

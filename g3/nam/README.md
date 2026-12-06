@@ -48,9 +48,24 @@ Back up your patches first. In each step, note what you hear.
 4. **Headroom:** if it is clean alone, add effects with known costs one at a time (the cost column in [`g3_effects_map_2.10.md`](../docs/g3_effects_map_2.10.md)) and note the total where the crackling starts. NAM's real cost ≈ that total − 23.28.
 5. **Saving:** save a patch with NAM, power off and on.
 
+## NAM + IR (`--ir`)
+
+With `--ir <file.wav>` (up to 7) the effect becomes **NAM + IR**: after the network and Level, a biquad cascade plays the cabinet. Each IR is approximated by 6 biquads (the `g3_cab_fit.py` fit: high-pass, low-pass and 4 peaking, magnitude only, 0 dB from 200 Hz to 3 kHz), followed by CabIR's HPF and LPF. The tables go in what is left of the Bomber area after the weights (1,000 B for 5 IRs). Extra knobs:
+
+| Knob | Range | |
+|---|---|---|
+| IR | 0–N | 0 = no cabinet, 1..N = the `--ir` files in the order given. |
+| HPF | 0–10 | 0 off; 1..10 = 40..315 Hz (12 dB/oct.), as in CabIR. |
+| LPF | 0–10 | 10 off; 0..9 = 3..12 kHz (12 dB/oct.), as in CabIR. |
+
+The fit is an approximation. The report (`nam_changes.report.json`) has each IR's error: for CabIR's 5 IRs the RMS error is 1.3 to 2.9 dB, the largest errors above 10 kHz. An IR with a strong peak (JCM900 2-nt2 has +13.5 dB) may need a lower Level.
+
+Other options: `--steps 6` (Eco, the network runs 6 of every 8 samples) and `--steps 4` (half rate); `--probe` measures the DSP time (read it with `nam_probe_read.py`). A `--probe` image with `--ir` keeps 3 knobs, because the probe uses knobs 4..8, and plays the fixed IR/HPF/LPF of `--probe-cab` (default `1,0,10`). Eco 6/8 with `--probe` and `--ir` does not fit the new section.
+
 ## Files
 
 | File | Purpose |
 |---|---|
 | `nam_g3.c` | The G3 effect: knobs, warm-up, weight copy, mix and the on/off ramp. Includes the generated kernel. |
 | `build_nam.py` | Generates the kernel from the `.nam`, splits the weights, compiles, links and writes the patches. |
+| `nam_probe_read.py` | Reads the probe (`--probe`) from patch dumps; `--setup` builds a test patch over MIDI and restores the original. |
