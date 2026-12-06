@@ -807,12 +807,34 @@ class FirmwarePage(QWidget):
             w = self.nam_ir_rows.pop()
             w.setParent(None)
             w.deleteLater()
+        self.nam.sync_names()
         for k, path in enumerate(self.nam.irs):
-            row, rl = frame("irRow", (10, 6, 6, 6), 8, horizontal=True)
+            row, rl = frame("irRow", (10, 8, 8, 8), 10, horizontal=True)
             rl.addWidget(label(f"IR {k + 1}", "mono"))
+            lcd = Lcd()
+            lcd.set_lines(self.nam.names[k])
+            rl.addWidget(lcd)
+            mid = QVBoxLayout()
+            mid.setSpacing(6)
             name = label(Path(path).name + ("" if Path(path).exists() else t("  (não encontrado)", "  (not found)")),
                          "error" if not Path(path).exists() else None)
-            rl.addWidget(name, 1)
+            mid.addWidget(name)
+            lines = QHBoxLayout()
+            lines.setSpacing(6)
+            for j, lim in enumerate(core.LIMITS):
+                e = QLineEdit(self.nam.names[k][j])
+                e.setMaxLength(lim)
+                e.setValidator(QRegularExpressionValidator(NAME_CHARS, e))
+                e.setPlaceholderText(t("Linha {n}", "Line {n}").format(n=j + 1))
+                e.setFixedWidth(84)
+                e.setToolTip(t("Nome no display da G3: até {n} caracteres, sem acentos",
+                               "Name on the G3's display: up to {n} characters, no accents").format(n=lim))
+                e.setEnabled(not self.flashing)
+                e.textEdited.connect(lambda text, k=k, j=j, lcd=lcd: self._nam_name(k, j, text, lcd))
+                lines.addWidget(e)
+            lines.addStretch(1)
+            mid.addLayout(lines)
+            rl.addLayout(mid, 1)
             for text, tip, fn, ok in (("↑", t("Subir", "Up"), lambda _=False, k=k: self._nam_move(k, -1), k > 0),
                                       ("↓", t("Descer", "Down"), lambda _=False, k=k: self._nam_move(k, 1),
                                        k < len(self.nam.irs) - 1),
@@ -836,9 +858,10 @@ class FirmwarePage(QWidget):
               "With no IR the capture plays as recorded: use it like that if it already has the cabinet (full rig). "
               "With IRs the effect gets the IR (0 = no cabinet), HPF and LPF knobs; each IR becomes 6 filters, "
               "fitted when the image is built.") if not n else
-            t("Knob IR: 0 = sem gabinete, 1 a {n} = os IRs nesta ordem. Cada IR vira 6 filtros (como no \"IR no "
-              "lugar de um CAB\"), ajustados na hora de gerar.", "IR knob: 0 = no cabinet, 1 to {n} = these IRs in "
-              "this order. Each IR becomes 6 filters (as in \"IR in place of a CAB\"), fitted when the image is "
+            t("Knob IR: 0 = sem gabinete (NO CAB), 1 a {n} = os IRs nesta ordem, com o nome de 3 linhas no display. "
+              "Cada IR vira 6 filtros (como no \"IR no lugar de um CAB\"), ajustados na hora de gerar.",
+              "IR knob: 0 = no cabinet (NO CAB), 1 to {n} = these IRs in this order, with the 3-line name on the "
+              "display. Each IR becomes 6 filters (as in \"IR in place of a CAB\"), fitted when the image is "
               "built.").format(n=n))
 
     def _nam_save(self):
@@ -874,13 +897,24 @@ class FirmwarePage(QWidget):
             self._nam_save()
 
     def _nam_move(self, k, d):
-        irs = self.nam.irs
-        irs[k], irs[k + d] = irs[k + d], irs[k]
+        for lst in (self.nam.irs, self.nam.names):
+            lst[k], lst[k + d] = lst[k + d], lst[k]
         self._nam_save()
 
     def _nam_remove(self, k):
         del self.nam.irs[k]
+        del self.nam.names[k]
         self._nam_save()
+
+    def _nam_name(self, k, j, text, lcd):
+        """A display line typed: saved without rebuilding the rows (the field keeps the focus)."""
+        self.nam.names[k][j] = text
+        lcd.set_lines(self.nam.names[k])
+        self.win.cfg["nam"] = {key: v for key, v in self.nam.to_json().items() if key != "format"}
+        settings.save(self.win.cfg)
+        if self.mode == "nam":
+            self._changed()
+            self._update_all()
 
     def _nam_option(self, key):
         if self.nam.option != key:

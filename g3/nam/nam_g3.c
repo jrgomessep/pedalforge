@@ -475,3 +475,46 @@ void nam_empty(void)
         BUF_R[i] *= g;
     }
 }
+
+#if defined(NAM_CAB_N) && !defined(NAM_PROBE)
+/* ---- UI: the IR knob shows the cabinet's name (3 lines), as CabIR's -------------------
+ * build_nam.py points the knob page's two calls (0xC004F610 "is amp?" and 0xC004F684
+ * "draw a CAB name") at the trampolines in nam_ui_stubs.asm, which add the effect ID and
+ * the knob's index on the page (0 OnOff, 1 descriptor, 2 Input, 3 Mix, 4 Level, 5 IR).
+ * The amps' CAB knob (index 9) keeps the firmware's drawing. */
+#define NAM_ID      9
+#define NAM_IDX_IR  5
+#define FW_IS_AMP   0xC00419CCu
+#define FW_DRAW_CAB 0xC000EB58u
+#define FW_TEXT     0xC000BBA0u
+#define IS_AMP      ((int (*)(int))FW_IS_AMP)
+#define DRAW_CAB    ((void (*)(void *, int, int, int))FW_DRAW_CAB)
+#define TEXT        ((void (*)(void *, const char *, int, int))FW_TEXT)
+
+static const char nam_no_cab[3][12] = { "NO", "CAB", "" };
+
+int nam_cond_c(int id, int idx)
+{
+    if (id == NAM_ID)
+        return idx == NAM_IDX_IR;
+    return IS_AMP(id) && idx == 9;
+}
+
+void nam_draw_c(void *ctx, int y, int x, int value, int id)
+{
+    const char (*name)[12];
+    int k;
+    if (id != NAM_ID) {
+        DRAW_CAB(ctx, y, x, value);
+        return;
+    }
+    if (value == 0)
+        name = nam_no_cab;
+    else if (value >= 1 && value <= (int)nam_cab_count && value <= (int)NAM_CAB_N)
+        name = nam_cab_name[value - 1];
+    else
+        return;
+    for (k = 0; k < 3; k++)
+        TEXT(ctx, name[k], y + 17, x + 8 * k);
+}
+#endif

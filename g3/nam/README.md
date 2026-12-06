@@ -68,7 +68,7 @@ With `--ir <file.wav>` (up to 7) the effect becomes **NAM + IR**: after the netw
 
 | Knob | Range | |
 |---|---|---|
-| IR | 0–N | 0 = no cabinet, 1..N = the `--ir` files in the order given. |
+| IR | 0–N | 0 = no cabinet, 1..N = the `--ir` files in the order given. The display shows the IR's name on 3 lines (as CabIR: the knob page's two calls that draw the amps' CAB are redirected to `nam_cond`/`nam_draw`, in `nam_ui_stubs.asm`); 0 shows NO CAB. From the command line the name comes from the file's first 3 words; in the app it can be edited. |
 | HPF | 0–10 | 0 off; 1..10 = 40..315 Hz (12 dB/oct.), as in CabIR. |
 | LPF | 0–10 | 10 off; 0..9 = 3..12 kHz (12 dB/oct.), as in CabIR. |
 

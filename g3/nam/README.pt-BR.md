@@ -68,7 +68,7 @@ Com `--ir <arquivo.wav>` (até 7), o efeito vira **NAM + IR**: depois da rede e 
 
 | Knob | Faixa | |
 |---|---|---|
-| IR | 0–N | 0 = sem gabinete, 1..N = os `--ir` na ordem dada. |
+| IR | 0–N | 0 = sem gabinete, 1..N = os `--ir` na ordem dada. O display mostra o nome do IR em 3 linhas (como o CabIR: as duas chamadas da página de knobs que desenham o CAB dos amps são desviadas para `nam_cond`/`nam_draw`, em `nam_ui_stubs.asm`); 0 aparece como NO CAB. Pela linha de comando o nome sai das 3 primeiras palavras do arquivo; no app, dá para editar. |
 | HPF | 0–10 | 0 desligado; 1..10 = 40..315 Hz (12 dB/oit.), como no CabIR. |
 | LPF | 0–10 | 10 desligado; 0..9 = 3..12 kHz (12 dB/oit.), como no CabIR. |
 

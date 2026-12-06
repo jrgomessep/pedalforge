@@ -601,15 +601,28 @@ class NamProject:
     capture: str = ""
     option: str = "full"                                        # "full" | "eco" (build_nam.OPTIONS)
     irs: list = field(default_factory=list)                     # [path of a .wav]
+    names: list = field(default_factory=list)                   # [[3 display lines]], one per IR
+
+    def __post_init__(self):
+        self.sync_names()
+
+    def sync_names(self):
+        """One valid 3-line name per IR: kept if given, else suggested from the file name."""
+        names = list(self.names or [])[:len(self.irs)]
+        names += [None] * (len(self.irs) - len(names))
+        self.names = [fit_lines(n) if n and any(str(x).strip() for x in n) else suggested_name(p)
+                      for n, p in zip(names, self.irs)]
 
     def to_json(self):
-        return dict(format=NAM_FORMAT, capture=self.capture, option=self.option, irs=list(self.irs))
+        return dict(format=NAM_FORMAT, capture=self.capture, option=self.option, irs=list(self.irs),
+                    names=[list(n) for n in self.names])
 
     @classmethod
     def from_json(cls, d):
         if d.get("format") != NAM_FORMAT:
             raise ValueError(t("arquivo de projeto desconhecido"))
-        return cls(capture=d.get("capture", ""), option=d.get("option", "full"), irs=list(d.get("irs", [])))
+        return cls(capture=d.get("capture", ""), option=d.get("option", "full"), irs=list(d.get("irs", [])),
+                   names=list(d.get("names", [])))
 
     def save(self, path):
         Path(path).write_text(json.dumps(self.to_json(), indent=1, ensure_ascii=False), encoding="utf-8")
@@ -669,6 +682,7 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print):
         raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto PedalForge"))
     if nam.option not in bn.OPTIONS:
         raise ValueError(f"option {nam.option!r}")
+    nam.sync_names()
     if len(nam.irs) > bn.CAB_MAX_IRS:
         raise ValueError(t("no maximo {n} IRs no NAM", n=bn.CAB_MAX_IRS))
     weights, meta = bn.read_capture(nam.capture)
@@ -676,7 +690,7 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print):
           gear=" ".join(x for x in (meta.get("gear_make"), meta.get("gear_model")) if x) or "A2 Lite"))
     irs = []
     for k, path in enumerate(nam.irs):
-        fit = nam_ir_fit(path, pool=pool, cache_dir=cache_dir)
+        fit = dict(nam_ir_fit(path, pool=pool, cache_dir=cache_dir), lines=nam.names[k])
         irs.append(fit)
         log(t("IR {k}: {filename}, erro RMS {rms} dB", k=k + 1, filename=Path(path).name, rms=fit["rms"]))
     tpl = json.loads(bn.template_path(nam.option, bool(irs)).read_text(encoding="utf-8"))
