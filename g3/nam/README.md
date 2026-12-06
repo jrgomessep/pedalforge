@@ -22,7 +22,10 @@
   - weights (float32, bit for bit as in the `.nam`): split over the old audio routines of **Z-Organ**, **M-Filter** and **Bomber**, then copied to the slot's work memory (SDRAM) when the effect loads, with a checksum. If the checksum fails, the effect passes the dry signal;
   - network state (~88 KB): the slot's work memory (441,000 B).
 - **What you lose in this image:** CabIR, Bomber, Z-Organ and M-Filter. Z-Organ and M-Filter show up as **"Vazio"** and **"Vazio2"** and only pass the signal. Patches that used them play those instead.
-- **Declared DSP cost:** 23.28 (Z-Organ's), on purpose. The pedal does not refuse a chain with NAM, so the test can find NAM's real cost by adding effects until the sound crackles. The real value goes into the descriptor afterwards (`--cost`).
+- **Two options (`--option`), measured on a G3 2.10 on 06/12/2026** with a riff played through the pedal and recorded over USB:
+  - `full` (default): the capture at 44.1 kHz. NAM + IR uses about 45% of the DSP; one light effect (up to ~25, e.g. TapeEcho, Spring, Chorus, a gate) plays clean, two of ~30 are at the limit, a drive in front crackles. Declared cost **182**.
+  - `eco`: the network at half rate. Darker (the capture's EQ moves down about an octave: +5 dB at 0.5–2 kHz, −10 to −20 dB above 4 kHz), but a drive in front and two or three more effects play clean up to ~65 (HD Reverb crackles at 65). Declared cost **148**.
+  - Cost = admission budget (210: 209.97 accepted, 210.23 refused) − the room left for other effects (28 / 62). The pedal checks it only when an effect is chosen on the pedal itself: a patch loaded over MIDI or from memory is not checked (a chain of 229 played), so the editor must keep the sum too. `--cost` overrides it.
 
 ## Building
 
@@ -60,7 +63,7 @@ With `--ir <file.wav>` (up to 7) the effect becomes **NAM + IR**: after the netw
 
 The fit is an approximation. The report (`nam_changes.report.json`) has each IR's error: for CabIR's 5 IRs the RMS error is 1.3 to 2.9 dB, the largest errors above 10 kHz. An IR with a strong peak (JCM900 2-nt2 has +13.5 dB) may need a lower Level.
 
-Other options: `--steps 6` (Eco, the network runs 6 of every 8 samples) and `--steps 4` (half rate); `--probe` measures the DSP time (read it with `nam_probe_read.py`). A `--probe` image with `--ir` keeps 3 knobs, because the probe uses knobs 4..8, and plays the fixed IR/HPF/LPF of `--probe-cab` (default `1,0,10`). Eco 6/8 with `--probe` and `--ir` does not fit the new section.
+For tests: `--steps 6` (Eco 6/8, discarded: still crackles and loses brightness) and `--steps 4` (half rate, what `--option eco` uses); `--probe` measures the DSP time (read it with `nam_probe_read.py`). A `--probe` image with `--ir` keeps 3 knobs, because the probe uses knobs 4..8, and plays the fixed IR/HPF/LPF of `--probe-cab` (default `1,0,10`). Eco 6/8 with `--probe` and `--ir` does not fit the new section.
 
 ## Files
 

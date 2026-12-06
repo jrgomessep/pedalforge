@@ -22,6 +22,14 @@ is fitted to 6 biquads (g3_cab_fit: high-pass, low-pass, 4 peaking, 0 dB from
 the weights, in the Bomber area. Knobs IR, HPF and LPF follow Level. A --probe
 image keeps 3 knobs (the probe uses knobs 4..8) and plays --probe-cab.
 
+--option picks the rate and the declared DSP cost (measured on a G3 2.10, 06/12/2026,
+see OPTIONS): "full" plays the capture at 44.1 kHz and leaves room for one light
+effect; "eco" runs the network at half rate (darker: the capture's EQ moves down
+about an octave) and leaves room for a drive and two or three more. The pedal
+checks the declared cost only when an effect is chosen on the pedal itself:
+patches loaded over MIDI or from memory are not checked (229 played), so the
+editor has to keep the sum too.
+
 The kernel comes from ZoomMultistompZDL (themanro, MIT): tools/nam_prototype
 (generate_block + exact_rings, the engine 0.26 block kernel without tone stack
 and gate). Point --zdl-repo (or the ZOOM_ZDL_REPO variable) to a clone.
@@ -70,6 +78,13 @@ MFILTER_ONOFF = 0xC008AA98
 KNOBS = (("Input", 0, 100, 50), ("Mix", 1, 100, 100), ("Level", 5, 150, 100))
 # NAM + IR: IR's max is the number of IRs (filled in by cab_knobs); HPF/LPF as CabIR (F14)
 CAB_MAX_IRS = 7
+# Declared DSP cost per option. The G3 admits an effect chosen on the pedal while the patch's
+# declared costs add up to at most ADMISSION: measured on the pedal on 06/12/2026, 209.97
+# accepted and 210.23 refused. cost = ADMISSION - what the other effects can take without clicks, measured with
+# a riff through the pedal (RESULTADOS.md, 06/12): full rate, one effect up to ~25 clean and pairs
+# of ~30 at the limit -> 28; half rate, 65.2 clean but HD Reverb clicks at 65.1 -> 62.
+ADMISSION = 210.0
+OPTIONS = {"full": dict(steps=8, room=28.0), "eco": dict(steps=4, room=62.0)}
 HPF_HZ = (40, 50, 63, 80, 100, 125, 160, 200, 250, 315)          # knob 1..10 (0 = off)
 LPF_HZ = (3000, 3500, 4000, 4500, 5000, 6000, 7000, 8000, 10000, 12000)   # knob 0..9 (10 = off)
 
@@ -314,19 +329,26 @@ def main():
                     help="clone of ZoomMultistompZDL (or ZOOM_ZDL_REPO)")
     ap.add_argument("--source", type=Path, default=HERE / "nam_g3.c")
     ap.add_argument("--name", default="NAM", help="effect name (up to 7 characters)")
-    ap.add_argument("--cost", type=float, help="declared DSP cost (default: Z-Organ's 23.28)")
+    ap.add_argument("--option", choices=sorted(OPTIONS), default="full",
+                    help="full = full rate, room for one light effect; eco = half rate, room for ~62 more")
+    ap.add_argument("--cost", type=float, help="declared DSP cost (default: from --option)")
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--section", type=Path, required=True)
     ap.add_argument("--cgt", type=Path)
     ap.add_argument("--probe", action="store_true",
                     help="measure the DSP time (TSCL) and report it in knobs 4..8 of the patch being edited")
-    ap.add_argument("--steps", type=int, default=8, choices=(4, 6, 7, 8),
-                    help="network steps per 8 samples: 8 = full rate, 6 = Eco, 4 = half rate")
+    ap.add_argument("--steps", type=int, choices=(4, 6, 7, 8),
+                    help="tests: network steps per 8 samples (default: from --option; 8 full, 4 half rate)")
     ap.add_argument("--ir", type=Path, action="append", default=[],
                     help=f"cabinet IR (.wav), up to {CAB_MAX_IRS}: NAM + IR (knobs IR, HPF, LPF)")
     ap.add_argument("--probe-cab", default="1,0,10",
                     help="IR,HPF,LPF a --probe image with --ir plays (its knobs 4..8 are the probe's)")
     a = ap.parse_args()
+    opt = OPTIONS[a.option]
+    if a.steps is None:
+        a.steps = opt["steps"]
+    if a.cost is None:
+        a.cost = round(ADMISSION - opt["room"], 2)
     if len(a.ir) > CAB_MAX_IRS:
         sys.exit(f"--ir: up to {CAB_MAX_IRS}")
     for f in a.ir:
@@ -431,7 +453,7 @@ def main():
                   **meta, weights=N_WEIGHTS, weight_sum=f"{wsum:#010x}",
                   section_bytes=len(sec), section_sha256=hashlib.sha256(sec).hexdigest(),
                   symbols={k: hex(v) for k, v in sym.items()}, patches=len(alts),
-                  steps=a.steps, probe=a.probe, knobs=[k[0] for k in knobs],
+                  option=a.option, cost=a.cost, steps=a.steps, probe=a.probe, knobs=[k[0] for k in knobs],
                   irs=[dict(n=i + 1, name=ir["name"], fit_rms_db=ir["rms"], fit_max_db=ir["max"])
                        for i, ir in enumerate(irs)],
                   probe_cab=a.probe_cab if irs and a.probe else None)

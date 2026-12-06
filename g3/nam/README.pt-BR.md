@@ -22,7 +22,10 @@
   - pesos (float32, bit a bit iguais aos do `.nam`): divididos nas antigas rotinas de áudio do **Z-Organ**, do **M-Filter** e do **Bomber**, e copiados para a memória de trabalho do slot (SDRAM) quando o efeito carrega, com checksum. Se o checksum falhar, o efeito deixa passar o sinal limpo;
   - estado da rede (~88 KB): a memória de trabalho do slot (441.000 B).
 - **O que se perde nesta imagem:** CabIR, Bomber, Z-Organ e M-Filter. Z-Organ e M-Filter aparecem como **"Vazio"** e **"Vazio2"** e só deixam o sinal passar. Patches que usavam esses efeitos passam a tocar os substitutos.
-- **Custo de DSP declarado:** 23,28 (o do Z-Organ), de propósito. Assim a pedaleira não recusa uma cadeia com o NAM, e o teste pode achar o custo real do NAM somando efeitos até o som estalar. O valor real entra no descritor depois (`--cost`).
+- **Duas opções (`--option`), medidas numa G3 2.10 em 06/12/2026** com um riff tocado pela pedaleira e gravado pela USB:
+  - `full` (padrão, "Completa"): a captura a 44,1 kHz. NAM + IR usa cerca de 45% do DSP; um efeito leve (até ~25, ex.: TapeEcho, Spring, Chorus, um gate) toca limpo, dois de ~30 ficam no limite, um drive na frente estala. Custo declarado **182**.
+  - `eco` ("Econômica"): a rede em meia taxa. Mais escura (o EQ da captura desce perto de uma oitava: +5 dB em 0,5–2 kHz, −10 a −20 dB acima de 4 kHz), mas um drive na frente e mais dois ou três efeitos tocam limpos até ~65 (o HD Reverb estala a 65). Custo declarado **148**.
+  - Custo = orçamento de admissão (210: 209,97 aceito, 210,23 recusado) − a folga para os outros efeitos (28 / 62). A pedaleira só confere isso quando o efeito é escolhido nela mesma: patch carregado por MIDI ou da memória não é conferido (uma cadeia de 229 tocou), então o editor também precisa segurar a soma. `--cost` substitui o valor.
 
 ## Como montar
 
@@ -60,7 +63,7 @@ Com `--ir <arquivo.wav>` (até 7), o efeito vira **NAM + IR**: depois da rede e 
 
 O ajuste é uma aproximação. O relatório (`nam_changes.report.json`) traz o erro de cada IR: para os 5 do CabIR, o erro RMS fica entre 1,3 e 2,9 dB, e o maior erro está acima de 10 kHz. Um IR com pico forte (o JCM900 2-nt2 tem +13,5 dB) pode pedir o Level mais baixo.
 
-Outras opções: `--steps 6` (Eco, a rede roda 6 de cada 8 amostras) e `--steps 4` (meia taxa); `--probe` mede o tempo de DSP (leia com `nam_probe_read.py`). Uma imagem `--probe` com `--ir` fica com 3 knobs, porque a sonda usa os knobs 4..8, e toca o IR/HPF/LPF fixo de `--probe-cab` (padrão `1,0,10`). Eco 6/8 com `--probe` e `--ir` não cabe na seção nova.
+Para testes: `--steps 6` (Eco 6/8, descartado: ainda estala e perde brilho) e `--steps 4` (meia taxa, a que `--option eco` usa); `--probe` mede o tempo de DSP (leia com `nam_probe_read.py`). Uma imagem `--probe` com `--ir` fica com 3 knobs, porque a sonda usa os knobs 4..8, e toca o IR/HPF/LPF fixo de `--probe-cab` (padrão `1,0,10`). Eco 6/8 com `--probe` e `--ir` não cabe na seção nova.
 
 ## Arquivos
 
