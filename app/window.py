@@ -4,7 +4,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QStackedWidget,
                                QVBoxLayout, QWidget)
 
-from . import settings
+from . import i18n, settings
 from .editor import EditorPage
 from .firmware import FirmwarePage
 from .live import Live
@@ -44,6 +44,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.cfg = settings.load()
+        i18n.set_lang(self.cfg["language"])
         apply_settings(self.cfg)
         try:                                     # backups made before the folder could be chosen (in %APPDATA%)
             settings.move_backups(settings.OLD_BACKUPS, settings.backups(self.cfg))
@@ -135,6 +136,22 @@ class MainWindow(QMainWindow):
         self._go(0)
         self.set_found(self.found)
         self.editor_page.connect_pedal()       # editor mode on; the pill shows what answered
+        if not self.cfg.get("tour_done"):
+            QTimer.singleShot(700, self.show_tour)
+
+    def show_tour(self):
+        """The first-run tour (also from Configurações). Ticking "Não mostrar mais" stops it at start."""
+        from .tour import Tour, steps
+        if getattr(self, "tour", None) is not None or self.root.currentIndex() != 1:
+            return
+        self.tour = Tour(self, steps(self))
+
+        def done(never):
+            self.tour = None
+            if never and not self.cfg.get("tour_done"):
+                self.cfg["tour_done"] = True
+                settings.save(self.cfg)
+        self.tour.finished.connect(done)
 
     def show_start(self):
         if self.firmware_page.flashing:

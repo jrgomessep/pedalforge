@@ -553,13 +553,15 @@ class FirmwarePage(QWidget):
         page = QHBoxLayout(self)
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(0)
-        page.addWidget(self._mode_column())
+        self.t_modes = self._mode_column()         # t_*: the parts the first-run tour points at
+        page.addWidget(self.t_modes)
         self.stack = QStackedWidget()
         self.stack.addWidget(self._cabir_page())
         self.stack.addWidget(self._nam_page())
         self.stack.addWidget(self._cab_page())
         page.addWidget(self.stack, 1)
-        page.addWidget(self._flash_column())
+        self.t_flash = self._flash_column()
+        page.addWidget(self.t_flash)
 
     # ------------------------------------------------------------ layout: left column
     def _mode_column(self):
