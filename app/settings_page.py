@@ -314,7 +314,7 @@ class SettingsPage(QWidget):
             r.addLayout(col)
         r.addStretch(1)
         v.addLayout(r)
-        v.addWidget(label("Na G3 o limite medido ficou entre 190 e 222, conforme os efeitos.", "faint"))
+        v.addWidget(label("Na G3 o pedal aceita efeitos até a soma 210 (medido: 209,97 aceito, 210,23 recusado).", "faint"))
         v.addWidget(label("Roda do mouse nos knobs", "h3"))
         r = QHBoxLayout()
         self.step = QButtonGroup(self)

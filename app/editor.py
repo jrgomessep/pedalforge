@@ -707,7 +707,7 @@ class EditorPage(QWidget):
         self.dsp_free = label("", "muted")
         row.addWidget(self.dsp_free)
         row.addStretch(1)
-        row.addWidget(label("Limite medido na G3 entre 190 e 222 (fase F4)", "faint"))
+        row.addWidget(label("Limite da G3: 210 (medido no pedal)", "faint"))
         v.addLayout(row)
         self.dsp_meter = DspMeter()
         v.addWidget(self.dsp_meter)

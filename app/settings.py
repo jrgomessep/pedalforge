@@ -13,7 +13,7 @@ DEFAULTS = {
     "flash_method": "usb",               # usb | official (Zoom's updater, with a copy carrying the image)
     "keep_images": True,                 # every image written stays in "output"
     "editshare_path": "",                # Edit&Share resources folder, when not found by itself
-    "dsp_limit": 200.0, "dsp_warn": 180.0, "dsp_bad": 200.0,
+    "dsp_limit": 210.0, "dsp_warn": 190.0, "dsp_bad": 210.0,
     "wheel_step": "normal",              # normal (1, or ~1% on delay times) | fine (always 1)
     "wheel_invert": False,
     "live_edit": True,                   # changes play on the pedal at once
