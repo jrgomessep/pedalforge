@@ -571,6 +571,8 @@ class SettingsPage(QWidget):
 
     # ------------------------------------------------------------ refresh
     def _slot9_changed(self):
+        self.cfg["slot9_irs"] = None                  # chosen by hand: the flashed IRs' names are not known
+        settings.save(self.cfg)
         ed = self.win.editor_page
         if ed.patch is not None:
             ed._refresh_all()

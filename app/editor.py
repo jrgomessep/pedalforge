@@ -876,9 +876,20 @@ class EditorPage(QWidget):
     @property
     def catalogue(self):
         key = self.win.cfg.get("slot9") or ("cabir" if self.win.cfg.get("cabir", True) else "bomber")
-        if key != self._cat_key:
-            self._cat_key, self._cat = key, effects.catalogue_for(self.fx, key)
+        irs = self.win.cfg.get("slot9_irs")
+        ck = (key, tuple(irs) if irs is not None else None)
+        if ck != self._cat_key:
+            self._cat_key, self._cat = ck, effects.catalogue_for(self.fx, key, irs)
         return self._cat
+
+    def _shown(self, eid, name, value):
+        """A knob's value as the pedal shows it; ID 9's IR knob by the IR's name, when known."""
+        if eid == effects.CABIR_ID and name == "IR":
+            key = self.win.cfg.get("slot9") or "cabir"
+            text = effects.ir_shown(key, self.win.cfg.get("slot9_irs"), value)
+            if text:
+                return text
+        return str(effects.shown(name, value))
 
     def connect_pedal(self):
         self.banner_text.setText("Conectando à pedaleira...")
@@ -1450,8 +1461,9 @@ class EditorPage(QWidget):
         if self.filling or self.patch is None:
             return
         self._set_knob(self.sel, k, value)
-        name = self.catalogue[self.patch.slots[self.sel].effect].params[k][0]
-        self.k_rows[k][2].setText(str(effects.shown(name, value)))
+        eid = self.patch.slots[self.sel].effect
+        name = self.catalogue[eid].params[k][0]
+        self.k_rows[k][2].setText(self._shown(eid, name, value))
 
     def _use_effect(self, item):
         if self.patch is None:
@@ -1597,7 +1609,7 @@ class EditorPage(QWidget):
                 slider.setPageStep(max(step_of(mx), mx // 10))
                 slider.setValue(min(s.knobs[k], mx))
                 slider.setAccessibleName(pn)
-                val.setText(str(effects.shown(pn, s.knobs[k])))
+                val.setText(self._shown(s.effect, pn, s.knobs[k]))
                 cell.show()
             else:
                 cell.hide()

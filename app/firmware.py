@@ -551,6 +551,7 @@ class FirmwarePage(QWidget):
         self.phase = "idle"                  # idle | built | searching | erasing | writing | stopped | done | error
         self.flash_original = False
         self.built_kind = None               # what the last image puts in ID 9: "cabir", "nam_full", "nam_eco" or None
+        self.built_irs = []                  # the display names of its IRs (Patches shows them on the IR knob)
         try:
             self.nam = core.NamProject.from_json(dict(win.cfg.get("nam") or {}, format=core.NAM_FORMAT))
         except (ValueError, TypeError):
@@ -1783,16 +1784,19 @@ class FirmwarePage(QWidget):
         if self.mode == "nam":
             nam = core.NamProject.from_json(self.nam.to_json())
             kind = f"nam_{nam.option}"
+            irs = [" ".join(x for x in n if x) for n in nam.names]
             task.fn = lambda: core.generate_nam(fw, nam, out, pool=fitpool.get(), cache_dir=fitpool.CACHE_DIR,
                                                 log=task.message.emit)[0]
         else:
             kind = "cabir" if project.irs else None
+            irs = [" ".join(x for x in ir.lines if x) for ir in project.irs]
             task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit)
         task.message.connect(self.log_write)
 
         def ok(path):
             self._building = False
             self.built_kind = kind
+            self.built_irs = irs
             self.last_bin = Path(path)
             self.dirty = False
             self.phase = "built"
@@ -1966,8 +1970,9 @@ class FirmwarePage(QWidget):
                      "nam_eco": t("O NAM (Econômica) fica no lugar do Bomber.", "NAM (Economy) takes the Bomber's place."),
                      }.get(kind, "Os CABs trocados já valem.")
             slot9 = kind
-            if slot9 and self.win.cfg.get("slot9") != slot9:     # the editor's catalogue and DSP costs follow it
+            if slot9:                                            # the editor's catalogue and DSP costs follow it
                 self.win.cfg["slot9"] = slot9
+                self.win.cfg["slot9_irs"] = [] if slot9 == "bomber" else list(self.built_irs)
                 settings.save(self.win.cfg)
                 self.win.settings_page.refresh()
             self._update_all()

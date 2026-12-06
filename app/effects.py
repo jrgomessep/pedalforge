@@ -97,13 +97,26 @@ def with_nam(effects, option="full", n_irs=NAM_IRS):
     return effects
 
 
-def catalogue_for(base, slot9):
-    """What ID 9 is on the pedal (Configurações): "cabir", "nam_full", "nam_eco" or "bomber"."""
+def catalogue_for(base, slot9, irs=None):
+    """What ID 9 is on the pedal (Configurações): "cabir", "nam_full", "nam_eco" or "bomber".
+    irs: the display names of the IRs flashed with it, when known (sets the IR knob's range)."""
     if slot9 == "bomber":
         return base
     if slot9 in ("nam_full", "nam_eco"):
-        return with_nam(base, slot9[4:])
-    return with_cabir(base)
+        return with_nam(base, slot9[4:], NAM_IRS if irs is None else len(irs))
+    return with_cabir(base, 10 if not irs else len(irs))
+
+
+def ir_shown(slot9, irs, value):
+    """The IR knob of ID 9 as a name: NAM 0 = no cabinet, 1..n = the IRs; CabIR 0..n-1. None if
+    the names are not known."""
+    if not irs or slot9 == "bomber":
+        return None
+    if slot9 in ("nam_full", "nam_eco"):
+        if value == 0:
+            return "NO CAB"
+        value -= 1
+    return irs[value] if 0 <= value < len(irs) else None
 
 
 EQ_GAINS = {"160", "400", "800", "3.2k", "6.4k", "12k", "Gain1", "Gain2"}   # formatter 0xc0023a10, 0..24
