@@ -1722,6 +1722,11 @@ class FirmwarePage(QWidget):
             self.pct.setText("100%")
             after = ("A pedaleira volta a ter o Bomber." if self.flash_original else
                      "O CabIR fica no lugar do Bomber." if self.project.irs else "Os CABs trocados já valem.")
+            slot9 = "bomber" if self.flash_original else "cabir" if self.project.irs else None
+            if slot9 and self.win.cfg.get("slot9") != slot9:     # the editor's catalogue and DSP costs follow it
+                self.win.cfg["slot9"] = slot9
+                settings.save(self.win.cfg)
+                self.win.settings_page.refresh()
             self._update_all()
             self._fill_cards()
             QMessageBox.information(self, "PedalForge", "Gravação concluída! Quando o display mostrar \"Complete!\", "

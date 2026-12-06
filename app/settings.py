@@ -23,6 +23,7 @@ DEFAULTS = {
     "check_updates": True,
     "syx_folder": "",
     "backup_dir": "",                    # patch backups; "" = Documents\PedalForge\Backups
+    "slot9": "cabir",                    # what ID 9 is on the pedal: cabir, nam_full, nam_eco or bomber (DSP costs)
 }
 OLD_BACKUPS = DIR / "backups"            # where backups went before backup_dir existed
 

@@ -535,7 +535,7 @@ class EditorPage(QWidget):
         self.active = None                  # (slot, knob) last turned: its value shows on the board
         self.filter = "all"
         self.fx = effects.load()
-        self.fx_cabir = effects.with_cabir(self.fx)
+        self._cat_key, self._cat = None, None
         self.filling = False
 
         outer = QHBoxLayout(self)
@@ -861,7 +861,10 @@ class EditorPage(QWidget):
     # ------------------------------------------------------------ connection
     @property
     def catalogue(self):
-        return self.fx_cabir if self.win.cfg.get("cabir", True) else self.fx
+        key = self.win.cfg.get("slot9") or ("cabir" if self.win.cfg.get("cabir", True) else "bomber")
+        if key != self._cat_key:
+            self._cat_key, self._cat = key, effects.catalogue_for(self.fx, key)
+        return self._cat
 
     def connect_pedal(self):
         self.banner_text.setText("Conectando à pedaleira...")
