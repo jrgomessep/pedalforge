@@ -29,13 +29,19 @@ def fold(text):
 
 def matches(query, e):
     """True if every word of the query is in the effect's name or category; also without spaces
-    and dashes, so "tscream" finds "TS Scream" and "z wild" finds "ZWild"."""
+    and dashes, so "tscream" finds "TS Scream" and "z wild" finds "ZWild". A word of 3 letters or more
+    also finds the effect when one of its search words starts with it (effects.search_words):
+    "distorção" finds the drives, "eco" the delays, "marshall" the Marshall amps."""
     q = fold(query).split()
     if not q:
         return True
     hay = fold(f"{e.name} {e.cat_label}")
     flat = re.sub(r"[\s\-_.]", "", hay)
-    return all(w in hay or re.sub(r"[\-_.]", "", w) in flat for w in q) or "".join(q) in flat
+    if "".join(q) in flat:
+        return True
+    extra = effects.search_words(e)
+    return all(w in hay or re.sub(r"[\-_.]", "", w) in flat or (len(w) >= 3 and any(x.startswith(w) for x in extra))
+               for w in q)
 
 
 def label(text="", name=None, wrap=False):
@@ -904,7 +910,7 @@ class EditorPage(QWidget):
         v.addWidget(label(t("Biblioteca de efeitos", "Effect library"), "h2"))
         self.fx_search = QLineEdit()
         self.fx_search.setObjectName("search")
-        self.fx_search.setPlaceholderText(t("Buscar efeito (nome ou tipo)", "Search effect (name or type)"))
+        self.fx_search.setPlaceholderText(t("Buscar efeito (nome, tipo ou equipamento)", "Search effect (name, type or gear)"))
         self.fx_search.setClearButtonEnabled(True)
         self.fx_search.setToolTip(t("Enter coloca o primeiro resultado no slot selecionado · ↓ vai para a lista · Esc limpa", "Enter puts the first result in the selected slot · ↓ goes to the list · Esc clears"))
         self.fx_search.textChanged.connect(lambda _t: self._refresh_library())
