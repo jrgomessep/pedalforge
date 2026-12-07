@@ -16,9 +16,8 @@ from .i18n import num, t
 from . import effects, patch, settings, theme
 from .board import Board
 from .widgets import Toggle
-from .patch import NAME_LEN, SLOTS
+from .patch import MAX_SLOTS, NAME_LEN
 
-N_PATCHES = 100
 CHIPS = [("all", t("Todos", "All")), ("amp", "Amp"), ("cab", "IR"), ("drv", "Drive"), ("dyn", t("Dinâmica", "Dynamics")), ("flt", t("Filtro", "Filter")),
          ("mod", t("Modulação", "Modulation")), ("dly", "Delay"), ("rev", "Reverb")]
 
@@ -468,17 +467,27 @@ class ChainStrip(QFrame):
         end = QLabel(t("ENTRADA", "INPUT"))
         end.setObjectName("chainEnd")
         row.addWidget(end)
-        self.items = []
+        self.items, self.wires = [], []
         for k in range(n):
-            row.addWidget(self._wire(), 1)
+            w = self._wire()
+            row.addWidget(w, 1)
             b = ChainItem(k, self)
             b.clicked.connect(lambda _=False, k=k: on_select(k))
             row.addWidget(b)
             self.items.append(b)
+            self.wires.append(w)
         row.addWidget(self._wire(), 1)
+        self.all_items = list(self.items)
         end = QLabel(t("SAÍDA", "OUTPUT"))
         end.setObjectName("chainEnd")
         row.addWidget(end)
+
+    def set_count(self, n):
+        """Shows only the first n slots (the strip is built with the most any pedal has)."""
+        self.items = self.all_items[:n]
+        for k, (b, w) in enumerate(zip(self.all_items, self.wires)):
+            b.setVisible(k < n)
+            w.setVisible(k < n)
 
     @staticmethod
     def _wire():
@@ -560,6 +569,7 @@ class DspMeter(QWidget):
     def __init__(self):
         super().__init__()
         self.parts = []                     # [(cost, colour, label)]
+        self.limit, self.scale = effects.DSP_LIMIT, effects.DSP_SCALE
         self.setFixedHeight(18)
 
     def set_parts(self, parts):
@@ -577,11 +587,11 @@ class DspMeter(QWidget):
         p.save()
         x = 0.0
         for cost, colour, _ in self.parts:
-            w = r.width() * cost / effects.DSP_SCALE
+            w = r.width() * cost / self.scale
             p.fillRect(QRectF(x, 0, max(0.0, w - 2), r.height()), QColor(colour))
             x += w
         p.restore()
-        lim = r.width() * effects.DSP_LIMIT / effects.DSP_SCALE
+        lim = r.width() * self.limit / self.scale
         p.fillRect(QRectF(lim - 1, 0, 2, r.height()), QColor("#ffffff"))
 
 
@@ -596,7 +606,7 @@ class EditorPage(QWidget):
         self.sel = 0
         self.active = None                  # (slot, knob) last turned: its value shows on the board
         self.filter = "all"
-        self.fx = effects.load()
+        self._fx = {}                        # pedal -> its effect catalogue, read when first needed
         self._cat_key, self._cat = None, None
         self.filling = False
 
@@ -647,6 +657,8 @@ class EditorPage(QWidget):
         self.live.written.connect(self._written)
         self.live.failed.connect(lambda msg: QMessageBox.critical(self, "PedalForge", msg))
         self._set_enabled(False)
+        self.board.set_count(self.spec.slots)
+        self.chain.set_count(self.spec.slots)
         self._fill_patches()
 
     # ------------------------------------------------------------ layout
@@ -775,7 +787,8 @@ class EditorPage(QWidget):
         self.dsp_free = label("", "muted")
         row.addWidget(self.dsp_free)
         row.addStretch(1)
-        row.addWidget(label(t("Limite da G3: 210 (medido no pedal)", "G3 limit: 210 (measured on the pedal)"), "faint"))
+        self.dsp_note = label("", "faint")
+        row.addWidget(self.dsp_note)
         v.addLayout(row)
         self.dsp_meter = DspMeter()
         v.addWidget(self.dsp_meter)
@@ -796,7 +809,7 @@ class EditorPage(QWidget):
                              "knobs · footswitch liga/desliga", "Click a pedal to edit · drag to move it · mouse wheel turns the knobs · footswitch turns it on/off"),
                              "boardHint"))
         v.addLayout(head)
-        self.board = Board(SLOTS)
+        self.board = Board(MAX_SLOTS)
         self.board.swapped.connect(self._swap)
         for s in self.board.slots:
             s.selected.connect(self._select)
@@ -820,22 +833,21 @@ class EditorPage(QWidget):
         outer = QWidget()
         ov = QVBoxLayout(outer)
         ov.setContentsMargins(16, 0, 16, 14)
-        self.chain = ChainStrip(SLOTS, self._select)
+        self.chain = ChainStrip(MAX_SLOTS, self._select)
         self.chain.swap_requested.connect(self.board.swap_animated)
-        self.chain_btns = self.chain.items
         ov.addWidget(self.chain)
         return outer
 
     def _refresh_chain(self):
-        for k, b in enumerate(self.chain_btns):
+        for k, b in enumerate(self.chain.items):
             s = self.patch.slots[k]
             e = self.catalogue[s.effect]
             b.setText(e.name)
             b.setIcon(QIcon(swatch(e.colour, s.on)))
             b.setProperty("sel", k == self.sel)
-            b.setProperty("off", not s.on or e.id == effects.THRU)
+            b.setProperty("off", not s.on or e.empty)
             f = b.font()
-            f.setStrikeOut(not s.on and e.id != effects.THRU)
+            f.setStrikeOut(not s.on and not e.empty)
             b.setFont(f)
             b.setToolTip(f"Slot {k + 1}: {e.name}" + ("" if s.on else " (desligado)")
                          + t(" · clique seleciona, arraste para trocar de lugar", " · click selects, drag to move it"))
@@ -862,7 +874,7 @@ class EditorPage(QWidget):
         g.setHorizontalSpacing(28)
         g.setVerticalSpacing(10)
         self.k_rows = []
-        for k in range(8):
+        for k in range(max(sp.knobs for sp in patch.SPECS.values())):
             cell = QWidget()
             cv = QVBoxLayout(cell)
             cv.setContentsMargins(0, 0, 0, 0)
@@ -936,13 +948,55 @@ class EditorPage(QWidget):
 
     # ------------------------------------------------------------ connection
     @property
+    def spec(self):
+        """The layout of the pedal: the connected one, else the one chosen at the start (patch.G3 / G5)."""
+        if self.live.is_connected:
+            return self.live.spec
+        return patch.SPECS.get(self.win.cfg.get("pedal") or "g3", patch.G3)
+
+    @property
+    def fx(self):
+        pedal = self.spec.pedal
+        if pedal not in self._fx:
+            self._fx[pedal] = effects.load(pedal=pedal)
+        return self._fx[pedal]
+
+    @property
     def catalogue(self):
         key = self.win.cfg.get("slot9") or ("cabir" if self.win.cfg.get("cabir", True) else "bomber")
+        if self.spec is patch.G5 and key not in ("cabir", "bomber"):
+            key = "bomber"                  # no NAM image for the G5 (yet)
         irs = self.win.cfg.get("slot9_irs")
-        ck = (key, tuple(irs) if irs is not None else None)
+        ck = (self.spec.pedal, key, tuple(irs) if irs is not None else None)
         if ck != self._cat_key:
             self._cat_key, self._cat = ck, effects.catalogue_for(self.fx, key, irs)
         return self._cat
+
+    @property
+    def dsp_limit(self):
+        """What slots 1-8 may add up to: the G3's measured 210 (Configurações), or, on the G5, the most
+        they can sum, since it ran all 8 at the heaviest without trouble."""
+        return effects.G5_DSP_TESTED if self.spec is patch.G5 else effects.DSP_LIMIT
+
+    def _pedal_slot(self, slot):
+        """The G5's slot 9: the Z-Pedal's own unit. It takes only Z-Pedal effects, and they go nowhere else
+        (the pedal puts THRU/Vazio instead; G5, 06/12/2026)."""
+        return self.spec is patch.G5 and slot == self.spec.slots - 1
+
+    def _fits(self, slot, eid):
+        e = self.catalogue.get(eid)
+        if self.spec is not patch.G5 or e is None or e.empty:
+            return True
+        return e.zpedal == self._pedal_slot(slot)
+
+    def _empty_id(self, slot):
+        return effects.G5_EMPTY if self._pedal_slot(slot) else effects.THRU
+
+    def _fit_why(self, slot):
+        if self._pedal_slot(slot):
+            return t("O slot 9 da G5 é do pedal Z: ele só aceita efeitos Z-Pedal.",
+                     "The G5's slot 9 belongs to the Z pedal: it takes only Z-Pedal effects.")
+        return t("Efeitos Z-Pedal só vão no slot 9 da G5.", "Z-Pedal effects go only in the G5's slot 9.")
 
     def _shown(self, eid, name, value):
         """A knob's value as the pedal shows it; ID 9's IR knob by the IR's name, when known."""
@@ -958,16 +1012,24 @@ class EditorPage(QWidget):
         restyle(self.banner_text, "muted")
         self.btn_connect.setEnabled(False)
         self.banner.show()
+        self.live.connect_backup = settings.backups(self.win.cfg)
         self.live.connect()
 
     def _connected(self, found):
         self.win.set_found(found)
         if found.update_mode:
             return
-        if found.pedal != "g3":
-            self.banner_text.setText(t(f"{found.name} conectada. O editor por enquanto só conhece o protocolo da G3.", f"{found.name} connected. For now the editor only knows the G3's protocol."))
+        if found.pedal not in patch.SPECS:
+            self.banner_text.setText(t(f"{found.name} conectada. O editor só conhece o protocolo da G3 e da G5.", f"{found.name} connected. The editor only knows the G3's and the G5's protocol."))
             restyle(self.banner_text, "error")
             return
+        if found.pedal == "g5":
+            self.win.statusBar().showMessage(t("G5: editor em teste (protocolo tirado do firmware, ainda não conferido "
+                                               "numa G5). Faça um backup de todos os patches antes de gravar.",
+                                               "G5: editor in testing (protocol read from the firmware, not checked on "
+                                               "a G5 yet). Back up all patches before writing."), 15000)
+        if self.patches.count() != self.spec.patches:
+            self._fill_patches()
         self.banner.hide()
 
     def _disconnected(self, reason):
@@ -1004,7 +1066,7 @@ class EditorPage(QWidget):
     def _fill_patches(self):
         names = self._names()
         self.patches.clear()
-        for n in range(N_PATCHES):
+        for n in range(self.spec.patches):
             name = names.get(str(n), "")
             it = QListWidgetItem(f"{self.lb(n)}   {name or '—'}")
             it.setData(Qt.UserRole, n)
@@ -1127,7 +1189,7 @@ class EditorPage(QWidget):
         self.patch_no.setText(t(f"Patch {self.lb(n)} · carregando...", f"Patch {self.lb(n)} · loading..."))
 
     def _pedal_param(self, slot, prm, value):
-        if self.patch is None or not 0 <= slot < SLOTS:
+        if self.patch is None or not 0 <= slot < len(self.patch.slots):
             return
         s = self.patch.slots[slot]
         if prm == 0:
@@ -1317,6 +1379,10 @@ class EditorPage(QWidget):
             self.win.statusBar().showMessage((t("Leitura incompleta. ", "Read incomplete. ") if cancelled else t("Todos os patches lidos. ", "All patches read. "))
                                              + f"Backup: {path}", 10000)
             QMessageBox.information(self, "PedalForge", t(f"Backup dos patches salvo em:\n{path}", f"Patch backup saved to:\n{path}"))
+        elif self.live.auto_backup is not None:
+            self.win.statusBar().showMessage(t(f"G5: cópia dos patches salva em {self.live.auto_backup}",
+                                               f"G5: patches copied to {self.live.auto_backup}"), 10000)
+            self.live.auto_backup = None
 
     def _busy(self, text):
         self.patches.drag_enabled = not text and self.live.is_connected
@@ -1351,7 +1417,7 @@ class EditorPage(QWidget):
     def _pedal_menu(self, slot, pos):
         if self.patch is None:
             return
-        full = self.patch.slots[slot].effect != effects.THRU
+        full = not effects.is_empty(self.patch.slots[slot].effect)
         clip = getattr(self, "pedal_clip", None)
         self._menu(pos, [
             (t("Copiar pedal", "Copy pedal"), "Ctrl+C", full, lambda: self._pedal_clip(slot, "copy")),
@@ -1365,7 +1431,7 @@ class EditorPage(QWidget):
             return
         s = self.patch.slots[slot]
         if kind == "copy":
-            if s.effect != effects.THRU:
+            if not effects.is_empty(s.effect):
                 self.pedal_clip = (s.effect, list(s.knobs), s.on)
                 self.win.statusBar().showMessage(f"{self.catalogue[s.effect].name} copiado.", 4000)
             return
@@ -1376,18 +1442,21 @@ class EditorPage(QWidget):
             if clip is None:
                 return
             eid, knobs, on = clip
-            cost = lambda e: 0 if e == effects.THRU else self.catalogue[e].cost      # noqa: E731
+            if not self._fits(slot, eid):
+                self.win.statusBar().showMessage(self._fit_why(slot), 6000)
+                return
+            cost = lambda e: 0 if effects.is_empty(e) else self.catalogue[e].budget    # noqa: E731
             total = sum(cost(x.effect) for x in self.patch.slots) - cost(s.effect) + cost(eid)
-            if total > effects.DSP_LIMIT and QMessageBox.question(
+            if total > self.dsp_limit and QMessageBox.question(
                     self, "PedalForge", t(f"Com o {self.catalogue[eid].name} aqui o patch passa do limite de DSP "
-                    f"({fmt(total)} de ~{effects.DSP_LIMIT:.0f}) e a pedaleira pode mostrar \"DSP Full!\". "
-                    "Colar mesmo assim?", f"With {self.catalogue[eid].name} here the patch goes past the DSP limit ({fmt(total)} of ~{effects.DSP_LIMIT:.0f}) and the pedal may show \"DSP Full!\". Paste anyway?")) != QMessageBox.Yes:
+                    f"({fmt(total)} de ~{self.dsp_limit:.0f}) e a pedaleira pode mostrar \"DSP Full!\". "
+                    "Colar mesmo assim?", f"With {self.catalogue[eid].name} here the patch goes past the DSP limit ({fmt(total)} of ~{self.dsp_limit:.0f}) and the pedal may show \"DSP Full!\". Paste anyway?")) != QMessageBox.Yes:
                 return
         else:
-            eid, knobs, on = effects.THRU, [0] * 8, False
+            eid, knobs, on = self._empty_id(slot), [0] * self.spec.knobs, False
         s.effect, s.knobs, s.on = eid, list(knobs), on
         seq = [(slot, 1, eid)]
-        if eid != effects.THRU:
+        if not effects.is_empty(eid):
             seq += [(slot, 2 + i, knobs[i]) for i in range(len(self.catalogue[eid].params))]
         seq.append((slot, 0, int(on)))
         if self.playing:
@@ -1448,7 +1517,7 @@ class EditorPage(QWidget):
         if self.program == n:                                   # erased anyway: its changes go too
             self.held = False
         empty = copy.deepcopy(mem[n])
-        empty.slots = [patch.Slot(False, effects.THRU, [0] * 8) for _ in empty.slots]
+        empty.slots = [patch.Slot(False, self._empty_id(k), [0] * empty.spec.knobs) for k in range(len(empty.slots))]
         empty.name = "Vazio"
         empty.level = 100
         self.live.replace_patch(n, empty, settings.backups(self.win.cfg), "apagar")
@@ -1545,10 +1614,12 @@ class EditorPage(QWidget):
                 self._refresh_knobs()
 
     def _slider(self, k, value):
-        if self.filling or self.patch is None:
+        eid = self.patch.slots[self.sel].effect if self.patch is not None else None
+        if self.filling or eid is None or k >= len(self.catalogue[eid].params):    # a hidden row: not a knob
+            return
+        if effects.pedal_param(self.catalogue[eid].params[k][0]):
             return
         self._set_knob(self.sel, k, value)
-        eid = self.patch.slots[self.sel].effect
         name = self.catalogue[eid].params[k][0]
         self.k_rows[k][2].setText(self._shown(eid, name, value))
 
@@ -1561,7 +1632,7 @@ class EditorPage(QWidget):
             return
         e = self.catalogue[eid]
         s.effect = eid
-        s.knobs = [d for _, _, d in e.params] + [0] * (8 - len(e.params))
+        s.knobs = [d for _, _, d in e.params] + [0] * (self.spec.knobs - len(e.params))
         self._param(self.sel, 1, eid)
         self.active = None
         self._refresh_all()
@@ -1572,9 +1643,13 @@ class EditorPage(QWidget):
         never goes past the patch's total in between (no "DSP Full!")."""
         if self.patch is None or a == b:
             return
+        if self._pedal_slot(a) != self._pedal_slot(b):         # G5: slot 9 has its own kind of effects
+            self.win.statusBar().showMessage(self._fit_why(b if self._pedal_slot(b) else a), 6000)
+            self._refresh_all()
+            return
         sa, sb = self.patch.slots[a], self.patch.slots[b]
         self.patch.slots[a], self.patch.slots[b] = sb, sa
-        cost = lambda s: 0 if s.effect == effects.THRU else self.catalogue[s.effect].cost    # noqa: E731
+        cost = lambda s: 0 if effects.is_empty(s.effect) else self.catalogue[s.effect].budget  # noqa: E731
         order = [(a, sb, cost(sb) - cost(sa)), (b, sa, cost(sa) - cost(sb))]
         order.sort(key=lambda x: x[2])
         seq = []
@@ -1673,20 +1748,31 @@ class EditorPage(QWidget):
     def _refresh_board(self):
         if self.patch is None:
             return
-        for k in range(SLOTS):
+        n = len(self.patch.slots)
+        if len(self.board.slots) != n:                      # G3 6 slots, G5 9
+            self.board.set_count(n)
+            self.chain.set_count(n)
+            self.sel = min(self.sel, n - 1)
+        for k in range(n):
             self._refresh_slot(k)
         self.board.relayout()
         self._refresh_chain()
 
     def _refresh_dsp(self):
-        parts = [(self.catalogue[s.effect].cost, self.catalogue[s.effect].colour, self.catalogue[s.effect].name)
-                 for s in self.patch.slots if s.effect != effects.THRU]
+        parts = [(self.catalogue[s.effect].budget, self.catalogue[s.effect].colour, self.catalogue[s.effect].name)
+                 for s in self.patch.slots if not effects.is_empty(s.effect)]
         total = sum(c for c, _, _ in parts)
         self.dsp_total.setText(fmt(total))
-        name = "dspBad" if total >= effects.DSP_BAD else "dspWarn" if total >= effects.DSP_WARN else "dspNum"
+        lim = self.dsp_limit
+        k = lim / effects.DSP_LIMIT                             # the warning colours scale with the pedal's limit
+        name = "dspBad" if total >= effects.DSP_BAD * k else "dspWarn" if total >= effects.DSP_WARN * k else "dspNum"
+        self.dsp_note.setText(t("G5: nenhum limite achado (os 8 amps mais pesados juntos funcionam)",
+                                "G5: no limit found (its 8 heaviest amps work together)") if self.spec is patch.G5
+                              else t(f"Limite da G3: {effects.DSP_LIMIT:.0f} (medido no pedal)", f"G3 limit: {effects.DSP_LIMIT:.0f} (measured on the pedal)"))
+        self.dsp_meter.limit, self.dsp_meter.scale = lim, effects.DSP_SCALE * k
         restyle(self.dsp_total, name)
-        self.dsp_free.setText(t(f"de ~{effects.DSP_LIMIT:.0f} · ", f"of ~{effects.DSP_LIMIT:.0f} · ") + (t(f"passa {fmt(total - effects.DSP_LIMIT)}", f"over by {fmt(total - effects.DSP_LIMIT)}")
-                              if total > effects.DSP_LIMIT else t(f"sobram {fmt(effects.DSP_LIMIT - total)}", f"{fmt(effects.DSP_LIMIT - total)} left")))
+        self.dsp_free.setText(t(f"de ~{self.dsp_limit:.0f} · ", f"of ~{self.dsp_limit:.0f} · ") + (t(f"passa {fmt(total - self.dsp_limit)}", f"over by {fmt(total - self.dsp_limit)}")
+                              if total > self.dsp_limit else t(f"sobram {fmt(self.dsp_limit - total)}", f"{fmt(self.dsp_limit - total)} left")))
         self.dsp_meter.set_parts(parts)
         self._dsp_total = total
 
@@ -1696,10 +1782,10 @@ class EditorPage(QWidget):
         s = self.patch.slots[self.sel]
         e = self.catalogue[s.effect]
         self.k_title.setText(e.name)
-        cost = fmt(e.cost) if e.id != effects.THRU else "0"
+        cost = fmt(e.cost) if not e.empty else "0"
         self.k_sub.setText(t(f"{e.cat_label} · slot {self.sel + 1} · custo {cost}", f"{e.cat_label} · slot {self.sel + 1} · cost {cost}") + ("" if s.on else " · desligado"))
         self.k_toggle.setText(t("Desligar", "Turn off") if s.on else t("Ligar", "Turn on"))
-        self.k_toggle.setVisible(e.id != effects.THRU)
+        self.k_toggle.setVisible(not e.empty)
         self.filling = True
         for k, (cell, name, val, slider) in enumerate(self.k_rows):
             if k < len(e.params):
@@ -1711,6 +1797,10 @@ class EditorPage(QWidget):
                 slider.setValue(min(s.knobs[k], mx))
                 slider.setAccessibleName(pn)
                 val.setText(self._shown(s.effect, pn, s.knobs[k]))
+                fixed = effects.pedal_param(pn)                # the pedal's own: MIDI cannot change it
+                slider.setEnabled(not fixed)
+                cell.setToolTip(t("Ajuste do curso do pedal Z: a G5 não aceita mudá-lo pelo USB, só na pedaleira.",
+                                  "Z pedal travel setting: the G5 does not take it over USB, only on the pedal.") if fixed else "")
                 cell.show()
             else:
                 cell.hide()
@@ -1720,24 +1810,24 @@ class EditorPage(QWidget):
         if self.patch is None:
             return
         cur = self.patch.slots[self.sel]
-        base = sum(self.catalogue[s.effect].cost for k, s in enumerate(self.patch.slots)   # the others' DSP
-                   if k != self.sel and s.effect != effects.THRU)
+        base = sum(self.catalogue[s.effect].budget for k, s in enumerate(self.patch.slots)   # the others' DSP
+                   if k != self.sel and not effects.is_empty(s.effect))
         self.library.clear()
         query = self.fx_search.text().strip()
         items = sorted((e for e in self.catalogue.values()
-                        if e.id != effects.THRU and (self.filter == "all" or e.cat == self.filter) and matches(query, e)),
+                        if not e.empty and not e.hidden and self._fits(self.sel, e.id) and (self.filter == "all" or e.cat == self.filter) and matches(query, e)),
                        key=lambda e: (list(effects.CATS).index(e.cat), e.name.lower()))
         hidden = 0
         if self.fit_only.isChecked():                # the slot's own effect stays, even past the limit
-            fit = [e for e in items if e.id == cur.effect or base + e.cost <= effects.DSP_LIMIT]
+            fit = [e for e in items if e.id == cur.effect or base + e.budget <= self.dsp_limit]
             hidden, items = len(items) - len(fit), fit
-        empty = self.catalogue[effects.THRU]
+        empty = self.catalogue[self._empty_id(self.sel)]
         show_empty = self.filter == "all" and (not query or matches(query, empty))
         chip = next(text for c, text in CHIPS if c == self.filter)
         where, where_en = (f" em {chip}", f" in {chip}") if self.filter != "all" else ("", "")
         msg = ""
         if hidden and (query or not items):          # the filter hid what was asked for
-            free = fmt(max(0.0, effects.DSP_LIMIT - base))
+            free = fmt(max(0.0, self.dsp_limit - base))
             msg = t(f"{hidden} efeito(s){where} não cabem no DSP que sobra (livre: {free}). "
                     "Desligue “Só os disponíveis” para ver todos.",
                     f"{hidden} effect(s){where_en} do not fit the DSP left (free: {free}). "
@@ -1747,8 +1837,8 @@ class EditorPage(QWidget):
         self.fx_none.setText(msg)
         self.fx_none.setVisible(bool(msg))
         for e in [empty] + items if show_empty else items:
-            over = e.id != effects.THRU and base + e.cost > effects.DSP_LIMIT
-            cost = "" if e.id == effects.THRU else fmt(e.cost)
+            over = not e.empty and base + e.budget > self.dsp_limit
+            cost = "" if e.empty else fmt(e.cost)
             tag = "  · PedalForge" if e.custom else ""
             it = QListWidgetItem(f"{e.name}{tag}")
             it.setData(Qt.DecorationRole, QColor(e.colour))
@@ -1757,7 +1847,9 @@ class EditorPage(QWidget):
             it.setData(OVER_ROLE, over)
             it.setForeground(QColor(theme.TEXT))
             it.setToolTip(t(f"{e.cat_label} · custo {cost or '0'}", f"{e.cat_label} · cost {cost or '0'}")
-                          + (t(f" · não cabe: passaria do limite de DSP em {fmt(base + e.cost - effects.DSP_LIMIT)}", f" · does not fit: it would go past the DSP limit by {fmt(base + e.cost - effects.DSP_LIMIT)}")
+                          + (t(" · Z-Pedal: fica no slot 9, que tem DSP próprio",
+                               " · Z-Pedal: goes in slot 9, which has DSP of its own") if e.zpedal and not e.empty else "")
+                          + (t(f" · não cabe: passaria do limite de DSP em {fmt(base + e.budget - self.dsp_limit)}", f" · does not fit: it would go past the DSP limit by {fmt(base + e.budget - self.dsp_limit)}")
                              if over else ""))
             if e.id == cur.effect:
                 it.setBackground(QColor(theme.ACCENT_BG))

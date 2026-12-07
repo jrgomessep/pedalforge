@@ -5,6 +5,7 @@ import ctypes
 import queue
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
@@ -82,6 +83,8 @@ class Live(QObject):
         self.found = None
         self.program = -1
         self.cancel_read = False
+        self.connect_backup = None         # folder: on connecting, a G5's patches are saved there too
+        self.auto_backup = None            # the file of that backup, once written
 
     @property
     def is_connected(self):
@@ -130,10 +133,15 @@ class Live(QObject):
         """Patch b becomes a copy of patch a (b is backed up first)."""
         self.out.put(("copy", (a, b, backup_dir)))
 
-    def read_all(self, backup_dir, count=100):
+    @property
+    def spec(self):
+        """The connected pedal's layout (patch.G3 / patch.G5)."""
+        return patch.spec_of(getattr(self, "model", None))
+
+    def read_all(self, backup_dir, count=None):
         """Reads every patch (names for the list) and saves them all to one .syx backup."""
         self.cancel_read = False
-        self.out.put(("read_all", (backup_dir, count)))
+        self.out.put(("read_all", (backup_dir, count or self.spec.patches)))
 
     def write_patches(self, items, backup_dir):
         """[(n, Patch)] written straight to memory (08). The whole memory is backed up first."""
@@ -176,7 +184,11 @@ class Live(QObject):
             port.send(patch.editor_mode(self.model, True))
             self.connected.emit(found)
             self._dump(port)
-            self._read_all(port, None, 100)                 # names for the list, and which patch is open
+            self.auto_backup = None
+            keep = None                                     # G5 (editor in test): every connection keeps a copy
+            if self.spec is patch.G5 and self.connect_backup is not None:
+                keep = Path(self.connect_backup) / f"{time.strftime('%Y%m%d-%H%M%S')}_G5_ao_conectar.syx"
+            self._read_all(port, keep, self.spec.patches, auto=keep is not None)  # names, and which patch is open
             while not self.stop_flag:
                 self._pump(port)
                 m = port.recv(0.02)
@@ -274,17 +286,25 @@ class Live(QObject):
             elif kind == "putmem":
                 self._put_memory(port, *arg)
             elif kind == "store":
-                port.send(patch.store(self.model, arg))
-                time.sleep(0.3)
-                m = self._read(port)
-                if m is not None and getattr(self, "memory", None) is not None:
-                    self.memory[arg] = patch.Patch.from_dump(m)
+                if self.spec is patch.G5:                  # its 32 is not known: the open patch, written with 08
+                    m = self._read(port)
+                    if m is None or not self._write_mem(port, arg, patch.Patch.from_dump(m)):
+                        self.failed.emit(t(f"A pedaleira recusou a gravação do patch {self.lb(arg)}.", f"The pedal refused to write patch {self.lb(arg)}."))
+                        continue
+                    got = self._read_mem(port, arg)
+                    if got is not None and getattr(self, "memory", None) is not None:
+                        self.memory[arg] = got[1]
+                else:
+                    port.send(patch.store(self.model, arg))
+                    time.sleep(0.3)
+                    m = self._read(port)
+                    if m is not None and getattr(self, "memory", None) is not None:
+                        self.memory[arg] = patch.Patch.from_dump(m)
                 self.stored.emit(arg)
 
     def _select(self, port, n):
-        port.short(0xB0, 0x00, 0x00)
-        port.short(0xB0, 0x20, 0x00)
-        port.short(0xC0, n & 0x7F)
+        for msg in patch.select(self.model, n):
+            port.short(*msg)
         self.program = n
 
     def _read_mem(self, port, n):
@@ -453,7 +473,7 @@ class Live(QObject):
     def _write_patches(self, port, items, backup_dir):
         self.busy.emit(t("Guardando um backup de todos os patches antes de gravar...", "Keeping a backup of all patches before writing..."))
         raw = []
-        for n in range(100):
+        for n in range(self.spec.patches):
             got = self._read_mem(port, n)
             if got is None:
                 raise SwapError(t(f"A pedaleira não mandou o patch {self.lb(n)}. Nada foi gravado.", f"The pedal did not send patch {self.lb(n)}. Nothing was written."))
@@ -476,7 +496,7 @@ class Live(QObject):
             self._select(port, self.program)
             self._dump(port, wait_change=True)
 
-    def _read_all(self, port, backup_dir, count):
+    def _read_all(self, port, backup_dir, count, auto=False):
         """Every patch from memory with the 09 request (about 10 ms each; the pedal stays on the
         patch it is on). backup_dir: a folder (file named by the time) or a .syx path; None: only the
         names (done on every connection)."""
@@ -507,6 +527,8 @@ class Live(QObject):
                 path = backup_dir / f"{time.strftime('%Y%m%d-%H%M%S')}_todos_{len(raw)}_patches.syx"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"".join(raw))
+        if auto:                                               # not asked for: no message box
+            self.auto_backup, path = path, None
         self.read_all_done.emit(path, len(mems) < count)
         self._guess_program()
 
@@ -561,9 +583,15 @@ class Live(QObject):
             self.patch_loaded.emit(self.program, self.current)
 
     def _incoming(self, port, m):
+        if len(m) == 3 and m[0] & 0xF0 == 0xB0 and m[1] in (0x00, 0x20):    # Bank Select MSB / LSB
+            hi, lo = getattr(self, "bank_in", (0, 0))
+            self.bank_in = (m[2], lo) if m[1] == 0 else (hi, m[2])
+            return
         if len(m) == 2 and m[0] & 0xF0 == 0xC0:                # Program Change: patch chosen on the pedal
-            self.program = m[1]
-            self.program_changed.emit(m[1])
+            hi, lo = getattr(self, "bank_in", (0, 0))
+            n = ((hi << 7) | lo) * self.spec.bank + m[1] if self.spec is patch.G5 else m[1]
+            self.program = n
+            self.program_changed.emit(n)
             self._dump(port, wait_change=True)
             return
         if patch.is_dump(m, self.model):                       # the pedal sends a dump on its own sometimes

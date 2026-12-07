@@ -1,11 +1,12 @@
-"""G3 2.10 effect catalogue: ID, name, DSP cost and knobs, read from the firmware map
-(g3/docs/g3_effects_map_2.10.md), plus category and colour for the editor."""
+"""G3 2.10 and G5 1.20 effect catalogues: ID, name, DSP cost and knobs, read from the firmware maps
+(g3/docs/g3_effects_map_2.10.md, g5/docs/g5_effects_map_1.20.md), plus category and colour for the editor."""
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from .i18n import t
 
 MAP = Path(__file__).resolve().parent.parent / "g3" / "docs" / "g3_effects_map_2.10.md"
+MAP_G5 = Path(__file__).resolve().parent.parent / "g5" / "docs" / "g5_effects_map_1.20.md"
 THRU = 107
 CABIR_ID = 9                     # Bomber on the original firmware, CabIR or NAM on a PedalForge one
 EMPTIED = {2: "Vazio", 0: "Vazio2"}   # Z-Organ and M-Filter in a NAM image: their code areas hold the weights
@@ -17,6 +18,8 @@ DSP_LIMIT = 210.0                # the G3 admits effects up to this sum (209.97 
 DSP_SCALE = 222.0
 DSP_WARN = 180.0                 # amber from here, red from DSP_BAD (Configurações)
 DSP_BAD = 200.0
+G5_DSP_TESTED = 780.88           # the G5 ran its 8 heaviest amps (8 x 97.61) at once, every one heard in the sound and
+                                 # no dropouts (24c loop, 06/12/2026): no limit found, so this is all 8 slots can sum
 
 CATS = {
     "dyn": (t("Dinâmica", "Dynamics"), "#5b6270"), "flt": (t("Filtro", "Filter"), "#7d8a2a"), "drv": ("Drive", "#c7781e"),
@@ -29,6 +32,26 @@ SPECIAL = {0: "flt", 1: "mod", 2: "mod", 3: "mod", 4: "dly", 5: "dly", 6: "dly",
            105: "rev", 106: "mod", 107: "thru"}
 RANGES = [(23, 29, "dyn"), (30, 36, "flt"), (37, 52, "mod"), (53, 59, "dly"), (60, 66, "rev"), (71, 91, "drv"),
           (92, 104, "amp"), (108, 116, "amp")]
+# the G5's IDs from 115 on are its own (0..114 are the G3's, same names and order)
+G5_CATS = {115: "flt", 116: "mod", 117: "mod", 118: "flt", 119: "flt", 120: "dyn", 121: "flt", 122: "flt",
+           123: "mod", 124: "flt", 125: "dly", 126: "flt", 127: "flt", 128: "flt", 129: "flt", 130: "mod",
+           131: "mod", 132: "mod", 133: "flt", 134: "dly", 135: "dyn", 136: "dyn", 137: "mod", 138: "mod",
+           139: "dly", 140: "amp", 141: "amp", 142: "mod", 143: "drv", 144: "flt", 145: "drv", 146: "mod",
+           147: "mod", 148: "mod", 149: "mod", 150: "dly", 151: "rev", 152: "dly", 153: "dly", 154: "mod",
+           155: "mod", 156: "mod", 157: "drv", 158: "mod", 159: "mod", 160: "mod", 161: "dly", 162: "mod",
+           163: "mod", 164: "dyn", 165: "thru"}
+G5_EMPTY = 165                   # "ZP-None": the empty Z-Pedal choice (what the G5's slot 9 gets when emptied)
+EMPTY = (THRU, G5_EMPTY)
+
+
+def is_empty(eid):
+    return eid in EMPTY
+
+
+def pedal_param(name):
+    """PDL_L / PDL_R / PDL_V of the G5's Z-Pedal effects: the pedal's travel. The G5 ignores 31 for them
+    (all other knobs of Echo-Z, HotSpice, FLNG&DLY and VolBoostZ take it; G5, 06/12/2026)."""
+    return name.startswith("PDL_")
 
 
 @dataclass
@@ -39,6 +62,18 @@ class Effect:
     params: list                 # [(name, max, default)] in parameter order (MIDI param 2 + k)
     cat: str
     custom: bool = False         # PedalForge's own (CabIR)
+    hidden: bool = False         # in the firmware but not offered by the pedal (G5): decoded, not listed
+    zpedal: bool = False         # G5 Z-Pedal effect: only in the G5's slot 9, the pedal's own unit
+
+    @property
+    def empty(self):
+        return self.id in EMPTY
+
+    @property
+    def budget(self):
+        """What it adds to the patch's DSP sum. The G5's Z-Pedal effects are in slot 9, which has DSP of
+        its own: with slots 1-8 at 205.68 it took FuzzyBack (64.8) there (G5, 06/12/2026)."""
+        return 0.0 if self.zpedal else self.cost
 
     @property
     def cat_label(self):
@@ -55,22 +90,33 @@ def category(i):
     return next((c for a, b, c in RANGES if a <= i <= b), "mod")
 
 
-def load(path=MAP):
+def load(path=MAP, pedal="g3"):
+    """The pedal's catalogue {id: Effect} (pedal "g3" or "g5"; the G5 reads MAP_G5 by default)."""
+    if pedal == "g5" and path == MAP:
+        path = MAP_G5
     out = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
-        m = re.match(r"\| (\d+) \| ([^|]+?) \|(?:[^|]*\|){2} ([\d.]+) \|(?:[^|]*\|){2} ([^|]*)\|", line)
+        m = re.match(r"\| (\d+) \| ([^|]+?) \|(?:[^|]*\|){2} ([\d.]+) \|([^|]*)\|[^|]*\| ([^|]*)\|", line)
         if not m:
             continue
-        i, name, cost, params = int(m[1]), m[2].strip(), float(m[3]), m[4].strip()
+        i, name, cost, params = int(m[1]), m[2].strip(), float(m[3]), m[5].strip()
         knobs = []
         for p in filter(None, (x.strip() for x in params.split(","))):
             pm = re.match(r"(.+) (\d+)/(\d+)$", p)
             if pm and pm[1] != "OnOff":
                 knobs.append((pm[1], int(pm[2]), int(pm[3])))
-        out[i] = Effect(i, name, cost, knobs, category(i))
-    if len(out) != 117:
-        raise ValueError(f"effect map: {len(out)} effects read from {path}, 117 expected")
+        if pedal == "g5":
+            zp = line.rstrip().rstrip("|").split("|")[-2].strip() == "sim"
+            out[i] = Effect(i, name, cost, knobs, G5_CATS.get(i) or category(i),
+                            hidden=m[4].strip() != "sim" or i == G5_EMPTY, zpedal=zp)
+        else:
+            out[i] = Effect(i, name, cost, knobs, category(i))
+    want = 166 if pedal == "g5" else 117
+    if len(out) != want:
+        raise ValueError(f"effect map: {len(out)} effects read from {path}, {want} expected")
     out[THRU].name = t("Vazio", "Empty")
+    if G5_EMPTY in out:
+        out[G5_EMPTY].name = out[THRU].name
     return out
 
 

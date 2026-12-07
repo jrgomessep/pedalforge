@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(SPECPATH)
 APP_DIRS = ["app", "loader", "g3", "g5", "editshare"]
-KEEP_DOCS = {"g3/docs/g3_effects_map_2.10.md"}          # read by app/effects.py
+KEEP_DOCS = {"g3/docs/g3_effects_map_2.10.md", "g5/docs/g5_effects_map_1.20.md"}   # read by app/effects.py
 
 tracked = subprocess.run(["git", "ls-files", "--", *APP_DIRS], cwd=ROOT, capture_output=True, text=True,
                          check=True).stdout.splitlines()
