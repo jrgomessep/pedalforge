@@ -15,6 +15,11 @@ Two kinds of change, alone or together:
       costs the section nothing); Bomber's image struct gets Z-Organ's knob boxes, as on
       the G3. --no-art keeps Bomber's picture.
 
+  --nam capture.nam --nam-ir a.wav ...     NAM + IR in place of Bomber (ID 9): g5/nam_g5.py's
+      template (g3/nam/nam_g3.c built for the G5) with the capture's weights and up to 7 IRs
+      fitted to biquads, all in the new section. Knobs Input, Mix, Level, IR, HPF, LPF; the
+      IR knob shows the cabinet's name, as CabIR's.
+
   --zero-section                            growth test without CabIR: the same new
       section, all zeros (loaded into free RAM nobody reads). Proves that an image bigger
       than the original flashes on the G5 before any new code runs.
@@ -51,7 +56,7 @@ import update as up                         # noqa: E402  (PE helpers)
 import core                                  # noqa: E402  (IR processing, Model, Project)
 import pedals                                  # noqa: E402
 from g3_map_effects import Mem                 # noqa: E402
-from make_art import build_art                 # noqa: E402
+from make_art import build_art, custom_art     # noqa: E402
 
 G5 = pedals.G5
 EXE_SHA, BIN_SHA = G5.exe_sha, G5.bin_sha
@@ -119,15 +124,24 @@ def main():
     ap.add_argument("--cabir", type=Path, help="loader project (.json) with the CabIR IRs")
     ap.add_argument("--name", default="CabIR")
     ap.add_argument("--no-art", action="store_true", help="CabIR keeps Bomber's picture")
+    ap.add_argument("--nam", type=Path, help="A2 Lite capture (.nam): NAM + IR in place of Bomber")
+    ap.add_argument("--nam-ir", type=Path, action="append", default=[], help="IR (.wav) for the NAM, 1 to 7")
+    ap.add_argument("--nam-option", choices=("full", "eco"), default="full")
+    ap.add_argument("--nam-name", default="NAM", help="effect name (1 to 7 characters)")
+    ap.add_argument("--nam-cost", type=float, help="declared DSP cost (default: the option's, as on the G3)")
     ap.add_argument("--zero-section", action="store_true",
                     help="growth test: new section with zeros only, no CabIR")
     ap.add_argument("--flash-end", type=lambda s: int(s, 0), default=FLASH_END,
                     help=f"the image is padded to end here (default {FLASH_END:#x})")
     a = ap.parse_args()
-    if not (a.cab or a.label or a.cabir or a.zero_section):
-        ap.error("nothing to do: use --cab, --label, --cabir and/or --zero-section")
-    if a.cabir and a.zero_section:
-        ap.error("--cabir and --zero-section do not go together")
+    if not (a.cab or a.label or a.cabir or a.nam or a.zero_section):
+        ap.error("nothing to do: use --cab, --label, --cabir, --nam and/or --zero-section")
+    if sum(map(bool, (a.cabir, a.nam, a.zero_section))) > 1:
+        ap.error("--cabir, --nam and --zero-section do not go together")
+    if a.nam and not 1 <= len(a.nam_ir) <= 7:
+        ap.error("--nam needs 1 to 7 --nam-ir")
+    if not 1 <= len(a.nam_name) <= 7 or not a.nam_name.isascii():
+        ap.error("--nam-name: 1 to 7 ASCII characters")
     if a.flash_end % 4 or not FLASH_IMAGE < a.flash_end <= FLASH_LIMIT:
         ap.error(f"--flash-end must be a multiple of 4 and up to {FLASH_LIMIT:#x}")
     proj = HERE.parent.resolve()
@@ -163,6 +177,46 @@ def main():
         mod[fo:fo + len(new)] = new
         patches.append(dict(desc=desc, addr=hex(addr), bin_off=hex(fo), size=len(new),
                             before=old.hex(), after=bytes(new).hex()))
+
+    def ui_patch(sym, cond, draw):
+        """The knob page's 2 CALLPs -> cond/draw (ui_stubs), CMPEQ 9 -> MVK 1."""
+        for (addr, _, old_target_addr), s in zip(UI, (cond, draw)):
+            old_word = mem.u32(addr)
+            cst = (old_word >> 7) & 0x1FFFFF
+            cst = cst - (1 << 21) if cst & (1 << 20) else cst
+            if ((addr & ~31) + 4 * cst) & 0xFFFFFFFF != old_target_addr or (old_word & 0x7C) != 0x10:
+                sys.exit(f"{addr:#x} is not the expected CALLP")
+            new_word = (old_word & ~(0x1FFFFF << 7)) | ((((sym[s] - (addr & ~31)) >> 2) & 0x1FFFFF) << 7)
+            patch(addr, struct.pack("<I", new_word), f"UI: CALLP {old_target_addr:#x} -> {s}")
+        patch(UI_CMPEQ[0], UI_CMPEQ[2], "UI: CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0", old=UI_CMPEQ[1])
+
+    def art_patch(art, title):
+        """The effect's display art over Bomber's, and Bomber's image struct = Z-Organ's boxes."""
+        zi, ai = mem.raw(IMG_ZORGAN, IMG_SIZE), mem.raw(TARGET_IMG, IMG_SIZE)
+        cab = struct.pack("<4I", 1, 0, 128, 64)
+        if (struct.unpack_from("<I", zi, 0)[0] != ID_ZORGAN or struct.unpack_from("<I", ai, 0)[0] != TARGET_ID
+                or zi[4:20] != cab or ai[4:20] != cab or struct.unpack_from("<I", ai, 20)[0] != ART_TARGET
+                or struct.unpack_from("<I", zi, 20)[0] != G5.zorgan_art):
+            sys.exit("Z-Organ/Bomber image structs do not match")
+        if struct.unpack_from("<I", zi, 32)[0] != 3 or struct.unpack_from("<I", ai, 32)[0] != 3:
+            sys.exit("image struct with a box count other than 3")
+        if sum(d.count(struct.pack("<I", ART_TARGET)) for _, _, d in mem.secs) != 1:
+            sys.exit("Bomber's art has other references")
+        if len(art) > ART_TARGET_SIZE or mem.raw(ART_TARGET + ART_TARGET_SIZE, 6) != b"OnOff\0":
+            sys.exit(f"{title} art with {len(art)} B does not fit in place of Bomber's ({ART_TARGET_SIZE} B)")
+        patch(ART_TARGET, art, f"{title} art ({len(art)} B) in place of Bomber's")
+        ni = bytearray(zi[4:])
+        struct.pack_into("<I", ni, 16, ART_TARGET)
+        patch(TARGET_IMG + 4, bytes(ni), f"Bomber: image struct = Z-Organ's (boxes), art -> {title}'s")
+
+    def bomber_zorgan():
+        target_entry, zo_entry = mem.u32(IDS + 4 * TARGET_ID), mem.u32(IDS + 4 * ID_ZORGAN)
+        d_target, d_zo = mem.raw(target_entry + REC, REC), mem.raw(zo_entry + REC, REC)
+        if d_target[:12] != b"Bomber".ljust(12, b"\0") or d_zo[:12] != b"Z-Organ".ljust(12, b"\0"):
+            sys.exit("Bomber/Z-Organ descriptors do not match")
+        if mem.raw(target_entry + 2 * REC + REC * 7, 6) != b"OnOff\0":
+            sys.exit("Bomber does not have the expected 7 knobs")
+        return target_entry, zo_entry, d_target, d_zo
 
     # ---- CABs
     ptrs = [mem.u32(CAB_PTRS_SRC + 4 * k) for k in range(N_CABS)]
@@ -246,33 +300,58 @@ def main():
                                          f"audio -> cabir_p24={sym['cabir_p24']:#x}")
         for i, r in enumerate(knobs_cabir(mem, zo_entry, len(proc))):
             patch(target_entry + 2 * REC + REC * i, r, f"Bomber: knob {i} = {r[:12].split(bytes(1))[0].decode()}")
-        for addr, s, old_target_addr in UI:
-            old_word = mem.u32(addr)
-            cst = (old_word >> 7) & 0x1FFFFF
-            cst = cst - (1 << 21) if cst & (1 << 20) else cst
-            if ((addr & ~31) + 4 * cst) & 0xFFFFFFFF != old_target_addr or (old_word & 0x7C) != 0x10:
-                sys.exit(f"{addr:#x} is not the expected CALLP")
-            new_word = (old_word & ~(0x1FFFFF << 7)) | ((((sym[s] - (addr & ~31)) >> 2) & 0x1FFFFF) << 7)
-            patch(addr, struct.pack("<I", new_word), f"UI: CALLP {old_target_addr:#x} -> {s}")
-        patch(UI_CMPEQ[0], UI_CMPEQ[2], "UI: CMPEQ.L2 9,B0,B0 -> MVK.L2 1,B0", old=UI_CMPEQ[1])
+        ui_patch(sym, "cabir_cond", "cabir_draw")
         if not a.no_art:
-            zi, ai = mem.raw(IMG_ZORGAN, IMG_SIZE), mem.raw(TARGET_IMG, IMG_SIZE)
-            cab = struct.pack("<4I", 1, 0, 128, 64)
-            if (struct.unpack_from("<I", zi, 0)[0] != ID_ZORGAN or struct.unpack_from("<I", ai, 0)[0] != TARGET_ID
-                    or zi[4:20] != cab or ai[4:20] != cab or struct.unpack_from("<I", ai, 20)[0] != ART_TARGET
-                    or struct.unpack_from("<I", zi, 20)[0] != G5.zorgan_art):
-                sys.exit("Z-Organ/Bomber image structs do not match")
-            if struct.unpack_from("<I", zi, 32)[0] != 3 or struct.unpack_from("<I", ai, 32)[0] != 3:
-                sys.exit("image struct with a box count other than 3")
-            if sum(d.count(struct.pack("<I", ART_TARGET)) for _, _, d in mem.secs) != 1:
-                sys.exit("Bomber's art has other references")
-            art, _ = build_art(mem, G5.zorgan_art)
-            if len(art) > ART_TARGET_SIZE or mem.raw(ART_TARGET + ART_TARGET_SIZE, 6) != b"OnOff\0":
-                sys.exit(f"CabIR art with {len(art)} B does not fit in place of Bomber's ({ART_TARGET_SIZE} B)")
-            patch(ART_TARGET, art, f"CabIR art ({len(art)} B) in place of Bomber's")
-            ni = bytearray(zi[4:])
-            struct.pack_into("<I", ni, 16, ART_TARGET)
-            patch(TARGET_IMG + 4, bytes(ni), "Bomber: image struct = Z-Organ's (boxes), art -> CabIR's")
+            art_patch(build_art(mem, G5.zorgan_art)[0], "CabIR")
+
+    # ---- NAM + IR
+    if a.nam:
+        import nam_g5
+        import build_nam as bn
+        tpl_path = nam_g5.template_path(a.nam_option)
+        tpl = json.loads(tpl_path.read_text(encoding="utf-8"))
+        try:
+            weights, meta = bn.read_capture(a.nam)
+        except ValueError as e:
+            sys.exit(str(e))
+        for f in a.nam_ir:
+            if not f.is_file():
+                sys.exit(f"--nam-ir: {f} not found")
+        irs = bn.fit_irs(a.nam_ir)
+        section, sym, info = nam_g5.assemble(tpl, weights, irs)
+        sec_lo = nam_g5.SEC_LO
+        if len(section) > nam_g5.SEC_MAX:
+            sys.exit(f"new section with {len(section)} B: past the limit ({nam_g5.SEC_MAX} B)")
+        print(f"NAM {a.nam.name} ({meta.get('name') or '-'}), template {tpl_path.name}, "
+              f"weight sum {info['weight_sum']}, IRs {info['ir_names']}")
+        target_entry, zo_entry, d_target, d_zo = bomber_zorgan()
+        cost = a.nam_cost if a.nam_cost is not None else round(bn.ADMISSION - bn.OPTIONS[a.nam_option]["room"], 2)
+        patch(target_entry, mem.raw(zo_entry, REC), "Bomber: OnOff record = Z-Organ's")
+        nd = bytearray(d_zo)
+        nd[0:12] = a.nam_name.encode("ascii").ljust(12, b"\0")
+        struct.pack_into("<I", nd, 32, sym["nam_p24"])
+        struct.pack_into("<f", nd, 40, cost)
+        patch(target_entry + REC, bytes(nd), f"Bomber: descriptor = Z-Organ's, name {a.nam_name}, "
+                                         f"audio -> nam_p24={sym['nam_p24']:#x}, cost {cost:.2f}")
+        rec = [bytearray(mem.raw(zo_entry + 2 * REC + REC * i, REC)) for i in range(6)]
+        names = [r[:12].split(b"\0")[0].decode() for r in rec]
+        if names != ["Upper", "Lower", "Dry", "HPF", "LPF", "Level"]:
+            sys.exit(f"unexpected Z-Organ records: {names}")
+        knobs = [(n, src, kmax, kdef) for n, src, kmax, kdef in bn.cab_knobs(len(irs))]
+        for i, (kname, src, kmax, kdef) in enumerate(knobs):
+            r = bytearray(rec[src])
+            r[0:12] = kname.encode("ascii").ljust(12, b"\0")
+            struct.pack_into("<II", r, 12, kmax, kdef)
+            if kname == "IR":
+                struct.pack_into("<I", r, 20, 0)            # as CabIR's IR record
+            flags = struct.unpack_from("<I", r, 44)[0]
+            last = i == len(knobs) - 1
+            struct.pack_into("<I", r, 44, (flags | 4) if last else (flags & ~4))
+            patch(target_entry + 2 * REC + REC * i, bytes(r),
+                  f"Bomber: knob {i} = {kname} (Z-Organ's {names[src]}, max {kmax}, default {kdef}"
+                  f"{', last' if last else ''})")
+        ui_patch(sym, "nam_cond", "nam_draw")
+        art_patch(custom_art(mem, a.nam_name, ("IN", "MIX", "LVL"), G5.zorgan_art)[0], a.nam_name)
 
     mod = bytes(mod)
     m2 = Mem.from_ais(mod)
