@@ -1024,10 +1024,10 @@ class EditorPage(QWidget):
             restyle(self.banner_text, "error")
             return
         if found.pedal == "g5":
-            self.win.statusBar().showMessage(t("G5: editor em teste (protocolo tirado do firmware, ainda não conferido "
-                                               "numa G5). Faça um backup de todos os patches antes de gravar.",
-                                               "G5: editor in testing (protocol read from the firmware, not checked on "
-                                               "a G5 yet). Back up all patches before writing."), 15000)
+            self.win.statusBar().showMessage(t("G5: editor novo. A cada conexão o PedalForge guarda uma cópia de todos "
+                                               "os patches na pasta de backups.",
+                                               "G5: new editor. On every connection PedalForge keeps a copy of all "
+                                               "patches in the backups folder."), 15000)
         if self.patches.count() != self.spec.patches:
             self._fill_patches()
         self.banner.hide()
