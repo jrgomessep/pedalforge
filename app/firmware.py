@@ -1971,8 +1971,7 @@ class FirmwarePage(QWidget):
                      }.get(kind, t("Os CABs trocados já valem.", "The swapped CABs already apply."))
             slot9 = kind
             if slot9:                                            # the editor's catalogue and DSP costs follow it
-                self.win.cfg["slot9"] = slot9
-                self.win.cfg["slot9_irs"] = [] if slot9 == "bomber" else list(self.built_irs)
+                settings.set_slot9(self.win.cfg, pedal.id, slot9, [] if slot9 == "bomber" else list(self.built_irs))
                 settings.save(self.win.cfg)
                 self.win.settings_page.refresh()
             self._update_all()

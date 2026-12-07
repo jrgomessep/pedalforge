@@ -963,13 +963,10 @@ class EditorPage(QWidget):
 
     @property
     def catalogue(self):
-        key = self.win.cfg.get("slot9") or ("cabir" if self.win.cfg.get("cabir", True) else "bomber")
-        if self.spec is patch.G5 and key not in ("cabir", "bomber"):
-            key = "bomber"                  # no NAM image for the G5 (yet)
-        irs = self.win.cfg.get("slot9_irs")
+        key, irs = settings.slot9(self.win.cfg, self.spec.pedal)    # each pedal has its own (G5: CabIR or Bomber)
         ck = (self.spec.pedal, key, tuple(irs) if irs is not None else None)
-        if ck != self._cat_key:
-            self._cat_key, self._cat = ck, effects.catalogue_for(self.fx, key, irs)
+        if ck != self._cat_key:                 # IRs not known: the G5's CabIR takes up to 14, the IR knob goes that far
+            self._cat_key, self._cat = ck, effects.catalogue_for(self.fx, key, irs, 14 if self.spec is patch.G5 else 10)
         return self._cat
 
     @property
@@ -1001,8 +998,7 @@ class EditorPage(QWidget):
     def _shown(self, eid, name, value):
         """A knob's value as the pedal shows it; ID 9's IR knob by the IR's name, when known."""
         if eid == effects.CABIR_ID and name == "IR":
-            key = self.win.cfg.get("slot9") or "cabir"
-            text = effects.ir_shown(key, self.win.cfg.get("slot9_irs"), value)
+            text = effects.ir_shown(*settings.slot9(self.win.cfg, self.spec.pedal), value)
             if text:
                 return text
         return str(effects.shown(name, value))

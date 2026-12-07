@@ -296,14 +296,14 @@ class SettingsPage(QWidget):
 
     def _editor(self):
         f, v = self._card(t("Editor de patches", "Patch editor"))
-        v.addWidget(label(t("Efeito no lugar do Bomber (ID 9)", "Effect in place of the Bomber (ID 9)"), "h3"))
+        self.slot9_title = label(t("Efeito no lugar do Bomber (ID 9)", "Effect in place of the Bomber (ID 9)"), "h3")
+        v.addWidget(self.slot9_title)
         self.slot9 = QComboBox()
         for code, text in (("cabir", "CabIR"), ("nam_full", t("NAM + IR · Completa (custo 182)", "NAM + IR · Full (cost 182)")),
                            ("nam_eco", t("NAM + IR · Econômica (custo 148)", "NAM + IR · Economy (cost 148)")), ("bomber", t("Bomber (firmware original)", "Bomber (original firmware)"))):
             self.slot9.addItem(text, code)
         self.slot9.setFixedWidth(320)
-        self.slot9.currentIndexChanged.connect(
-            lambda i: self._set("slot9", self.slot9.itemData(i), then=self._slot9_changed))
+        self.slot9.currentIndexChanged.connect(lambda i: self._slot9_changed(self.slot9.itemData(i)))
         v.addWidget(self.slot9)
         v.addWidget(label(t("O que está gravado na pedaleira. O NAM ocupa quase todo o DSP: com ele, o medidor mostra "
                           "quanto sobra para os outros efeitos. Patch mandado pelo app não passa pela conferência da "
@@ -574,9 +574,19 @@ class SettingsPage(QWidget):
         QMessageBox.information(self, "PedalForge", t("O idioma muda quando o PedalForge abrir de novo.",
                                                       "The language changes when PedalForge opens again."))
 
-    def _slot9_changed(self):
-        self.cfg["slot9_irs"] = None                  # chosen by hand: the flashed IRs' names are not known
+    def _slot9_pedal(self):
+        """The pedal the ID 9 choice is for: the one connected, else the one chosen at the start."""
+        return self.win.editor_page.spec.pedal
+
+    def _slot9_changed(self, kind):
+        if self.filling or kind is None:
+            return
+        settings.set_slot9(self.cfg, self._slot9_pedal(), kind, None)   # chosen by hand: the IRs' names are not known
         settings.save(self.cfg)
+        apply(self.cfg)
+        ed = self.win.editor_page
+        if ed.patch is not None:
+            ed._refresh_all()
         ed = self.win.editor_page
         if ed.patch is not None:
             ed._refresh_all()
@@ -584,7 +594,11 @@ class SettingsPage(QWidget):
     def refresh(self):
         self.filling = True
         c = self.cfg
-        self.slot9.setCurrentIndex(max(0, self.slot9.findData(c["slot9"])))
+        pedal = self._slot9_pedal()
+        for i in range(self.slot9.count()):           # the G5 has no NAM image
+            self.slot9.model().item(i).setEnabled(pedal != "g5" or self.slot9.itemData(i) in ("cabir", "bomber"))
+        self.slot9_title.setText(t(f"Efeito no lugar do Bomber (ID 9) · {pedal.upper()}", f"Effect in place of the Bomber (ID 9) · {pedal.upper()}"))
+        self.slot9.setCurrentIndex(max(0, self.slot9.findData(settings.slot9(c, pedal)[0])))
         self.pedal.setText(pedal_name(c["pedal"]))
         self.lang.setCurrentIndex(max(0, self.lang.findData(c["language"])))
         for ch in self.checks:

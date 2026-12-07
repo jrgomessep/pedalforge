@@ -26,6 +26,8 @@ DEFAULTS = {
     "backup_dir": "",                    # patch backups; "" = Documents\PedalForge\Backups
     "slot9": "cabir",                    # what ID 9 is on the pedal: cabir, nam_full, nam_eco or bomber (DSP costs)
     "slot9_irs": None,                   # display names of the IRs flashed with it (None = not known)
+    "slot9_g5": "cabir",                 # the same for the G5 (cabir or bomber: no NAM image for it)
+    "slot9_irs_g5": None,
     "language": "",                      # "" = Windows' language, "pt" or "en" (the tour and new screens so far)
     "tour_done": False,                  # first-run tour: shown at every start until "Não mostrar mais"
     "nam": {},                           # Firmware > NAM: {capture, option, irs} (core.NamProject without format)
@@ -64,6 +66,22 @@ def default_backups():
     except ImportError:
         docs = ""
     return Path(docs or Path.home() / "Documents") / "PedalForge" / "Backups"
+
+
+def slot9(cfg, pedal):
+    """(what ID 9 is, display names of its IRs or None) on that pedal ("g3" / "g5"): each pedal has its own,
+    set when PedalForge flashes it or by hand in Configurações."""
+    if pedal == "g5":
+        kind = cfg.get("slot9_g5") or "cabir"
+        return (kind if kind in ("cabir", "bomber") else "cabir"), cfg.get("slot9_irs_g5")
+    return cfg.get("slot9") or "cabir", cfg.get("slot9_irs")
+
+
+def set_slot9(cfg, pedal, kind, irs):
+    if pedal == "g5":
+        cfg["slot9_g5"], cfg["slot9_irs_g5"] = kind, irs
+    else:
+        cfg["slot9"], cfg["slot9_irs"] = kind, irs
 
 
 def backups(cfg):

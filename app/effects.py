@@ -144,14 +144,14 @@ def with_nam(effects, option="full", n_irs=NAM_IRS):
     return effects
 
 
-def catalogue_for(base, slot9, irs=None):
+def catalogue_for(base, slot9, irs=None, unknown_irs=10):
     """What ID 9 is on the pedal (Configurações): "cabir", "nam_full", "nam_eco" or "bomber".
     irs: the display names of the IRs flashed with it, when known (sets the IR knob's range)."""
     if slot9 == "bomber":
         return base
     if slot9 in ("nam_full", "nam_eco"):
         return with_nam(base, slot9[4:], NAM_IRS if irs is None else len(irs))
-    return with_cabir(base, 10 if not irs else len(irs))
+    return with_cabir(base, unknown_irs if not irs else len(irs))
 
 
 def ir_shown(slot9, irs, value):
