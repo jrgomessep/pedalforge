@@ -118,7 +118,8 @@ class PatchList(QListWidget):
     move_requested = Signal(int, int)               # patch, the number it gets
     copy_requested = Signal(int, int)               # from, onto
     menu_requested = Signal(int, QPoint)            # right click: patch, global position
-    clip_action = Signal(int, str)                  # keyboard on the selected patch: "copy" | "paste" | "delete"
+    clip_action = Signal(int, str)                  # keyboard on the selected patch: "copy" | "paste" | "delete" | "rename"
+    rename_requested = Signal(int, str)             # the name typed in edit_name()
 
     def __init__(self):
         super().__init__()
@@ -171,12 +172,63 @@ class PatchList(QListWidget):
             if e.key() == Qt.Key_Delete:
                 self.clip_action.emit(it.data(Qt.UserRole), "delete")
                 return
+            if e.key() == Qt.Key_F2:
+                self.clip_action.emit(it.data(Qt.UserRole), "rename")
+                return
         super().keyPressEvent(e)
 
     def contextMenuEvent(self, e):
         it = self.itemAt(e.pos())
         if it is not None and not self.floating:
             self.menu_requested.emit(it.data(Qt.UserRole), e.globalPos())
+
+    def edit_name(self, row, name, prefix):
+        """A field over the row, after its number (prefix), to type the new name: Enter sends
+        rename_requested(row, name); Esc or clicking elsewhere cancels."""
+        it = self.item(row)
+        if it is None:
+            return
+        self.scrollToItem(it)
+        self.setCurrentItem(it)
+        old = getattr(self, "name_edit", None)
+        if old is not None:
+            old.deleteLater()
+        ed = QLineEdit(name, self.viewport())
+        ed.setObjectName("patchRename")
+        ed.setMaxLength(NAME_LEN)
+        ed.setValidator(QRegularExpressionValidator(QRegularExpression(r'[ !#-\[\]-~]*'), ed))
+        ed.setToolTip(t("Até 10 caracteres. Enter grava na pedaleira; Esc cancela.",
+                        "Up to 10 characters. Enter writes it to the pedal; Esc cancels."))
+        rect = self.visualItemRect(it)
+        x = 8 + self.fontMetrics().horizontalAdvance(prefix)
+        h = max(rect.height() - 4, self.fontMetrics().height() + 8)
+        ed.setGeometry(x, rect.top() + (rect.height() - h) // 2, max(60, rect.width() - x - 4), h)
+        self.name_edit = ed
+        done = []
+
+        def finish(ok):
+            if done:
+                return
+            done.append(1)
+            text = ed.text().rstrip()
+            self.name_edit = None
+            ed.deleteLater()
+            self.setFocus()
+            if ok and text != name:
+                self.rename_requested.emit(row, text)
+        self.name_cancel = lambda: finish(False)
+        ed.returnPressed.connect(lambda: finish(True))
+        ed.editingFinished.connect(lambda: finish(False))   # focus lost (Enter already finished it)
+        ed.installEventFilter(self)
+        ed.show()
+        ed.setFocus()
+        ed.selectAll()
+
+    def eventFilter(self, obj, e):
+        if obj is getattr(self, "name_edit", None) and e.type() == e.Type.KeyPress and e.key() == Qt.Key_Escape:
+            self.name_cancel()
+            return True
+        return super().eventFilter(obj, e)
 
     def keyReleaseEvent(self, e):
         if self.floating and e.key() == Qt.Key_Control:
@@ -618,6 +670,7 @@ class EditorPage(QWidget):
         self.patches.copy_requested.connect(self._copy_patch)
         self.patches.menu_requested.connect(self._patch_menu)
         self.patches.clip_action.connect(self._patch_clip)
+        self.patches.rename_requested.connect(self._rename_patch)
         self.patches.setObjectName("patchList")
         self.patches.itemClicked.connect(self._pick_patch)
         v.addWidget(self.patches, 1)
@@ -859,6 +912,13 @@ class EditorPage(QWidget):
         chips.addStretch(1)
         self.chip_group.idClicked.connect(lambda i: self._set_filter(CHIPS[i][0]))
         v.addLayout(chips)
+        self.fit_only = Toggle(t("Só os disponíveis", "Available only"))
+        self.fit_only.setChecked(bool(self.win.cfg["library_fit_only"]))
+        self.fit_only.setToolTip(t("Ligado: a lista mostra só os efeitos que cabem no DSP que sobra neste patch, "
+                                   "para o slot selecionado.", "On: the list shows only the effects that fit the DSP "
+                                   "left in this patch, for the selected slot."))
+        self.fit_only.toggled.connect(self._set_fit_only)
+        v.addWidget(self.fit_only)
         self.library = QListWidget()
         self.library.setObjectName("library")
         self.library.setItemDelegate(CostDelegate(self.library))
@@ -869,8 +929,9 @@ class EditorPage(QWidget):
         self.fx_none = label("", "faint", wrap=True)
         self.fx_none.hide()
         v.addWidget(self.fx_none)
-        v.addWidget(label(t("Clique num efeito para colocá-lo no slot selecionado. Os apagados, com o custo em "
-                          "vermelho, não cabem no DSP que sobra neste patch.", "Click an effect to put it in the selected slot. The faded ones, with the cost in red, do not fit the DSP left in this patch."), "faint", wrap=True))
+        self.fx_hint = label("", "faint", wrap=True)
+        v.addWidget(self.fx_hint)
+        self._hint_library()
         return f
 
     # ------------------------------------------------------------ connection
@@ -1344,6 +1405,7 @@ class EditorPage(QWidget):
             (t("Copiar patch", "Copy patch"), "Ctrl+C", True, lambda: self._patch_clip(n, "copy")),
             (t("Colar ", "Paste ") + (self.lb(clip) if clip is not None else "patch") + " aqui", "Ctrl+V",
              on and clip is not None and clip != n, lambda: self._patch_clip(n, "paste")),
+            (t("Renomear patch", "Rename patch"), "F2", on, lambda: self._patch_clip(n, "rename")),
             (t("Apagar patch", "Delete patch"), "Del", on, lambda: self._patch_clip(n, "delete")),
         ])
 
@@ -1356,6 +1418,25 @@ class EditorPage(QWidget):
             self._copy_patch(self.patch_clip, n)
         elif kind == "delete":
             self._delete_patch(n)
+        elif kind == "rename":
+            mem = getattr(self.live, "memory", None) or {}
+            if self.live.is_connected and n in mem:
+                self.patches.edit_name(n, mem[n].name, f"{self.lb(n)}   ")
+
+    def _rename_patch(self, n, name):
+        """Patch n gets the name: written straight to memory (08, backup first). The open patch with
+        changes not saved only changes on the pedal, like the name field: it is kept with the rest."""
+        mem = getattr(self.live, "memory", None) or {}
+        if not self.live.is_connected or n not in mem:
+            return
+        if n == self.program and self.edited:
+            self.patch_name.setText(name)
+            self._rename()
+            return
+        renamed = copy.deepcopy(mem[n])
+        renamed.name = name
+        self.renaming = n
+        self.live.replace_patch(n, renamed, settings.backups(self.win.cfg), "renomear")
 
     def _delete_patch(self, n):
         mem = getattr(self.live, "memory", None) or {}
@@ -1385,6 +1466,11 @@ class EditorPage(QWidget):
 
     def _patch_copied(self, a, b, name):
         self._set_name(b, name)
+        if a < 0 and getattr(self, "renaming", None) == b:
+            self.renaming = None
+            self.patches.flash([b], colour=(127, 224, 163), start=170, duration=1400)
+            self.win.statusBar().showMessage(t(f"Patch {self.lb(b)} renomeado para {name}.", f"Patch {self.lb(b)} renamed to {name}."), 6000)
+            return
         if a < 0:                                               # erased
             self.patches.flash([b], colour=(255, 138, 122), start=170, duration=1400)
             self.win.statusBar().showMessage(f"Patch {self.lb(b)} apagado.", 6000)
@@ -1546,6 +1632,20 @@ class EditorPage(QWidget):
         if self.library.count() and self.library.isEnabled():
             self._use_effect(self.library.item(0))
 
+    def _hint_library(self):
+        self.fx_hint.setText(t("Clique num efeito para colocá-lo no slot selecionado. ", "Click an effect to put it in the selected slot. ")
+                             + (t("Os que não cabem no DSP que sobra neste patch estão escondidos.",
+                                  "The ones that do not fit the DSP left in this patch are hidden.")
+                                if self.fit_only.isChecked() else
+                                t("Os apagados, com o custo em vermelho, não cabem no DSP que sobra neste patch.",
+                                  "The faded ones, with the cost in red, do not fit the DSP left in this patch.")))
+
+    def _set_fit_only(self, on):
+        self.win.cfg["library_fit_only"] = bool(on)
+        settings.save(self.win.cfg)
+        self._hint_library()
+        self._refresh_library()
+
     def _set_filter(self, cid):
         self.filter = cid
         self._refresh_library()
@@ -1627,12 +1727,25 @@ class EditorPage(QWidget):
         items = sorted((e for e in self.catalogue.values()
                         if e.id != effects.THRU and (self.filter == "all" or e.cat == self.filter) and matches(query, e)),
                        key=lambda e: (list(effects.CATS).index(e.cat), e.name.lower()))
+        hidden = 0
+        if self.fit_only.isChecked():                # the slot's own effect stays, even past the limit
+            fit = [e for e in items if e.id == cur.effect or base + e.cost <= effects.DSP_LIMIT]
+            hidden, items = len(items) - len(fit), fit
         empty = self.catalogue[effects.THRU]
         show_empty = self.filter == "all" and (not query or matches(query, empty))
-        if query and not items and not show_empty:
-            chip = next(text for c, text in CHIPS if c == self.filter)
-            self.fx_none.setText(t(f"Nenhum efeito com “{query}”", f"No effect with “{query}”") + (f" em {chip}." if self.filter != "all" else "."))
-        self.fx_none.setVisible(bool(query) and not items and not show_empty)
+        chip = next(text for c, text in CHIPS if c == self.filter)
+        where, where_en = (f" em {chip}", f" in {chip}") if self.filter != "all" else ("", "")
+        msg = ""
+        if hidden and (query or not items):          # the filter hid what was asked for
+            free = fmt(max(0.0, effects.DSP_LIMIT - base))
+            msg = t(f"{hidden} efeito(s){where} não cabem no DSP que sobra (livre: {free}). "
+                    "Desligue “Só os disponíveis” para ver todos.",
+                    f"{hidden} effect(s){where_en} do not fit the DSP left (free: {free}). "
+                    "Turn off “Available only” to see them all.")
+        elif query and not items and not show_empty:
+            msg = t(f"Nenhum efeito com “{query}”{where}.", f"No effect with “{query}”{where_en}.")
+        self.fx_none.setText(msg)
+        self.fx_none.setVisible(bool(msg))
         for e in [empty] + items if show_empty else items:
             over = e.id != effects.THRU and base + e.cost > effects.DSP_LIMIT
             cost = "" if e.id == effects.THRU else fmt(e.cost)
