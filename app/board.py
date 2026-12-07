@@ -106,7 +106,7 @@ class SlotWidget(QWidget):
         p.scale(z, z)
         if not self.on:
             p.setOpacity(0.65)
-        if self.effect.id == effects.THRU:
+        if self.effect.empty:
             self._empty(p, w, h)
         elif self.look[0] == "amp":
             self._amp(p, w, h)
@@ -158,7 +158,7 @@ class SlotWidget(QWidget):
         f.setBold(False)
         p.setFont(f)
         p.setPen(QColor("#b4b7bf"))
-        cost = num(self.effect.cost) if self.effect.id != effects.THRU else "0"
+        cost = num(self.effect.cost) if not self.effect.empty else "0"
         text = f"{self.effect.cat_label} · slot {self.slot + 1} · {cost}"
         p.drawText(r.adjusted(10, 0, -8, -5), Qt.AlignLeft | Qt.AlignBottom,
                    p.fontMetrics().elidedText(text, Qt.ElideMiddle, int(r.width() - 18)))
@@ -242,7 +242,7 @@ class SlotWidget(QWidget):
 
 
 class Board(QWidget):
-    """Wood board with the 6 slots in a row and the cables between them. A pedal dragged onto
+    """Wood board with the slots in a row and the cables between them. A pedal dragged onto
     another slot swaps places with it (animated); swapped(a, b) is sent when the animation ends."""
     swapped = Signal(int, int)
 
@@ -264,6 +264,14 @@ class Board(QWidget):
             row.addWidget(s, 0, Qt.AlignTop)
         row.addStretch(1)
         self.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+
+    def set_count(self, n):
+        """Shows only the first n slots (the G3 has 6, the G5 9); the board is built with the most."""
+        self.all_slots = getattr(self, "all_slots", self.slots)
+        self.slots = self.all_slots[:n]
+        for k, s in enumerate(self.all_slots):
+            s.setVisible(k < n)
+        self.relayout()
 
     def relayout(self):
         stage = max(s.scaled_height() for s in self.slots) + 8

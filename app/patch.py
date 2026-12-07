@@ -1,9 +1,37 @@
-"""G3 patch dump and the editor's SysEx messages (midi/PROTOCOL.md)."""
+"""G3/G5 patch dump and the editor's SysEx messages (midi/PROTOCOL.md; G5: g5/docs/g5_midi_1.20.md)."""
 from dataclasses import dataclass, field
 
 DUMP_CMD = 0x28
-DUMP_SIZE = 91
-SLOTS = 6
+
+
+@dataclass(frozen=True)
+class Spec:
+    """What changes between the pedals. G3: checked on the pedal. G5: read from firmware 1.20 and its
+    factory patches (06/12/2026), NOT checked on a G5 yet."""
+    pedal: str
+    slots: int                    # effect slots in a patch
+    knobs: int                    # knobs per slot (MIDI params 2..knobs+1)
+    size: int                     # unpacked patch bytes
+    level_at: int
+    level_mask: int               # the level's bits in its byte (the G5 uses bit 7 for something else)
+    name_at: int
+    patches: int
+    bank: int                     # patches per bank: Bank Select = n // bank, Program Change = n % bank
+
+
+G3 = Spec("g3", slots=6, knobs=8, size=91, level_at=72, level_mask=0xFF, name_at=80, patches=100, bank=100)
+G5 = Spec("g5", slots=9, knobs=9, size=138, level_at=108, level_mask=0x7F, name_at=127, patches=297, bank=3)
+G5_MODELS = (0x55, 0x56, 0x5B)    # the G5 updater's model IDs (loader/zoom_usb.MODELS)
+SPECS = {"g3": G3, "g5": G5}
+
+
+def spec_of(model):
+    return G5 if model in G5_MODELS else G3
+
+
+DUMP_SIZE = G3.size               # the G3's, for older callers
+SLOTS = G3.slots
+MAX_SLOTS = max(s.slots for s in SPECS.values())
 
 
 def unpack7(data):
@@ -52,21 +80,24 @@ class Patch:
     level: int = 100
     name: str = ""
     raw: bytes = b""                  # the unpacked dump, for the bytes we do not know yet
+    spec: Spec = G3
 
     @classmethod
     def from_dump(cls, msg):
-        """Patch from the pedal's answer F0 52 00 <model> 28 <packed> F7."""
+        """Patch from the pedal's answer F0 52 00 <model> 28 <packed> F7 (the model gives the layout)."""
+        sp = spec_of(msg[3])
         data = unpack7(msg[5:-1])
-        if len(data) < DUMP_SIZE:
+        if len(data) < sp.size:
             raise ValueError(f"patch dump too short ({len(data)} bytes)")
+        data = data[:sp.size]
         slots = []
-        for k in range(SLOTS):
+        for k in range(sp.slots):
             blk = data[12 * k:12 * k + 12]
             b = int.from_bytes(blk, "little")
-            knobs = [(b >> 9) & 0x1FFF, (b >> 22) & 0x1FFF, (b >> 35) & 0x1FFF, *blk[6:11]]
+            knobs = [(b >> 9) & 0x1FFF, (b >> 22) & 0x1FFF, (b >> 35) & 0x1FFF, *blk[6:3 + sp.knobs]]
             slots.append(Slot(bool(b & 1), (b >> 1) & 0xFF, knobs))
-        name = data[80:90].decode("ascii", "replace").rstrip()
-        return cls(slots, data[72], name, bytes(data))
+        name = data[sp.name_at:sp.name_at + NAME_LEN].decode("ascii", "replace").rstrip(" \x00")   # never-used G5 patches: zeros
+        return cls(slots, data[sp.level_at] & sp.level_mask, name, bytes(data), sp)
 
     def to_bytes(self):
         """The unpacked dump with this patch's slots, level and name (unknown bytes kept)."""
@@ -79,16 +110,20 @@ class Patch:
             for j, shift in enumerate((9, 22, 35)):
                 b |= (s.knobs[j] & 0x1FFF) << shift
             blk = bytearray(b.to_bytes(12, "little"))
-            blk[6:11] = bytes(v & 0xFF for v in s.knobs[3:8])
+            blk[6:3 + self.spec.knobs] = bytes(v & 0xFF for v in s.knobs[3:self.spec.knobs])
             data[12 * k:12 * k + 12] = blk
-        data[72] = self.level & 0xFF
-        data[80:90] = self.name.encode("ascii", "replace")[:NAME_LEN].ljust(NAME_LEN)
+        sp = self.spec
+        data[sp.level_at] = (data[sp.level_at] & ~sp.level_mask & 0xFF) | (self.level & sp.level_mask)
+        data[sp.name_at:sp.name_at + NAME_LEN] = self.name.encode("ascii", "replace")[:NAME_LEN].ljust(NAME_LEN)
         return bytes(data)
 
     def same_content(self, other):
         """Same slots, level and name. Bytes 73..79 are left out: the pedal rewrites some of them
         when a patch is stored (78-79 stay with the patch number, seen on a G3 on 05/12/2026)."""
         a, b = self.to_bytes(), other.to_bytes()
+        if self.spec is G5:               # bytes 109..126 not known yet: compared whole, but for slot 9's
+            on = 12 * 8                   # on/off: a never-used patch has it on in memory, off once loaded
+            return a[:on] + bytes([a[on] | 1]) + a[on + 1:] == b[:on] + bytes([b[on] | 1]) + b[on + 1:]
         return a[:73] == b[:73] and a[80:90] == b[80:90]
 
     def to_message(self, model):
@@ -100,9 +135,27 @@ class Patch:
 MEMORY_REQ, MEMORY_DATA = 0x09, 0x08
 
 
+def memory_address(model, n):
+    """The 3 bytes that name patch n in 08/09: bank (2x7 bits, high first) and position. G3: 00 00 n;
+    G5: bank n // 3, position n % 3 (1.20 0xC00137B8)."""
+    bank, pos = divmod(n, spec_of(model).bank)
+    return bank >> 7 & 0x7F, bank & 0x7F, pos & 0x7F
+
+
+def memory_number(model, a, b, c):
+    return ((a << 7) | b) * spec_of(model).bank + c
+
+
 def memory_request(model, n):
     """Asks for patch n as stored in memory (does not change the patch on the pedal)."""
-    return zoom(model, MEMORY_REQ, 0x00, 0x00, n & 0x7F)
+    return zoom(model, MEMORY_REQ, *memory_address(model, n))
+
+
+def select(model, n):
+    """The short messages that select patch n: Bank Select MSB/LSB and Program Change.
+    G3: bank 0, program n. G5: bank n // 3, program n % 3 (1.20 0xC00139E4)."""
+    bank, prog = divmod(n, spec_of(model).bank)
+    return [(0xB0, 0x00, bank >> 7 & 0x7F), (0xB0, 0x20, bank & 0x7F), (0xC0, prog & 0x7F)]
 
 
 def memory_write(model, n, p):
@@ -111,13 +164,13 @@ def memory_write(model, n, p):
     import zlib
     data = p.to_bytes()
     check = zlib.crc32(data) ^ 0xFFFFFFFF
-    return (bytes([0xF0, 0x52, 0x00, model, MEMORY_DATA, 0x00, 0x00, n & 0x7F, len(data) & 0x7F, len(data) >> 7])
+    return (bytes([0xF0, 0x52, 0x00, model, MEMORY_DATA, *memory_address(model, n), len(data) & 0x7F, len(data) >> 7])
             + pack7(data) + bytes((check >> (7 * i)) & 0x7F for i in range(5)) + bytes([0xF7]))
 
 
 def parse_memory(msg, model):
-    """(n, Patch) from F0 52 00 <model> 08 00 00 <n> 5B 00 <packed 91 bytes> <~crc32, 5x7 bits> F7,
-    or None if it is not one or the checksum is wrong (format checked on a G3, 05/12/2026)."""
+    """(n, Patch) from F0 52 00 <model> 08 <address, 3 bytes> <size, 2x7 bits> <packed data> <~crc32,
+    5x7 bits> F7, or None if it is not one or the checksum is wrong (format checked on a G3, 05/12/2026)."""
     import zlib
     if len(msg) < 20 or msg[:4] != bytes([0xF0, 0x52, 0x00, model]) or msg[4] != MEMORY_DATA:
         return None
@@ -126,10 +179,10 @@ def parse_memory(msg, model):
     data = unpack7(msg[10:10 + npacked])[:size]
     tail = msg[10 + npacked:-1]
     check = sum(b << (7 * i) for i, b in enumerate(tail))
-    if len(data) < DUMP_SIZE or check != zlib.crc32(data) ^ 0xFFFFFFFF:
+    if len(data) < spec_of(model).size or check != zlib.crc32(data) ^ 0xFFFFFFFF:
         return None
     dump = bytes([0xF0, 0x52, 0x00, model, DUMP_CMD]) + pack7(data) + bytes([0xF7])
-    return msg[7], Patch.from_dump(dump)
+    return memory_number(model, *msg[5:8]), Patch.from_dump(dump)
 
 
 def read_syx(data, model):
@@ -185,6 +238,7 @@ def param(model, slot, p, value):
 
 
 def store(model, n):
+    """G3 only (checked); the G5's 32 is not known, the app writes its patch with 08 instead."""
     return zoom(model, 0x32, 0x01, 0x00, 0x00, n & 0x7F, 0x00, 0x00, 0x00, 0x00, 0x00)
 
 
