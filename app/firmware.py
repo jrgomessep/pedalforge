@@ -527,6 +527,9 @@ class CabRow(QFrame):
         self.undo.setEnabled(enabled)
 
 
+HOST_NAMES = ((9, "Bomber"), (2, "Z-Organ"), (11, "MonoSynth"))    # effects g5_image.py may replace
+
+
 class FirmwarePage(QWidget):
     def __init__(self, win):
         super().__init__()
@@ -557,6 +560,8 @@ class FirmwarePage(QWidget):
         except (ValueError, TypeError):
             self.nam = core.NamProject()
         self.nam_read = (None, None, None)   # (path, metadata, error) of the capture last read
+        self.nam_suggest = False             # a capture was just chosen: suggest its name for the art
+        self.built_hosts = None              # {effect ID: (kind, irs)} the last image replaces
         self.setAcceptDrops(True)
 
         page = QHBoxLayout(self)
@@ -701,10 +706,10 @@ class FirmwarePage(QWidget):
         self.btn_nam_pick.setObjectName("primary")
         self.btn_nam_pick.clicked.connect(self._nam_pick)
         self._title(v, t("Captura NAM", "NAM capture"),
-                    t("Uma captura A2 Lite como efeito, no lugar do Bomber, com gabinetes (IRs): até 7 na G3, 14 na G5. Arraste um "
-                      ".nam ou arquivos .wav para esta página.",
-                      "An A2 Lite capture as an effect, in place of the Bomber, with cabinets (IRs): up to 7 on the G3, 14 on the G5. Drop a "
-                      ".nam or .wav files on this page."), [self.btn_nam_pick], badge="Beta")
+                    t("Uma captura A2 Lite como efeito, com gabinetes (IRs): na G3 no lugar do Bomber, até 7 IRs; na G5 no "
+                      "lugar do efeito que você escolher, até 14 IRs. Arraste um .nam ou arquivos .wav para esta página.",
+                      "An A2 Lite capture as an effect, with cabinets (IRs): on the G3 in place of the Bomber, up to 7 IRs; on "
+                      "the G5 in place of the effect you choose, up to 14 IRs. Drop a .nam or .wav files on this page."), [self.btn_nam_pick], badge="Beta")
         cap, cv = frame("card", (16, 14, 16, 14), 6)
         cv.addWidget(label(t("Captura", "Capture"), "tiny"))
         self.nam_file = label("", "h3")
@@ -739,6 +744,8 @@ class FirmwarePage(QWidget):
         self.nam_opt_note = label("", "faint", wrap=True)
         ov.addWidget(self.nam_opt_note)
         v.addWidget(opt)
+        self.nam_g5_card = self._nam_g5_card()
+        v.addWidget(self.nam_g5_card)
         irs, iv = frame("card", (16, 14, 16, 14), 8)
         head = QHBoxLayout()
         head.setSpacing(10)
@@ -758,13 +765,133 @@ class FirmwarePage(QWidget):
         iv.addWidget(self.nam_ir_note)
         v.addWidget(irs)
         warn, wv = frame("warnBox", (16, 14, 16, 14), 6)
-        wv.addWidget(label(t("Esta imagem não tem o CabIR", "This image has no CabIR"), "h3"))
+        self.nam_warn_title = label(t("Esta imagem não tem o CabIR", "This image has no CabIR"), "h3")
+        wv.addWidget(self.nam_warn_title)
         self.nam_warn = label("", "warnText", wrap=True)
         wv.addWidget(self.nam_warn)
         v.addWidget(warn)
         v.addStretch(1)
         self._fill_nam()
         return scroll
+
+    def _nam_g5_card(self):
+        """G5: the effect the NAM replaces, the capture's name on its art, and CabIR in the same image."""
+        card, cv = frame("card", (16, 14, 16, 14), 8)
+        cv.addWidget(label(t("Na G5", "On the G5"), "h3"))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        self.nam_host = QComboBox()
+        self.cabir_host = QComboBox()
+        for box in (self.nam_host, self.cabir_host):
+            for eid, name in HOST_NAMES:
+                box.addItem(t(f"no lugar do {name}", f"in place of the {name}"), eid)
+            box.setFixedWidth(240)
+        self.nam_host.currentIndexChanged.connect(lambda i: self._nam_g5_set("host", self.nam_host.itemData(i)))
+        self.cabir_host.currentIndexChanged.connect(lambda i: self._nam_g5_set("cabir_host", self.cabir_host.itemData(i)))
+        grid.addWidget(label("NAM", "mono"), 0, 0)
+        grid.addWidget(self.nam_host, 0, 1)
+        grid.addWidget(label(t("Nome na capa", "Name on the art"), "mono"), 1, 0)
+        self.nam_label = QLineEdit()
+        self.nam_label.setMaxLength(core.LABEL_MAX)
+        self.nam_label.setFixedWidth(240)
+        self.nam_label.setValidator(QRegularExpressionValidator(QRegularExpression(r"[A-Za-z0-9 .+/'-]*"), self.nam_label))
+        self.nam_label.setPlaceholderText(t("ex.: JCM800 (vazio = só NAM)", "e.g. JCM800 (empty = NAM only)"))
+        self.nam_label.textEdited.connect(lambda text: self._nam_g5_set("label", text))
+        grid.addWidget(self.nam_label, 1, 1)
+        self.nam_with_cabir = QCheckBox(t("Incluir o CabIR", "Include CabIR"))
+        self.nam_with_cabir.toggled.connect(lambda on: self._nam_g5_set("with_cabir", on))
+        grid.addWidget(self.nam_with_cabir, 2, 0)
+        grid.addWidget(self.cabir_host, 2, 1)
+        grid.setColumnStretch(2, 1)
+        cv.addLayout(grid)
+        self.nam_g5_note = label("", "faint", wrap=True)
+        cv.addWidget(self.nam_g5_note)
+        return card
+
+    def _nam_g5_set(self, key, value):
+        if key == "label":
+            value = core.clean_label(value) if value.strip() else ""
+            if getattr(self.nam, key) == value:
+                return
+            setattr(self.nam, key, value)
+            self.win.cfg["nam"] = {k: v for k, v in self.nam.to_json().items() if k != "format"}
+            settings.save(self.win.cfg)
+            if self.mode == "nam":
+                self._changed()
+            self._fill_nam_g5()
+            self._update_all()
+            return
+        if value is None or getattr(self.nam, key) == value:
+            return
+        setattr(self.nam, key, value)
+        self._nam_save()
+
+    def _nam_g5_problem(self):
+        """Why this G5 NAM image cannot be built, or None."""
+        n = self.nam
+        if n.with_cabir:
+            if n.cabir_host == n.host:
+                return t("O NAM e o CabIR precisam ficar no lugar de efeitos diferentes.",
+                         "NAM and CabIR must take the place of different effects.")
+            if not self.project.irs:
+                return t("O CabIR junto com o NAM usa os IRs da página CabIR: adicione de 1 a {n} lá.",
+                         "CabIR beside the NAM uses the CabIR page's IRs: add 1 to {n} there.").format(n=core.CABIR_WITH_NAM)
+            if len(self.project.irs) > core.CABIR_WITH_NAM:
+                return t("Junto com o NAM cabem {n} IRs no CabIR (a página CabIR tem {k}).",
+                         "Beside the NAM, CabIR takes {n} IRs (the CabIR page has {k}).").format(
+                             n=core.CABIR_WITH_NAM, k=len(self.project.irs))
+        if self.fw is not None and n.label:
+            try:
+                if not core.nam_art_fits(self.fw, n.label, n.host):
+                    name = dict(HOST_NAMES)[n.host]
+                    return t("O nome \"{label}\" não cabe na capa no lugar do {name}: use um nome mais curto ou outro efeito.",
+                             "The name \"{label}\" does not fit the art in place of the {name}: use a shorter name or "
+                             "another effect.").format(label=n.label, name=name)
+            except (ValueError, OSError) as e:
+                return str(e)
+        return None
+
+    def _fill_nam_g5(self):
+        g5 = self.pedal.id == "g5"
+        self.nam_g5_card.setVisible(g5)
+        self.nam_warn_title.setText(t("Esta imagem tem o NAM e o CabIR", "This image has NAM and CabIR")
+                                    if g5 and self.nam.with_cabir else t("Esta imagem não tem o CabIR", "This image has no CabIR"))
+        if not g5:
+            return
+        n = self.nam
+        for box, value in ((self.nam_host, n.host), (self.cabir_host, n.cabir_host)):
+            box.blockSignals(True)
+            box.setCurrentIndex(max(0, box.findData(value)))
+            box.setEnabled(not self.flashing)
+            box.blockSignals(False)
+        self.cabir_host.setEnabled(n.with_cabir and not self.flashing)
+        self.nam_with_cabir.blockSignals(True)
+        self.nam_with_cabir.setChecked(n.with_cabir)
+        self.nam_with_cabir.setEnabled(not self.flashing)
+        self.nam_with_cabir.blockSignals(False)
+        if self.nam_label.text() != n.label and not self.nam_label.hasFocus():
+            self.nam_label.setText(n.label)
+        self.nam_label.setEnabled(not self.flashing)
+        note = []
+        if n.with_cabir:
+            note.append(t("O CabIR usa os IRs da página CabIR (até {n}: os dois dividem a memória livre). Num patch com o "
+                          "NAM ligado, o CabIR fica sem efeito e mostra \"NAM ON\" (os dois juntos estalam): use os IRs "
+                          "do próprio NAM.", "CabIR uses the CabIR page's IRs (up to {n}: both share the free memory). "
+                          "In a patch with the NAM on, CabIR passes the dry signal and shows \"NAM ON\" (both together "
+                          "crackle): use the NAM's own IRs.").format(n=core.CABIR_WITH_NAM))
+            if 9 not in (n.host, n.cabir_host):
+                note.append(t("O Bomber vira \"Vazio\" (sem efeito): o código de áudio do CabIR fica no espaço dele.",
+                              "The Bomber becomes \"Vazio\" (no effect): CabIR's audio code lives in its space."))
+        else:
+            note.append(t("Sem o CabIR, a imagem só tem o NAM. Nome na capa: até {n} caracteres (A–Z, 0–9).",
+                          "Without CabIR the image has only the NAM. Name on the art: up to {n} characters (A-Z, 0-9).")
+                        .format(n=core.LABEL_MAX))
+        err = self._nam_g5_problem()
+        if err:
+            note.append("✗ " + err)
+        self.nam_g5_note.setText("\n".join(note))
+        restyle(self.nam_g5_note, "error" if err else "faint")
 
     def _nam_check(self):
         """Reads the capture when it changed: (metadata, error)."""
@@ -784,6 +911,12 @@ class FirmwarePage(QWidget):
 
     def _fill_nam(self):
         meta, err = self._nam_check()
+        if self.nam_suggest and self.nam.capture and meta and not err:
+            self.nam_suggest = False
+            self.nam.label = core.suggested_label(self.nam.capture, meta)   # the user may change or clear it
+            self.win.cfg["nam"] = {k: v for k, v in self.nam.to_json().items() if k != "format"}
+            settings.save(self.win.cfg)
+        self._fill_nam_g5()
         if not self.nam.capture:
             self.nam_file.setText(t("Nenhuma captura", "No capture"))
             self.nam_gear.setText(t("Escolha um arquivo .nam (A2 Lite).", "Choose a .nam file (A2 Lite)."))
@@ -816,10 +949,10 @@ class FirmwarePage(QWidget):
               "Measured on a G3: past that the sound crackles. The pedal and the editor's DSP meter refuse what goes "
               "past."))
         self.nam_warn.setText(
-            t("O NAM entra no lugar do Bomber; os outros efeitos continuam como são (na G5 os pesos da rede cabem no "
-              "espaço livre). Para voltar, grave o CabIR ou o firmware original.",
-              "NAM takes the Bomber's place; the other effects stay as they are (on the G5 the network's weights fit "
-              "the free space). To go back, flash CabIR or the original firmware.") if g5 else
+            t("O NAM entra no lugar do efeito escolhido em \"Na G5\" (e o CabIR, se incluído, no de outro); os outros "
+              "efeitos continuam como são. Para voltar, grave o CabIR ou o firmware original.",
+              "NAM takes the place of the effect chosen in \"On the G5\" (and CabIR, if included, another one's); the "
+              "other effects stay as they are. To go back, flash CabIR or the original firmware.") if g5 else
             t("O NAM entra no lugar do Bomber, e o Z-Organ e o M-Filter viram \"Vazio\" e \"Vazio2\" (os pesos da rede "
               "ficam no espaço deles). Para voltar, grave o CabIR ou o firmware original.",
               "NAM takes the Bomber's place, and Z-Organ and M-Filter become \"Vazio\" and \"Vazio2\" (the network's "
@@ -900,6 +1033,7 @@ class FirmwarePage(QWidget):
 
     def _nam_set_capture(self, path):
         self.nam.capture = str(path)
+        self.nam_suggest = True
         self.nam_read = (None, None, None)
         self._nam_save()
 
@@ -1402,7 +1536,11 @@ class FirmwarePage(QWidget):
             option = self.nam.option if self.nam.option in core.nam_options(self.pedal.id) else "full"
             opt = t("Completa", "Full") if option == "full" else t("Econômica", "Economy")
             return t("Vai na imagem: NAM {opt} (custo {cost:.0f})", "Goes in the image: NAM {opt} (cost {cost:.0f})").format(
-                opt=opt, cost=core.nam_cost(option)) + (t(" com {n} IR(s)", " with {n} IR(s)").format(n=n) if n else "")
+                opt=opt, cost=core.nam_cost(option)) + (t(" com {n} IR(s)", " with {n} IR(s)").format(n=n) if n else "") + (
+                t(", no lugar do {name}", ", in place of the {name}").format(name=dict(HOST_NAMES)[self.nam.host])
+                + (t(" + CabIR com {k} IR(s) no lugar do {name}", " + CabIR with {k} IR(s) in place of the {name}").format(
+                    k=len(self.project.irs), name=dict(HOST_NAMES)[self.nam.cabir_host]) if self.nam.with_cabir else "")
+                if self.pedal.id == "g5" else "")
         parts = []
         if self.project.irs:
             parts.append(t(f"CabIR com {len(self.project.irs)} IR(s)", f"CabIR with {len(self.project.irs)} IR(s)"))
@@ -1437,6 +1575,8 @@ class FirmwarePage(QWidget):
                 return t("A captura não foi encontrada.", "The capture was not found.")
             _, err = self._nam_check()
             if err:
+                return err
+            if self.pedal.id == "g5" and (err := self._nam_g5_problem()):
                 return err
             missing = [Path(p).name for p in self.nam.irs if not Path(p).exists()]
             return t("IRs não encontrados: ", "IRs not found: ") + ", ".join(missing) if missing else None
@@ -1818,11 +1958,21 @@ class FirmwarePage(QWidget):
                 nam.option = "full"
             kind = f"nam_{nam.option}"
             irs = [" ".join(x for x in n if x) for n in nam.names]
+            g5 = self.pedal.id == "g5"
+            hosts = {nam.host if g5 else 9: (kind, irs)}
+            cabir_irs = list(project.irs) if g5 and nam.with_cabir else None
+            if cabir_irs:
+                hosts[nam.cabir_host] = ("cabir", [" ".join(x for x in ir.lines if x) for ir in cabir_irs])
+                if 9 not in hosts:
+                    hosts[9] = ("vazio", None)
+            elif not g5 or nam.host != 9:
+                nam.with_cabir = False
             task.fn = lambda: core.generate_nam(fw, nam, out, pool=fitpool.get(), cache_dir=fitpool.CACHE_DIR,
-                                                log=task.message.emit)[0]
+                                                log=task.message.emit, cabir_irs=cabir_irs)[0]
         else:
             kind = "cabir" if project.irs else None
             irs = [" ".join(x for x in ir.lines if x) for ir in project.irs]
+            hosts = {9: (kind, irs)} if kind else None
             task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit)
         task.message.connect(self.log_write)
 
@@ -1830,6 +1980,7 @@ class FirmwarePage(QWidget):
             self._building = False
             self.built_kind = kind
             self.built_irs = irs
+            self.built_hosts = hosts
             self.last_bin = Path(path)
             self.dirty = False
             self.phase = "built"
@@ -2002,9 +2153,17 @@ class FirmwarePage(QWidget):
                      "nam_full": t("O NAM (Completa) fica no lugar do Bomber.", "NAM (Full) takes the Bomber's place."),
                      "nam_eco": t("O NAM (Econômica) fica no lugar do Bomber.", "NAM (Economy) takes the Bomber's place."),
                      }.get(kind, t("Os CABs trocados já valem.", "The swapped CABs already apply."))
-            slot9 = kind
-            if slot9:                                            # the editor's catalogue and DSP costs follow it
-                settings.set_slot9(self.win.cfg, pedal.id, slot9, [] if slot9 == "bomber" else list(self.built_irs))
+            if kind and kind.startswith("nam") and self.built_hosts and set(self.built_hosts) != {9}:
+                names = dict(HOST_NAMES)
+                after = " ".join(t("{what} fica no lugar do {name}.", "{what} takes the {name}'s place.").format(
+                    what="NAM" if k.startswith("nam") else ("CabIR" if k == "cabir" else t("\"Vazio\"", "\"Vazio\"")),
+                    name=names.get(eid, f"ID {eid}")) for eid, (k, _) in sorted(self.built_hosts.items()))
+            if self.flash_original:                              # the editor's catalogue and DSP costs follow it
+                settings.set_slot9(self.win.cfg, pedal.id, "bomber", [])
+            elif self.built_hosts:
+                settings.set_hosts(self.win.cfg, pedal.id, {k: (v[0], list(v[1]) if v[1] is not None else None)
+                                                             for k, v in self.built_hosts.items()})
+            if self.flash_original or self.built_hosts:
                 settings.save(self.win.cfg)
                 self.win.settings_page.refresh()
             self._update_all()

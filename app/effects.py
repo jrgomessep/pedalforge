@@ -162,17 +162,17 @@ def load(path=MAP, pedal="g3"):
     return out
 
 
-def with_cabir(effects, n_irs=10):
-    """The catalogue for a pedal flashed with PedalForge: ID 9 is CabIR (IR, HPF, LPF, Level)."""
+def with_cabir(effects, n_irs=10, eid=CABIR_ID):
+    """The catalogue for a pedal flashed with PedalForge: ID 9 (or eid) is CabIR (IR, HPF, LPF, Level)."""
     effects = dict(effects)
-    bomber = effects[CABIR_ID]
-    effects[CABIR_ID] = Effect(CABIR_ID, "CabIR", bomber.cost,
+    bomber = effects[eid]
+    effects[eid] = Effect(eid, "CabIR", bomber.cost,
                                [("IR", max(0, n_irs - 1), 0), ("HPF", 10, 0), ("LPF", 10, 10), ("Level", 150, 100)],
                                "cab", custom=True)
     return effects
 
 
-def with_nam(effects, option="full", n_irs=NAM_IRS, emptied=True):
+def with_nam(effects, option="full", n_irs=NAM_IRS, emptied=True, eid=CABIR_ID):
     """The catalogue for a pedal flashed with a NAM image: ID 9 is NAM + IR with the option's
     declared cost, and (on the G3, emptied) Z-Organ/M-Filter play the dry signal. The G5's NAM
     always has the 6 knobs (IR 0 = no cabinet). The pedal does not check the DSP sum of
@@ -181,7 +181,7 @@ def with_nam(effects, option="full", n_irs=NAM_IRS, emptied=True):
     knobs = [("Input", 100, 50), ("Mix", 100, 100), ("Level", 150, 100)]
     if n_irs or not emptied:
         knobs += [("IR", n_irs, min(1, n_irs)), ("HPF", 10, 0), ("LPF", 10, 10)]
-    effects[CABIR_ID] = Effect(CABIR_ID, "NAM", NAM_COST[option], knobs, "amp", custom=True)
+    effects[eid] = Effect(eid, "NAM", NAM_COST[option], knobs, "amp", custom=True)
     for i, name in (EMPTIED.items() if emptied else ()):
         effects[i] = Effect(i, name, effects[i].cost, [], effects[i].cat, custom=True)
     return effects
@@ -196,6 +196,25 @@ def catalogue_for(base, slot9, irs=None, unknown_irs=10, g5=False):
     if slot9 in ("nam_full", "nam_eco"):
         return with_nam(base, slot9[4:], (unknown_irs if g5 else NAM_IRS) if irs is None else len(irs), emptied=not g5)
     return with_cabir(base, unknown_irs if not irs else len(irs))
+
+
+G5_HOSTS = {9: "Bomber", 2: "Z-Organ", 11: "MonoSynth"}   # what g5/g5_image.py may replace
+
+
+def catalogue_for_hosts(base, hosts, unknown_irs=10, g5=False):
+    """The catalogue with the effects PedalForge replaced (settings.hosts): {ID: (kind, irs)}."""
+    out = dict(base)
+    for eid, (kind, irs) in hosts.items():
+        if eid not in out:
+            continue
+        if kind in ("nam_full", "nam_eco"):
+            out = with_nam(out, kind[4:], (unknown_irs if g5 else NAM_IRS) if irs is None else len(irs),
+                           emptied=not g5, eid=eid)
+        elif kind == "cabir":
+            out = with_cabir(out, unknown_irs if not irs else len(irs), eid=eid)
+        elif kind == "vazio":
+            out[eid] = Effect(eid, t("Vazio", "Empty"), out[eid].cost, [], out[eid].cat, custom=True)
+    return out
 
 
 def ir_shown(slot9, irs, value):

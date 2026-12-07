@@ -603,6 +603,12 @@ class NamProject:
     option: str = "full"                                        # "full" | "eco" (build_nam.OPTIONS)
     irs: list = field(default_factory=list)                     # [path of a .wav]
     names: list = field(default_factory=list)                   # [[3 display lines]], one per IR
+    # G5 only: the effect the NAM replaces, the capture's name on its art, and CabIR (the CabIR page's
+    # IRs, up to CABIR_WITH_NAM) in another effect of the same image
+    host: int = 9
+    label: str = ""
+    with_cabir: bool = False
+    cabir_host: int = 2
 
     def __post_init__(self):
         self.sync_names()
@@ -616,14 +622,19 @@ class NamProject:
 
     def to_json(self):
         return dict(format=NAM_FORMAT, capture=self.capture, option=self.option, irs=list(self.irs),
-                    names=[list(n) for n in self.names])
+                    names=[list(n) for n in self.names], host=self.host, label=self.label,
+                    with_cabir=self.with_cabir, cabir_host=self.cabir_host)
 
     @classmethod
     def from_json(cls, d):
         if d.get("format") != NAM_FORMAT:
             raise ValueError(t("arquivo de projeto desconhecido"))
+        hosts = (9, 2, 11)
+        host = d.get("host", 9) if d.get("host", 9) in hosts else 9
+        cabir_host = d.get("cabir_host", 2) if d.get("cabir_host", 2) in hosts else 2
         return cls(capture=d.get("capture", ""), option=d.get("option", "full"), irs=list(d.get("irs", [])),
-                   names=list(d.get("names", [])))
+                   names=list(d.get("names", [])), host=host, label=clean_label(d.get("label", "")),
+                   with_cabir=bool(d.get("with_cabir", False)), cabir_host=cabir_host)
 
     def save(self, path):
         Path(path).write_text(json.dumps(self.to_json(), indent=1, ensure_ascii=False), encoding="utf-8")
@@ -631,6 +642,33 @@ class NamProject:
     @classmethod
     def load(cls, path):
         return cls.from_json(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+CABIR_WITH_NAM = 4                     # CabIR's IRs beside the NAM on the G5 (g5/cabir_model_g5_dual.json)
+LABEL_MAX = 11                         # characters of the capture's name on the NAM's art (g3/cabir/make_art.py)
+LABEL_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -.+/'")
+
+
+def clean_label(text):
+    """The capture's name as the art can show it: upper case, only LABEL_CHARS, up to LABEL_MAX."""
+    text = "".join(c for c in str(text or "").upper() if c in LABEL_CHARS)
+    return " ".join(text.split())[:LABEL_MAX].strip(" -.+/")
+
+
+def suggested_label(path, meta=None):
+    """A name for the NAM's art from the capture: its gear model, else the file name."""
+    meta = meta or {}
+    return clean_label(meta.get("gear_model") or meta.get("name") or Path(path).stem)
+
+
+def nam_art_fits(fw, label, host):
+    """Whether the NAM's art with this name fits in place of the host's art (Bomber has the least room)."""
+    _nam_g5()                                                    # puts g5/ on the path
+    import g5_image                                              # noqa: E402  (also puts g3/cabir/)
+    from make_art import custom_art                              # noqa: E402
+    art = custom_art(fw.mem, "NAM", ("IN", "MIX", "LVL"), fw.pedal.zorgan_art, label or None)[0]
+    addr = struct.unpack_from("<I", fw.mem.raw(g5_image.HOSTS[host][2], 24), 20)[0]
+    return len(art) <= g5_image.art_room(fw.mem, addr)
 
 
 def nam_cost(option):
@@ -692,9 +730,11 @@ def nam_space(n_irs):
     return dict(total=len(tpl["section"]) // 2, limit=bn.SEC_SIZE)
 
 
-def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print):
+def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_irs=None):
     """Generates <output>/bin_resource_mod.bin with the NAM capture in place of the Bomber (G3 2.10),
-    from the shipped template: no compiler. Returns (path of the .bin, info)."""
+    from the shipped template: no compiler. On the G5 the NAM goes in nam.host and, with
+    nam.with_cabir, CabIR (cabir_irs: [IR], up to CABIR_WITH_NAM) in nam.cabir_host.
+    Returns (path of the .bin, info)."""
     import build_nam as bn
     if fw.pedal.id not in ("g3", "g5"):
         raise ValueError(t("o NAM ainda não existe na {pedal}", pedal=fw.pedal.name))
@@ -723,9 +763,24 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print):
         log(t("secao nova: {n} de {size} B ({free} B livres)", n=len(sec), size=g5.SEC_MAX, free=g5.SEC_MAX - len(sec)))
         tmp = Path(tempfile.mkdtemp(prefix="pedalforge_nam_"))
         (tmp / "section.bin").write_bytes(sec)
+        label = clean_label(nam.label)
         (tmp / "nam.json").write_text(json.dumps(dict(section="section.bin", sym=sym, n_irs=len(irs), cost=cost,
-                                                       name="NAM")), encoding="utf-8")
-        _run_builder(fw, output, ["--nam-built", str(tmp / "nam.json")], log)
+                                                       name="NAM", label=label or None)), encoding="utf-8")
+        args = ["--nam-built", str(tmp / "nam.json"), "--nam-host", str(nam.host)]
+        if nam.with_cabir:
+            cab = list(cabir_irs or [])
+            if not cab:
+                raise ValueError(t("o CabIR junto com o NAM precisa de IRs (página CabIR)"))
+            if len(cab) > CABIR_WITH_NAM:
+                raise ValueError(t("no maximo {n} IRs no CabIR junto com o NAM", n=CABIR_WITH_NAM))
+            if nam.cabir_host == nam.host:
+                raise ValueError(t("o NAM e o CabIR precisam ficar no lugar de efeitos diferentes"))
+            for k, ir in enumerate(cab):
+                ir.validate()
+                log(t("CabIR IR {k}: {filename}", k=k, filename=ir.file_name()))
+            Project(irs=cab).save(tmp / "cabir_irs.json")
+            args += ["--cabir", str(tmp / "cabir_irs.json"), "--cabir-host", str(nam.cabir_host)]
+        _run_builder(fw, output, args, log)
         nam.save(output / "nam_project.json")
         return output / "bin_resource_mod.bin", dict(info, cost=cost, option=nam.option,
                                                      irs=[i["name"] for i in irs], meta=meta)

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "g5"), str(ROOT / "g3"), str(ROOT / "g3" / "cabir"), str(ROOT / "loader")]
+sys.path[:0] = [str(ROOT / "g5"), str(ROOT / "g3"), str(ROOT / "g3" / "cabir"), str(ROOT / "g3" / "nam"), str(ROOT / "loader")]
 from g3_map_effects import Mem  # noqa: E402
 
 UPDATER = Path("D:/Projetos/Zoom/Updaters originais/G5_v1.20_Win_E/SYSTEM version 1.10 or later/"
@@ -68,3 +68,47 @@ class G5MultiHostTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class G5HostsAppTest(unittest.TestCase):
+    def test_settings_and_catalogue(self):
+        sys.path.insert(0, str(ROOT))
+        from app import effects, settings
+        cfg = dict(settings.DEFAULTS)
+        self.assertEqual(settings.hosts(cfg, "g5"), {9: ("cabir", None)})
+        settings.set_hosts(cfg, "g5", {9: ("nam_full", ["NO CAB", "A"]), 2: ("cabir", ["X", "Y"])})
+        cfg = json.loads(json.dumps(cfg))                        # as saved to disk
+        self.assertEqual(settings.hosts(cfg, "g5"), {9: ("nam_full", ["NO CAB", "A"]), 2: ("cabir", ["X", "Y"])})
+        cat = effects.catalogue_for_hosts(effects.load(pedal="g5"), settings.hosts(cfg, "g5"), 14, g5=True)
+        self.assertEqual((cat[9].name, cat[2].name, cat[11].name), ("NAM", "CabIR", "MonoSynth"))
+        self.assertEqual(cat[2].params[0], ("IR", 1, 0))
+        settings.set_hosts(cfg, "g5", {11: ("nam_full", []), 2: ("cabir", ["X"]), 9: ("vazio", None)})
+        cat = effects.catalogue_for_hosts(effects.load(pedal="g5"), settings.hosts(cfg, "g5"), 14, g5=True)
+        self.assertEqual((cat[9].params, cat[11].name), ([], "NAM"))
+        settings.set_slot9(cfg, "g5", "bomber", [])              # by hand in Configurações: forgets the hosts
+        self.assertEqual(settings.hosts(cfg, "g5"), {})
+        self.assertEqual(settings.hosts(cfg, "g3"), {9: ("cabir", None)})
+
+    def test_nam_project_and_label(self):
+        import core
+        n = core.NamProject(capture="a.nam", host=11, label="JCM800", with_cabir=True, cabir_host=9)
+        m = core.NamProject.from_json(n.to_json())
+        self.assertEqual((m.host, m.label, m.with_cabir, m.cabir_host), (11, "JCM800", True, 9))
+        self.assertEqual(core.NamProject.from_json(dict(format=core.NAM_FORMAT, host=5)).host, 9)
+        self.assertEqual(core.clean_label("jcm 800 ação!!"), "JCM 800 AO")
+        self.assertEqual(core.suggested_label("x/90sDualRec-FullRig.nam"), "90SDUALREC")
+
+    @unittest.skipUnless(UPDATER.exists() and CAPTURE.exists() and PROJECT.exists(), "Zoom files not on this machine")
+    def test_generate_nam_with_cabir(self):
+        import core
+        fw = core.Firmware(UPDATER)
+        self.assertTrue(core.nam_art_fits(fw, "JCM800", 9))
+        self.assertFalse(core.nam_art_fits(fw, "DUALREC 808", 9))
+        irs = core.Project.load(PROJECT).irs[:4]
+        out = Path(tempfile.mkdtemp(prefix="g5_generate_"))
+        nam = core.NamProject(capture=str(CAPTURE), host=11, label="JCM800", with_cabir=True, cabir_host=2)
+        path, _ = core.generate_nam(fw, nam, out, log=lambda *_: None, cabir_irs=irs)
+        mem = Mem.from_ais(Path(path).read_bytes())
+        self.assertEqual([name_of(mem, i) for i in (2, 9, 11)], ["CabIR", "Vazio", "NAM"])
+        with self.assertRaises(ValueError):
+            core.generate_nam(fw, nam, out, log=lambda *_: None, cabir_irs=core.Project.load(PROJECT).irs)
