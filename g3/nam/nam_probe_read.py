@@ -28,7 +28,10 @@ PAGES = {1: "L2CFG", 2: "L1DCFG", 3: "L1PCFG", 4: "memória de trabalho: início
          5: "memória de trabalho: tamanho", 6: "MAR da memória (bit 0 = cache)",
          7: "sizeof(NamState)", 8: "pior chamada desde a carga (ciclos/amostra)",
          9: "chamadas > 3/4 do orçamento (de 2048)", 10: "passos por 8 amostras",
-         11: "gabinete (NAM + IR), ciclos/amostra"}
+         11: "gabinete (NAM + IR), ciclos/amostra",
+         12: "SYSCFG REVID", 13: "DEVIDR0 (JTAG ID: peça e revisão)", 14: "DIEIDR0", 15: "DIEIDR1",
+         16: "DIEIDR2", 17: "DIEIDR3", 18: "BOOTCFG", 19: "PLLC0 PLLCTL", 20: "PLLC0 PLLM",
+         21: "PLLC0 POSTDIV", 22: "PLLC0 PLLDIV1"}
 
 
 def ask_dump(port, model, tries=5):
@@ -135,6 +138,14 @@ def main():
               f"({100 * max(w for _, _, w in samples) / p:.1f}%), orçamento {p}")
     if pages:
         print("páginas:", {k: hex(v) for k, v in sorted(pages.items())})
+    if 13 in pages:                              # JTAG ID: variant[31:28] part[27:12] manufacturer[11:1]
+        v = pages[13]
+        print(f"chip: JTAG ID {v:#010x} = peça {(v >> 12) & 0xFFFF:#06x}, revisão {v >> 28}, "
+              f"fabricante {(v >> 1) & 0x7FF:#05x} (0x017 = Texas Instruments)")
+    if all(k in pages for k in (20, 21, 22)):    # PLLC0: DSP = 24 MHz * (PLLM+1) / (POSTDIV+1) / (PLLDIV1+1)
+        m, post, d1 = pages[20] & 0x1F, pages[21] & 0x1F, pages[22] & 0x1F
+        print(f"PLL: PLLM {m}, POSTDIV {post}, PLLDIV1 {d1} -> DSP = 24 * {m + 1} / {post + 1} / {d1 + 1}"
+              f" = {24 * (m + 1) / (post + 1) / (d1 + 1):.0f} MHz (cristal de 24 MHz)")
 
 
 if __name__ == "__main__":

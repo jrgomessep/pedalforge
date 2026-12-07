@@ -47,6 +47,7 @@
  *   9 calls of the last timing window above 3/4 of the budget (of PROBE_N)
  *  10 NAM_RATE_STEPS (8 = full rate)
  *  11 the cabinet's share of the average (NAM_CAB_N), cycles per sample
+ *  12..22 chip ID and PLL registers (probe_regs below)
  * nam_probe_read.py shows both.
  *
  * NAM_RATE_STEPS (build_nam.py --steps N, N < 8): Eco. The network runs N times
@@ -377,6 +378,15 @@ static inline void nam_run(void)
 
 #ifdef NAM_PROBE
 #define PROBE_N 2048u                        /* calls per window: 16,384 samples, ~0.37 s */
+/* pages 12..22: chip and clock registers of the OMAP-L137 / C6745 / C6747 family (read only):
+ * SYSCFG REVID, DEVIDR0 (JTAG ID: part number and silicon revision), DIEIDR0..3 (die ID),
+ * BOOTCFG; PLLC0 PLLCTL, PLLM, POSTDIV, PLLDIV1 (DSP clock = OSCIN * (PLLM+1) / (POSTDIV+1)
+ * / (PLLDIV1+1), with the low bits of each divider) */
+static const unsigned int probe_regs[] = {
+    0x01C14000u, 0x01C14018u, 0x01C14008u, 0x01C1400Cu, 0x01C14010u, 0x01C14014u, 0x01C14020u,
+    0x01C11100u, 0x01C11110u, 0x01C11128u, 0x01C11118u
+};
+#define PROBE_PAGES (11u + sizeof(probe_regs) / sizeof(probe_regs[0]))
 #define EDIT(k, f) (*(volatile int *)(FW_EDIT + 44u * (k) + 4u * (f)))
 
 void nam_p24(void)
@@ -409,7 +419,7 @@ void nam_p24(void)
     if ((EDIT(k, 1) & 0xFF) != 9)            /* its own slot in the patch (effect ID 9) */
         for (k = 0; k < 6u && (EDIT(k, 1) & 0xFF) != 9; ++k)
             ;
-    st->page = st->page >= 21u ? 0u : st->page + 1u;
+    st->page = st->page >= 2u * PROBE_PAGES - 1u ? 0u : st->page + 1u;
     if (st->page & 1u) {                     /* odd windows: page 1..10 */
         unsigned int pg = (st->page >> 1) + 1u, v;
         v = pg == 1u ? *(volatile unsigned int *)0x01840000u
@@ -422,6 +432,7 @@ void nam_p24(void)
           : pg == 8u ? st->max_all >> 3
           : pg == 9u ? st->last_spikes
           : pg == 11u ? st->cab_avg
+          : pg >= 12u && pg <= PROBE_PAGES ? *(volatile unsigned int *)probe_regs[pg - 12u]
 #ifdef NAM_RATE_STEPS
           : NAM_RATE_STEPS;
 #else
