@@ -595,8 +595,8 @@ class SettingsPage(QWidget):
         self.filling = True
         c = self.cfg
         pedal = self._slot9_pedal()
-        for i in range(self.slot9.count()):           # the G5 has no NAM image
-            self.slot9.model().item(i).setEnabled(pedal != "g5" or self.slot9.itemData(i) in ("cabir", "bomber"))
+        for i in range(self.slot9.count()):           # the G5's NAM is full rate only
+            self.slot9.model().item(i).setEnabled(pedal != "g5" or self.slot9.itemData(i) != "nam_eco")
         self.slot9_title.setText(t(f"Efeito no lugar do Bomber (ID 9) · {pedal.upper()}", f"Effect in place of the Bomber (ID 9) · {pedal.upper()}"))
         self.slot9.setCurrentIndex(max(0, self.slot9.findData(settings.slot9(c, pedal)[0])))
         self.pedal.setText(pedal_name(c["pedal"]))

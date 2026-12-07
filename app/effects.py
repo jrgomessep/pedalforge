@@ -172,27 +172,29 @@ def with_cabir(effects, n_irs=10):
     return effects
 
 
-def with_nam(effects, option="full", n_irs=NAM_IRS):
+def with_nam(effects, option="full", n_irs=NAM_IRS, emptied=True):
     """The catalogue for a pedal flashed with a NAM image: ID 9 is NAM + IR with the option's
-    declared cost, and Z-Organ/M-Filter play the dry signal. The pedal does not check the DSP sum of
+    declared cost, and (on the G3, emptied) Z-Organ/M-Filter play the dry signal. The G5's NAM
+    always has the 6 knobs (IR 0 = no cabinet). The pedal does not check the DSP sum of
     a patch sent over MIDI, so the editor's DSP bar is what keeps the patch inside the room."""
     effects = dict(effects)
     knobs = [("Input", 100, 50), ("Mix", 100, 100), ("Level", 150, 100)]
-    if n_irs:
-        knobs += [("IR", n_irs, 1), ("HPF", 10, 0), ("LPF", 10, 10)]
+    if n_irs or not emptied:
+        knobs += [("IR", n_irs, min(1, n_irs)), ("HPF", 10, 0), ("LPF", 10, 10)]
     effects[CABIR_ID] = Effect(CABIR_ID, "NAM", NAM_COST[option], knobs, "amp", custom=True)
-    for i, name in EMPTIED.items():
+    for i, name in (EMPTIED.items() if emptied else ()):
         effects[i] = Effect(i, name, effects[i].cost, [], effects[i].cat, custom=True)
     return effects
 
 
-def catalogue_for(base, slot9, irs=None, unknown_irs=10):
+def catalogue_for(base, slot9, irs=None, unknown_irs=10, g5=False):
     """What ID 9 is on the pedal (Configurações): "cabir", "nam_full", "nam_eco" or "bomber".
-    irs: the display names of the IRs flashed with it, when known (sets the IR knob's range)."""
+    irs: the display names of the IRs flashed with it, when known (sets the IR knob's range).
+    g5: the G5's NAM keeps Z-Organ and M-Filter and takes up to 14 IRs."""
     if slot9 == "bomber":
         return base
     if slot9 in ("nam_full", "nam_eco"):
-        return with_nam(base, slot9[4:], NAM_IRS if irs is None else len(irs))
+        return with_nam(base, slot9[4:], (unknown_irs if g5 else NAM_IRS) if irs is None else len(irs), emptied=not g5)
     return with_cabir(base, unknown_irs if not irs else len(irs))
 
 

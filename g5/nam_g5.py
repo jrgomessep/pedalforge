@@ -39,12 +39,14 @@ from cabir_g5 import DEFS                    # noqa: E402  (G5 1.20 addresses)
 SEC_LO, SEC_HI = 0xC0190000, 0xC0198000      # free RAM window (g5/README.md)
 SEC_MAX = 30068                              # the image then ends at flash 0x136000 (g5_image.py)
 SLOTS = 9                                    # slots 1..9 (index 8 = the Z pedal's unit)
-CAB_MAX_IRS = bn.CAB_MAX_IRS
+CAB_MAX_IRS = 14                             # as CabIR on the G5 (the G3's NAM takes 7)
 TEMPLATE_FORMAT = "pedalforge-nam-g5-template-1"
 TEMPLATES = HERE / "nam_templates"
-# The G5's declared cost: no admission limit was found on the G5 (8 of the heaviest amps play
-# together), so the NAM keeps the G3's figures until it is measured on the G5.
-OPTIONS = bn.OPTIONS
+# Only the full rate: on the G5 the NAM plays clean with 7 of the heaviest amps in the other slots
+# (measured 07/12/2026), so the half-rate option has nothing to win. The declared cost stays the
+# G3's (182): no admission limit was found on the G5.
+OPTIONS = {"full": bn.OPTIONS["full"]}
+COST = round(bn.ADMISSION - bn.OPTIONS["full"]["room"], 2)
 
 
 def template_path(option):
@@ -60,7 +62,7 @@ def compile_template(cgt, repo, model, work, steps=8):
         bn.write_weights(work, weights)
     finally:
         bn.WEIGHT_AREAS = saved
-    bn.write_cab(work, [])
+    bn.write_cab(work, [], CAB_MAX_IRS)
     defines = [f"{k}=0x{v:08X}u" for k, v in DEFS.items()] + [f"NAM_SLOTS={SLOTS}u", f"NAM_CAB_N={CAB_MAX_IRS}"]
     defines += [f"NAM_RATE_STEPS={steps}"] if steps < 8 else []
     sources = [NAM_DIR / "nam_g3.c", work / "nam_weights_g3.c", work / "nam_cab_g3.c", NAM_DIR / "nam_ui_stubs.asm"]
@@ -109,8 +111,8 @@ def assemble(tpl, weights, irs):
     No compiler."""
     if tpl.get("format") != TEMPLATE_FORMAT:
         raise ValueError("not a G5 NAM template of this version")
-    if not 1 <= len(irs) <= tpl["cab_max"]:
-        raise ValueError(f"this template takes 1 to {tpl['cab_max']} IRs")
+    if len(irs) > tpl["cab_max"]:
+        raise ValueError(f"this template takes up to {tpl['cab_max']} IRs")
     sym = {k: int(v) for k, v in tpl["sym"].items()}
     sec = bytearray.fromhex(tpl["section"])
     bits = struct.unpack(f"<{len(weights)}I", struct.pack(f"<{len(weights)}f", *weights))
@@ -123,10 +125,16 @@ def assemble(tpl, weights, irs):
     put(sym["nam_wsum"], struct.pack("<I", total))
     put(sym["nam_w0"], struct.pack(f"<{len(bits)}I", *bits))
     put(sym["nam_cab_count"], struct.pack("<I", len(irs)))
-    for n, vals in bn.cab_tables(irs).items():
+    for n, vals in bn.cab_tables(irs, tpl["cab_max"]).items():
         put(sym[n], struct.pack(f"<{len(vals)}f", *vals))
-    put(sym["nam_cab_name"], bn.name_table(irs))
+    put(sym["nam_cab_name"], bn.name_table(irs, tpl["cab_max"]))
     return bytes(sec), sym, dict(weight_sum=f"{total:#010x}", ir_names=[bn.name_lines(i) for i in irs])
+
+
+def knobs(n_irs):
+    """(name, Z-Organ record, max, default) of the NAM's knobs: always the 6, so the code never reads
+    a knob the page lacks (with no IR the IR knob only has 0 = no cabinet; HPF/LPF still work)."""
+    return bn.KNOBS + (("IR", 0, n_irs, min(1, n_irs)), ("HPF", 3, 10, 0), ("LPF", 4, 10, 10))
 
 
 def main():

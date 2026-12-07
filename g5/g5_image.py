@@ -16,9 +16,11 @@ Two kinds of change, alone or together:
       the G3. --no-art keeps Bomber's picture.
 
   --nam capture.nam --nam-ir a.wav ...     NAM + IR in place of Bomber (ID 9): g5/nam_g5.py's
-      template (g3/nam/nam_g3.c built for the G5) with the capture's weights and up to 7 IRs
+      template (g3/nam/nam_g3.c built for the G5) with the capture's weights and up to 14 IRs
       fitted to biquads, all in the new section. Knobs Input, Mix, Level, IR, HPF, LPF; the
       IR knob shows the cabinet's name, as CabIR's.
+  --nam-built nam.json                      the same, from a section the app already assembled
+      (nam_g5.assemble): nam.json = {section: file next to it, sym, n_irs, cost, name}.
 
   --zero-section                            growth test without CabIR: the same new
       section, all zeros (loaded into free RAM nobody reads). Proves that an image bigger
@@ -125,8 +127,8 @@ def main():
     ap.add_argument("--name", default="CabIR")
     ap.add_argument("--no-art", action="store_true", help="CabIR keeps Bomber's picture")
     ap.add_argument("--nam", type=Path, help="A2 Lite capture (.nam): NAM + IR in place of Bomber")
-    ap.add_argument("--nam-ir", type=Path, action="append", default=[], help="IR (.wav) for the NAM, 1 to 7")
-    ap.add_argument("--nam-option", choices=("full", "eco"), default="full")
+    ap.add_argument("--nam-ir", type=Path, action="append", default=[], help="IR (.wav) for the NAM, up to 14")
+    ap.add_argument("--nam-built", type=Path, help="nam.json of a section assembled by nam_g5.assemble")
     ap.add_argument("--nam-name", default="NAM", help="effect name (1 to 7 characters)")
     ap.add_argument("--nam-cost", type=float, help="declared DSP cost (default: the option's, as on the G3)")
     ap.add_argument("--zero-section", action="store_true",
@@ -134,12 +136,12 @@ def main():
     ap.add_argument("--flash-end", type=lambda s: int(s, 0), default=FLASH_END,
                     help=f"the image is padded to end here (default {FLASH_END:#x})")
     a = ap.parse_args()
-    if not (a.cab or a.label or a.cabir or a.nam or a.zero_section):
+    if not (a.cab or a.label or a.cabir or a.nam or a.nam_built or a.zero_section):
         ap.error("nothing to do: use --cab, --label, --cabir, --nam and/or --zero-section")
-    if sum(map(bool, (a.cabir, a.nam, a.zero_section))) > 1:
-        ap.error("--cabir, --nam and --zero-section do not go together")
-    if a.nam and not 1 <= len(a.nam_ir) <= 7:
-        ap.error("--nam needs 1 to 7 --nam-ir")
+    if sum(map(bool, (a.cabir, a.nam, a.nam_built, a.zero_section))) > 1:
+        ap.error("--cabir, --nam, --nam-built and --zero-section do not go together")
+    if len(a.nam_ir) > 14:
+        ap.error("--nam-ir: up to 14")
     if not 1 <= len(a.nam_name) <= 7 or not a.nam_name.isascii():
         ap.error("--nam-name: 1 to 7 ASCII characters")
     if a.flash_end % 4 or not FLASH_IMAGE < a.flash_end <= FLASH_LIMIT:
@@ -305,39 +307,51 @@ def main():
             art_patch(build_art(mem, G5.zorgan_art)[0], "CabIR")
 
     # ---- NAM + IR
-    if a.nam:
+    if a.nam or a.nam_built:
         import nam_g5
-        import build_nam as bn
-        tpl_path = nam_g5.template_path(a.nam_option)
-        tpl = json.loads(tpl_path.read_text(encoding="utf-8"))
-        try:
-            weights, meta = bn.read_capture(a.nam)
-        except ValueError as e:
-            sys.exit(str(e))
-        for f in a.nam_ir:
-            if not f.is_file():
-                sys.exit(f"--nam-ir: {f} not found")
-        irs = bn.fit_irs(a.nam_ir)
-        section, sym, info = nam_g5.assemble(tpl, weights, irs)
+        if a.nam_built:
+            built = json.loads(a.nam_built.read_text(encoding="utf-8"))
+            section = (a.nam_built.parent / built["section"]).read_bytes()
+            sym = {k: int(v) for k, v in built["sym"].items()}
+            n_irs, cost, nam_name = int(built["n_irs"]), float(built["cost"]), built.get("name", "NAM")
+            print(f"NAM: section assembled by the app ({len(section)} B, {n_irs} IRs)")
+        else:
+            import build_nam as bn
+            tpl_path = nam_g5.template_path("full")
+            tpl = json.loads(tpl_path.read_text(encoding="utf-8"))
+            try:
+                weights, meta = bn.read_capture(a.nam)
+            except ValueError as e:
+                sys.exit(str(e))
+            for f in a.nam_ir:
+                if not f.is_file():
+                    sys.exit(f"--nam-ir: {f} not found")
+            irs = bn.fit_irs(a.nam_ir) if a.nam_ir else []
+            section, sym, info = nam_g5.assemble(tpl, weights, irs)
+            n_irs, nam_name = len(irs), a.nam_name
+            cost = a.nam_cost if a.nam_cost is not None else nam_g5.COST
+            print(f"NAM {a.nam.name} ({meta.get('name') or '-'}), template {tpl_path.name}, "
+                  f"weight sum {info['weight_sum']}, IRs {info['ir_names']}")
+        if not 1 <= len(nam_name) <= 7 or not nam_name.isascii():
+            sys.exit("NAM name: 1 to 7 ASCII characters")
         sec_lo = nam_g5.SEC_LO
         if len(section) > nam_g5.SEC_MAX:
             sys.exit(f"new section with {len(section)} B: past the limit ({nam_g5.SEC_MAX} B)")
-        print(f"NAM {a.nam.name} ({meta.get('name') or '-'}), template {tpl_path.name}, "
-              f"weight sum {info['weight_sum']}, IRs {info['ir_names']}")
+        if not all(sec_lo <= sym[k] < sec_lo + len(section) for k in ("nam_p24", "nam_cond", "nam_draw")):
+            sys.exit("NAM symbols outside the section")
         target_entry, zo_entry, d_target, d_zo = bomber_zorgan()
-        cost = a.nam_cost if a.nam_cost is not None else round(bn.ADMISSION - bn.OPTIONS[a.nam_option]["room"], 2)
         patch(target_entry, mem.raw(zo_entry, REC), "Bomber: OnOff record = Z-Organ's")
         nd = bytearray(d_zo)
-        nd[0:12] = a.nam_name.encode("ascii").ljust(12, b"\0")
+        nd[0:12] = nam_name.encode("ascii").ljust(12, b"\0")
         struct.pack_into("<I", nd, 32, sym["nam_p24"])
         struct.pack_into("<f", nd, 40, cost)
-        patch(target_entry + REC, bytes(nd), f"Bomber: descriptor = Z-Organ's, name {a.nam_name}, "
+        patch(target_entry + REC, bytes(nd), f"Bomber: descriptor = Z-Organ's, name {nam_name}, "
                                          f"audio -> nam_p24={sym['nam_p24']:#x}, cost {cost:.2f}")
         rec = [bytearray(mem.raw(zo_entry + 2 * REC + REC * i, REC)) for i in range(6)]
         names = [r[:12].split(b"\0")[0].decode() for r in rec]
         if names != ["Upper", "Lower", "Dry", "HPF", "LPF", "Level"]:
             sys.exit(f"unexpected Z-Organ records: {names}")
-        knobs = [(n, src, kmax, kdef) for n, src, kmax, kdef in bn.cab_knobs(len(irs))]
+        knobs = nam_g5.knobs(n_irs)
         for i, (kname, src, kmax, kdef) in enumerate(knobs):
             r = bytearray(rec[src])
             r[0:12] = kname.encode("ascii").ljust(12, b"\0")
@@ -351,7 +365,7 @@ def main():
                   f"Bomber: knob {i} = {kname} (Z-Organ's {names[src]}, max {kmax}, default {kdef}"
                   f"{', last' if last else ''})")
         ui_patch(sym, "nam_cond", "nam_draw")
-        art_patch(custom_art(mem, a.nam_name, ("IN", "MIX", "LVL"), G5.zorgan_art)[0], a.nam_name)
+        art_patch(custom_art(mem, nam_name, ("IN", "MIX", "LVL"), G5.zorgan_art)[0], nam_name)
 
     mod = bytes(mod)
     m2 = Mem.from_ais(mod)
