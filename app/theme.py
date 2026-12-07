@@ -104,6 +104,7 @@ QListWidget#patchList::item:hover:!selected {{ background: #1c1d22; }}
 QFrame#banner {{ background: #1d1f24; border: 1px solid {BORDER2}; border-radius: 10px; }}
 QLineEdit#patchName {{ font-family: "Segoe UI"; font-size: 22pt; font-weight: 800; color: #ffffff; background: transparent; border: none; border-bottom: 1px solid #3a3d45; border-radius: 0; padding: 0 0 2px 0; min-width: 260px; }}
 QLineEdit#patchName:focus {{ border-bottom-color: {ACCENT}; }}
+QLineEdit#patchRename {{ font-family: "Segoe UI"; font-size: 10pt; color: #ffffff; background: #15161a; border: 1px solid {ACCENT}; border-radius: 5px; padding: 0 4px; }}
 QLabel#patchFloat {{ background: #2e2512; border: 1px solid {ACCENT}; border-radius: 7px; padding: 0 8px; color: #ffe0a8; }}
 QLabel#mono {{ font-family: Consolas, monospace; font-size: 11pt; }}
 QLabel#strong {{ font-weight: 600; }}

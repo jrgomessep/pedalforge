@@ -19,6 +19,7 @@ DEFAULTS = {
     "live_edit": True,                   # changes play on the pedal at once
     "confirm_store": True,
     "auto_save": True,                   # leaving an edited patch keeps the changes (off: asks)
+    "library_fit_only": False,           # effect library: hide the effects that do not fit the patch's DSP
     "ir_taps": 1024, "ir_normalize": True, "ir_trim": True,
     "check_updates": True,
     "syx_folder": "",
