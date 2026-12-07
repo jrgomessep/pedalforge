@@ -1,5 +1,7 @@
 # PedalForge
 
+By **Eroaldo Jr** · YouTube: [PedalForge Lab](https://www.youtube.com/@PedalForgeLab)
+
 [English](#english) · [Português](#português)
 
 ---
@@ -64,6 +66,10 @@ Ideas we plan to try. None of them is promised: each one depends on what the fir
 Modifying firmware can brick your pedal. Use at your own risk. Before flashing anything, back up the flash chip (e.g. with a CH341A programmer) and make sure you know how to return to the original firmware through update mode. Step by step, including CH341A recovery: [`recovery/`](recovery/README.md).
 
 "Zoom" is a trademark of Zoom Corporation. This project is not affiliated with, endorsed by or supported by Zoom Corporation.
+
+### Author
+
+PedalForge is made by **Eroaldo Jr**. Videos, tutorials and tests on the YouTube channel **[PedalForge Lab](https://www.youtube.com/@PedalForgeLab)**.
 
 ### Credits and licence
 
@@ -133,6 +139,10 @@ Ideias que pretendemos tentar. Nenhuma delas é garantida: cada uma depende do q
 Modificar firmware pode deixar o pedal inutilizável. Use por sua conta e risco. Antes de qualquer gravação, faça um backup da flash (por exemplo com um programador CH341A) e saiba como voltar ao firmware original pelo modo de atualização. Passo a passo, incluindo a recuperação com CH341A: [`recovery/`](recovery/README.pt-BR.md).
 
 "Zoom" é marca da Zoom Corporation. Este projeto não tem relação com a Zoom, nem aprovação ou suporte dela.
+
+### Autor
+
+O PedalForge é feito por **Eroaldo Jr**. Vídeos, tutoriais e testes no canal do YouTube **[PedalForge Lab](https://www.youtube.com/@PedalForgeLab)**.
 
 ### Créditos e licença
 
