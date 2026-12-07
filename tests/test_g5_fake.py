@@ -187,6 +187,20 @@ class G5LayoutTest(unittest.TestCase):
         self.assertEqual(patch.select(0x5A, 57), [(0xB0, 0, 0), (0xB0, 0x20, 0), (0xC0, 57)])
         self.assertEqual(patch.label(296, "g5"), "99-3")
 
+    def test_params_that_freeze_the_g5_are_never_sent(self):
+        for slot in (9, 10):
+            self.assertFalse(patch.param_allowed(MODEL, slot, 11))
+            with self.assertRaises(ValueError):
+                patch.param(MODEL, slot, 11, 1)
+        self.assertTrue(patch.param_allowed(MODEL, 9, 2))                  # patch level
+        self.assertTrue(patch.param_allowed(0x5A, 9, 11))                  # not a G5
+        sent = []
+        port = type("P", (), {"send": lambda self, m: sent.append(m)})()
+        worker = type("W", (), {"model": MODEL})()
+        live.Live._send_param(worker, port, 9, 11, 1, 0)
+        live.Live._send_param(worker, port, 9, 2, 50, 0)
+        self.assertEqual(sent, [patch.param(MODEL, 9, 2, 50)])
+
 
 if __name__ == "__main__":
     unittest.main()

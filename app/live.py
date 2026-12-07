@@ -198,8 +198,7 @@ class Live(QObject):
             with self.lock:                                     # knob moves still waiting go out first
                 knobs, self.knobs = self.knobs, {}
             for (slot, p), value in knobs.items():
-                port.send(patch.param(self.model, slot, p, value))
-                time.sleep(SEND_GAP)
+                self._send_param(port, slot, p, value)
             while True:                                         # then what the window queued on closing
                 try:
                     kind, arg = self.out.get_nowait()
@@ -222,6 +221,13 @@ class Live(QObject):
             self.found = None
             self.disconnected.emit(reason)
 
+    def _send_param(self, port, slot, p, value, gap=SEND_GAP):
+        """One 31 message, unless it is one that freezes the pedal (patch.param_allowed): those are dropped."""
+        if not patch.param_allowed(self.model, slot, p):
+            return
+        port.send(patch.param(self.model, slot, p, value))
+        time.sleep(gap)
+
     def _identify(self, port):
         for _ in range(4):
             port.send(bytes([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]))
@@ -237,8 +243,7 @@ class Live(QObject):
         with self.lock:
             knobs, self.knobs = self.knobs, {}
         for (slot, p), value in knobs.items():
-            port.send(patch.param(self.model, slot, p, value))
-            time.sleep(SEND_GAP)
+            self._send_param(port, slot, p, value)
         while True:
             try:
                 kind, arg = self.out.get_nowait()
@@ -249,8 +254,7 @@ class Live(QObject):
                 self._dump(port, wait_change=True)
             elif kind == "sequence":
                 for slot, p, value in arg:
-                    port.send(patch.param(self.model, slot, p, value))
-                    time.sleep(EFFECT_SETTLE if p == 1 else SEND_GAP)
+                    self._send_param(port, slot, p, value, EFFECT_SETTLE if p == 1 else SEND_GAP)
             elif kind == "load":
                 port.send(arg.to_message(self.model))
                 time.sleep(0.3)

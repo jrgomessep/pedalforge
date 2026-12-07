@@ -18,7 +18,7 @@ with the same 7-bit packing and the same inverted CRC-32 after `08` data. The mo
 |---|---|---|
 | 0 | 9 × 12 | slots 0..8, each block as on the G3 (on/off, effect ID, 3 knobs of 13 bits, knobs 4..8 in bytes 6..10) **plus knob 9 in byte 11** |
 | 108 | 1 | patch level in bits 0..6 (bit 7 is something else: kept as it is) |
-| 109 | 18 | unknown |
+| 108.7 | 18 B | patch settings, packed (see "Checked on a G5 (2026-12-07)", item 4); meaning still unknown |
 | 127 | 10 | name, ASCII, padded with spaces |
 | 137 | 1 | `00` |
 
@@ -89,10 +89,57 @@ just stay within the G3's limit.
    effects the G5 offers, only Z-Pedal ones have 9 knobs, so knob 9 is always one of these: the
    editor shows them read-only.
 8. A never-used patch has zeros as its name and slot 8 on; once loaded, slot 8 is off.
-9. `32` was not tried: the app stores the open patch with `08`.
+9. `32`: see "Checked on a G5 (2026-12-07)".
 
-**Unexplained:** during these tests patch 07-3 was once overwritten with the empty patch 99-3 as it
+**Unexplained (see also 2026-12-07, item 3):** during these tests patch 07-3 was once overwritten with the empty patch 99-3 as it
 loads (no `08` was sent to it). It happened in a run where the pedal went over 0.8 s without
 answering a `29` right after an effect was refused in 99-3. The same steps, repeated on a copy, did
 not do it again. It was put back from the backup. The app now keeps a copy of all the G5's patches
 on every connection.
+
+## Checked on a G5 (2026-12-07)
+
+All 297 patches were backed up first and compared with the backup at the end (all equal).
+
+1. **`32` stores the patch being edited** (handler `0xC0013308`), unsaved edits included, to any number:
+
+   ```
+   -> F0 52 00 5B 32 01 <bank >> 7> <bank & 7F> <pos> 00 00 00 00 00 F7
+   <- F0 52 00 5B 00 00 F7                                   after ~2.6 s
+   ```
+
+   Checked to the open patch (99-3) and to another one (97-2): what is stored is the `29` dump of the
+   edit buffer, byte for byte. The G5 answers nothing for the ~2.6 s it takes to write the flash;
+   requests sent meanwhile are **queued** and answered afterwards, in order, so a late `28` or `08`
+   can be taken for the answer to a later request. An `08` write answers in ~0.02 s, which is why the
+   app keeps writing G5 patches with `08`.
+2. **Do not use `32 02`.** It answered `00 00` but stored the edit buffer to the open patch *and* to
+   patch 01-1 (a second target the message does not set). 01-1 was put back from the backup.
+3. Firmware notes on stores: Program Change (`0xC0012794`) sets the current number (`B14[159]`) before
+   loading; the load routine (`0xC00254EC`) then stores a copy of the edit buffer to the **old** number
+   when the flag at `0xC010F730` is 0 and the buffer differs from the copy taken on load (480 bytes at
+   `0xC010B888` vs `0xC010BA68`). That is AUTO SAVE: with it off on this G5, an edited patch left by
+   Program Change was not stored. A never-used patch counts as edited as soon as it loads (slot 9 turns
+   off). The patch overwritten on 2026-12-06 (07-3) held 99-3 exactly as loaded in the edit buffer
+   (slot 9 off, name in spaces), so it was a store of the edit buffer done by the G5 to the wrong
+   number. The whole sequence of that night, run 3 times on spare patches, did not do it again.
+4. `31` slots 9 and 10 write into the patch (the edit buffer is 480 bytes, 44 per slot); slot 10,
+   parameter `p` is the same field as slot 9, parameter `p + 12`. Fields found (bit positions in the
+   138-byte patch, value 1 sent to each parameter):
+
+   | `31` | Bits | Size |
+   |---|---|---|
+   | slot 9, param 2 | 108.0..108.6 | 7 (patch level) |
+   | slot 9, param 3 | 108.7..109.2 | 4 |
+   | slot 9, param 5 | 109.6..110.4 | 7 |
+   | slot 9, param 14 = slot 10, param 2 | 114.0..114.6 | 7 |
+   | slot 9, param 17 = slot 10, param 5 | 118.2..119.0 | 7 |
+
+   Value 1 changed nothing for slot 9 parameters 0, 1, 4, 6..10, 12, 13, 15, 16, 18, 19 and slot 10
+   parameters 0..10 apart from 2 and 5.
+5. **`31 09 0B` and `31 0A 0B` (slot 9 or 10, parameter 11) freeze the G5**: it stops answering and the
+   USB MIDI port fails (`midiOutLongMsg`) until the pedal is turned off and on. The app never sends
+   them (`patch.param_allowed`).
+6. Tempo is **global**, as on the G3: `31 0C 02 <lo> <hi>` (slot 12, parameter 2, BPM), sent by the G5
+   when the tempo is changed on it; the patch dump does not change. The expression pedal settings
+   are global too: the G5 sends nothing when they change, and the patch keeps the same bytes.

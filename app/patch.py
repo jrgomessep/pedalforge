@@ -232,13 +232,25 @@ def request_dump(model):
     return zoom(model, 0x29)
 
 
+# 31 messages that freeze a G5 (firmware 1.20): the pedal stops answering and has to be turned off
+# and on again (each one tried with value 1 on 07/12/2026, g5/docs/g5_midi_1.20.md).
+G5_FORBIDDEN_PARAMS = {(9, 11), (10, 11)}
+
+
+def param_allowed(model, slot, p):
+    return not (spec_of(model) is G5 and (slot, p) in G5_FORBIDDEN_PARAMS)
+
+
 def param(model, slot, p, value):
+    if not param_allowed(model, slot, p):
+        raise ValueError(f"31 slot {slot} param {p} freezes the G5: not sent")
     value = max(0, int(value))
     return zoom(model, 0x31, slot, p, value & 0x7F, (value >> 7) & 0x7F)
 
 
 def store(model, n):
-    """G3 only (checked); the G5's 32 is not known, the app writes its patch with 08 instead."""
+    """G3 only. The G5 takes 32 01 <bank >> 7> <bank & 7F> <pos> 00 00 00 00 00 (checked on 07/12/2026), but
+    answers only after ~2.6 s of flash writing, so the app writes G5 patches with 08 instead."""
     return zoom(model, 0x32, 0x01, 0x00, 0x00, n & 0x7F, 0x00, 0x00, 0x00, 0x00, 0x00)
 
 
