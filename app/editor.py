@@ -972,7 +972,7 @@ class EditorPage(QWidget):
         key, irs = settings.slot9(self.win.cfg, self.spec.pedal)    # each pedal has its own (G5: CabIR or Bomber)
         ck = (self.spec.pedal, key, tuple(irs) if irs is not None else None)
         if ck != self._cat_key:                 # IRs not known: the G5's CabIR takes up to 14, the IR knob goes that far
-            self._cat_key, self._cat = ck, effects.catalogue_for(self.fx, key, irs, 14 if self.spec is patch.G5 else 10)
+            self._cat_key, self._cat = ck, effects.catalogue_for(self.fx, key, irs, 14 if self.spec is patch.G5 else 10, g5=self.spec is patch.G5)
         return self._cat
 
     @property

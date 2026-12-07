@@ -590,14 +590,15 @@ def _run_builder(fw, output, args, log):
         raise RuntimeError(t("{script} recusou a imagem (veja o registro)", script=pedal.builder.name))
 
 
-# ---------------------------------------------------------------- NAM (G3)
+# ---------------------------------------------------------------- NAM (G3 and G5)
 NAM_FORMAT = "pedalforge-nam-1"
 NAM_FIT_VERSION = 1                    # bump when build_nam.fit_ir changes its result
 
 
 @dataclass
 class NamProject:
-    """A NAM image: one A2 Lite capture, the option (full rate / half rate) and up to 7 cabinet IRs."""
+    """A NAM image: one A2 Lite capture, the option (full rate / half rate) and its cabinet IRs
+    (up to nam_max_irs: 7 on the G3, 14 on the G5)."""
     capture: str = ""
     option: str = "full"                                        # "full" | "eco" (build_nam.OPTIONS)
     irs: list = field(default_factory=list)                     # [path of a .wav]
@@ -638,6 +639,26 @@ def nam_cost(option):
     return round(bn.ADMISSION - bn.OPTIONS[option]["room"], 2)
 
 
+def _nam_g5():
+    if str(ROOT / "g5") not in sys.path:
+        sys.path.insert(0, str(ROOT / "g5"))
+    import nam_g5
+    return nam_g5
+
+
+def nam_max_irs(pedal_id):
+    """Cabinets a NAM image takes on that pedal."""
+    if pedal_id == "g5":
+        return _nam_g5().CAB_MAX_IRS
+    import build_nam as bn
+    return bn.CAB_MAX_IRS
+
+
+def nam_options(pedal_id):
+    """The NAM options on that pedal: the G5 plays the full rate with room to spare, so only "full"."""
+    return ("full",) if pedal_id == "g5" else ("full", "eco")
+
+
 def nam_ir_fit(path, pool=None, progress=None, cache_dir=None):
     """A cabinet IR fitted for NAM + IR (build_nam.fit_ir), kept on disk by the IR's bytes."""
     import hashlib
@@ -675,16 +696,16 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print):
     """Generates <output>/bin_resource_mod.bin with the NAM capture in place of the Bomber (G3 2.10),
     from the shipped template: no compiler. Returns (path of the .bin, info)."""
     import build_nam as bn
-    if fw.pedal.id != "g3":
-        raise ValueError(t("o NAM por enquanto só existe na G3"))
+    if fw.pedal.id not in ("g3", "g5"):
+        raise ValueError(t("o NAM ainda não existe na {pedal}", pedal=fw.pedal.name))
     output = Path(output).resolve()
     if inside_app(output):
         raise ValueError(t("escolha uma pasta de saida fora da pasta do projeto PedalForge"))
-    if nam.option not in bn.OPTIONS:
+    if nam.option not in nam_options(fw.pedal.id):
         raise ValueError(f"option {nam.option!r}")
     nam.sync_names()
-    if len(nam.irs) > bn.CAB_MAX_IRS:
-        raise ValueError(t("no maximo {n} IRs no NAM", n=bn.CAB_MAX_IRS))
+    if len(nam.irs) > nam_max_irs(fw.pedal.id):
+        raise ValueError(t("no maximo {n} IRs no NAM", n=nam_max_irs(fw.pedal.id)))
     weights, meta = bn.read_capture(nam.capture)
     log(t("captura: {filename} ({gear})", filename=Path(nam.capture).name,
           gear=" ".join(x for x in (meta.get("gear_make"), meta.get("gear_model")) if x) or "A2 Lite"))
@@ -693,8 +714,22 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print):
         fit = dict(nam_ir_fit(path, pool=pool, cache_dir=cache_dir), lines=nam.names[k])
         irs.append(fit)
         log(t("IR {k}: {filename}, erro RMS {rms} dB", k=k + 1, filename=Path(path).name, rms=fit["rms"]))
-    tpl = json.loads(bn.template_path(nam.option, bool(irs)).read_text(encoding="utf-8"))
     cost = nam_cost(nam.option)
+    if fw.pedal.id == "g5":                  # g5_image.py writes the entry, UI and art from the section
+        g5 = _nam_g5()
+        tpl = json.loads(g5.template_path("full").read_text(encoding="utf-8"))
+        sec, sym, info = g5.assemble(tpl, weights, irs)
+        cost = g5.COST
+        log(t("secao nova: {n} de {size} B ({free} B livres)", n=len(sec), size=g5.SEC_MAX, free=g5.SEC_MAX - len(sec)))
+        tmp = Path(tempfile.mkdtemp(prefix="pedalforge_nam_"))
+        (tmp / "section.bin").write_bytes(sec)
+        (tmp / "nam.json").write_text(json.dumps(dict(section="section.bin", sym=sym, n_irs=len(irs), cost=cost,
+                                                       name="NAM")), encoding="utf-8")
+        _run_builder(fw, output, ["--nam-built", str(tmp / "nam.json")], log)
+        nam.save(output / "nam_project.json")
+        return output / "bin_resource_mod.bin", dict(info, cost=cost, option=nam.option,
+                                                     irs=[i["name"] for i in irs], meta=meta)
+    tpl = json.loads(bn.template_path(nam.option, bool(irs)).read_text(encoding="utf-8"))
     alts, sec, info = bn.assemble(tpl, weights, irs, fw.mem, cost=cost)
     log(t("secao nova: {n} de {size} B ({free} B livres)", n=len(sec), size=bn.SEC_SIZE, free=bn.SEC_SIZE - len(sec)))
     tmp = Path(tempfile.mkdtemp(prefix="pedalforge_nam_"))

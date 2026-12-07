@@ -701,9 +701,9 @@ class FirmwarePage(QWidget):
         self.btn_nam_pick.setObjectName("primary")
         self.btn_nam_pick.clicked.connect(self._nam_pick)
         self._title(v, t("Captura NAM", "NAM capture"),
-                    t("Uma captura A2 Lite como efeito, no lugar do Bomber, com até 7 gabinetes (IRs). Arraste um "
+                    t("Uma captura A2 Lite como efeito, no lugar do Bomber, com gabinetes (IRs): até 7 na G3, 14 na G5. Arraste um "
                       ".nam ou arquivos .wav para esta página.",
-                      "An A2 Lite capture as an effect, in place of the Bomber, with up to 7 cabinets (IRs). Drop a "
+                      "An A2 Lite capture as an effect, in place of the Bomber, with cabinets (IRs): up to 7 on the G3, 14 on the G5. Drop a "
                       ".nam or .wav files on this page."), [self.btn_nam_pick], badge="Beta")
         cap, cv = frame("card", (16, 14, 16, 14), 6)
         cv.addWidget(label(t("Captura", "Capture"), "tiny"))
@@ -728,6 +728,7 @@ class FirmwarePage(QWidget):
                    "e mais 2 ou 3 efeitos (até 62 de DSP).", "The network at half rate: darker (highs above 4 kHz "
                    "drop).\nRoom for a drive in front and 2 or 3 more effects (up to 62 of DSP)."))):
             b = QRadioButton(f"{title} · {t('custo', 'cost')} {core.nam_cost(key):.0f}\n{sub}")
+            b.setProperty("g3_text", b.text())
             b.setObjectName("option")
             b.setCursor(Qt.PointingHandCursor)
             self.nam_opts.addButton(b)
@@ -735,9 +736,8 @@ class FirmwarePage(QWidget):
             b.toggled.connect(lambda on, key=key: on and self._nam_option(key))
             row.addWidget(b)
         ov.addLayout(row)
-        ov.addWidget(label(t("Medido numa G3: além disso o som estala. A pedaleira e o medidor de DSP do editor "
-                             "recusam o que passa.", "Measured on a G3: past that the sound crackles. The pedal and "
-                             "the editor's DSP meter refuse what goes past."), "faint", wrap=True))
+        self.nam_opt_note = label("", "faint", wrap=True)
+        ov.addWidget(self.nam_opt_note)
         v.addWidget(opt)
         irs, iv = frame("card", (16, 14, 16, 14), 8)
         head = QHBoxLayout()
@@ -759,11 +759,8 @@ class FirmwarePage(QWidget):
         v.addWidget(irs)
         warn, wv = frame("warnBox", (16, 14, 16, 14), 6)
         wv.addWidget(label(t("Esta imagem não tem o CabIR", "This image has no CabIR"), "h3"))
-        wv.addWidget(label(t("O NAM entra no lugar do Bomber, e o Z-Organ e o M-Filter viram \"Vazio\" e \"Vazio2\" "
-                             "(os pesos da rede ficam no espaço deles). Para voltar, grave o CabIR ou o firmware "
-                             "original.", "NAM takes the Bomber's place, and Z-Organ and M-Filter become \"Vazio\" and "
-                             "\"Vazio2\" (the network's weights live in their space). To go back, flash CabIR or the "
-                             "original firmware."), "warnText", wrap=True))
+        self.nam_warn = label("", "warnText", wrap=True)
+        wv.addWidget(self.nam_warn)
         v.addWidget(warn)
         v.addStretch(1)
         self._fill_nam()
@@ -803,7 +800,34 @@ class FirmwarePage(QWidget):
                 by = meta.get("modeled_by")
                 self.nam_gear.setText("✓ A2 Lite" + (f" · {gear}" if gear else "") + (f" · {t('por', 'by')} {by}" if by else ""))
             restyle(self.nam_gear, "error" if missing or err else "muted")
-        self.nam_opt_btns[self.nam.option if self.nam.option in self.nam_opt_btns else "full"].setChecked(True)
+        g5 = self.pedal.id == "g5"
+        options = core.nam_options(self.pedal.id)
+        for key, b in self.nam_opt_btns.items():
+            b.setVisible(key in options)
+        self.nam_opt_btns["full"].setText(
+            t("Completa · taxa cheia\nSom fiel da captura (44,1 kHz). Na G5 sobra DSP: testado com 7 amps pesados "
+              "nos outros slots, sem estalo.", "Full · full rate\nThe capture's own sound (44.1 kHz). The G5 has DSP to "
+              "spare: tried with 7 heavy amps in the other slots, no crackle.") if g5
+            else self.nam_opt_btns["full"].property("g3_text"))
+        self.nam_opt_note.setText(
+            t("Medido numa G5 em 07/12/2026. A Econômica (meia taxa) não faz falta nela.",
+              "Measured on a G5 on 07/12/2026. The Economy option (half rate) is not needed there.") if g5 else
+            t("Medido numa G3: além disso o som estala. A pedaleira e o medidor de DSP do editor recusam o que passa.",
+              "Measured on a G3: past that the sound crackles. The pedal and the editor's DSP meter refuse what goes "
+              "past."))
+        self.nam_warn.setText(
+            t("O NAM entra no lugar do Bomber; os outros efeitos continuam como são (na G5 os pesos da rede cabem no "
+              "espaço livre). Para voltar, grave o CabIR ou o firmware original.",
+              "NAM takes the Bomber's place; the other effects stay as they are (on the G5 the network's weights fit "
+              "the free space). To go back, flash CabIR or the original firmware.") if g5 else
+            t("O NAM entra no lugar do Bomber, e o Z-Organ e o M-Filter viram \"Vazio\" e \"Vazio2\" (os pesos da rede "
+              "ficam no espaço deles). Para voltar, grave o CabIR ou o firmware original.",
+              "NAM takes the Bomber's place, and Z-Organ and M-Filter become \"Vazio\" and \"Vazio2\" (the network's "
+              "weights live in their space). To go back, flash CabIR or the original firmware."))
+        b = self.nam_opt_btns[self.nam.option if self.nam.option in options else "full"]
+        b.blockSignals(True)                 # the G5 shows "full" without forgetting the G3's choice
+        b.setChecked(True)
+        b.blockSignals(False)
         while self.nam_ir_rows:
             w = self.nam_ir_rows.pop()
             w.setParent(None)
@@ -850,8 +874,9 @@ class FirmwarePage(QWidget):
             self.nam_ir_box.addWidget(row)
             self.nam_ir_rows.append(row)
         n = len(self.nam.irs)
-        self.nam_ir_count.setText(f"{n} {t('de', 'of')} 7")
-        self.btn_nam_irs.setEnabled(n < 7 and not self.flashing)
+        most = core.nam_max_irs(self.pedal.id)
+        self.nam_ir_count.setText(f"{n} {t('de', 'of')} {most}")
+        self.btn_nam_irs.setEnabled(n < most and not self.flashing)
         self.btn_nam_pick.setEnabled(not self.flashing)
         self.nam_ir_note.setText(
             t("Sem IR, a captura toca como foi gravada: use assim se ela já tem o gabinete (full rig). Com IRs, o efeito "
@@ -889,10 +914,11 @@ class FirmwarePage(QWidget):
         if paths is None:
             start = str(Path(self.nam.irs[-1]).parent) if self.nam.irs else ""
             paths, _ = QFileDialog.getOpenFileNames(self, t("Adicionar IRs", "Add IRs"), start, "IR (*.wav)")
-        room = 7 - len(self.nam.irs)
+        most = core.nam_max_irs(self.pedal.id)
+        room = most - len(self.nam.irs)
         if len(paths) > room:
-            QMessageBox.information(self, "PedalForge", t("Cabem 7 IRs; entraram os {n} primeiros.",
-                                                          "7 IRs fit; the first {n} went in.").format(n=room))
+            QMessageBox.information(self, "PedalForge", t("Cabem {most} IRs; entraram os {n} primeiros.",
+                                                          "{most} IRs fit; the first {n} went in.").format(most=most, n=room))
         self.nam.irs += [str(p) for p in paths[:room]]
         if paths:
             self._nam_save()
@@ -1116,6 +1142,7 @@ class FirmwarePage(QWidget):
             self.updater_lbl.setText(t(f"✗ Nenhum updater. Indique o da {p.name} {p.firmware} em Configurações.", f"✗ No updater. Point to the {p.name} {p.firmware} one in Settings."))
             restyle(self.updater_lbl, "error")
         self._fill_cabs()
+        self._fill_nam()
         self._update_all()
 
     def _load_updater(self, path):
@@ -1372,9 +1399,10 @@ class FirmwarePage(QWidget):
     def _summary_text(self):
         if self.mode == "nam":
             n = len(self.nam.irs)
-            opt = t("Completa", "Full") if self.nam.option == "full" else t("Econômica", "Economy")
+            option = self.nam.option if self.nam.option in core.nam_options(self.pedal.id) else "full"
+            opt = t("Completa", "Full") if option == "full" else t("Econômica", "Economy")
             return t("Vai na imagem: NAM {opt} (custo {cost:.0f})", "Goes in the image: NAM {opt} (cost {cost:.0f})").format(
-                opt=opt, cost=core.nam_cost(self.nam.option)) + (t(" com {n} IR(s)", " with {n} IR(s)").format(n=n) if n else "")
+                opt=opt, cost=core.nam_cost(option)) + (t(" com {n} IR(s)", " with {n} IR(s)").format(n=n) if n else "")
         parts = []
         if self.project.irs:
             parts.append(t(f"CabIR com {len(self.project.irs)} IR(s)", f"CabIR with {len(self.project.irs)} IR(s)"))
@@ -1398,8 +1426,11 @@ class FirmwarePage(QWidget):
         if self.fw is None:
             return t("Indique o updater oficial em Configurações.", "Point to the official updater in Settings.")
         if self.mode == "nam":
-            if self.pedal.id != "g3":
-                return t("O NAM por enquanto só existe na G3.", "NAM exists only on the G3 for now.")
+            if self.pedal.id not in ("g3", "g5"):
+                return t("O NAM ainda não existe nesta pedaleira.", "NAM does not exist on this pedal yet.")
+            if len(self.nam.irs) > core.nam_max_irs(self.pedal.id):
+                return t("Cabem {n} IRs no NAM desta pedaleira: tire alguns.",
+                         "This pedal's NAM takes {n} IRs: remove some.").format(n=core.nam_max_irs(self.pedal.id))
             if not self.nam.capture:
                 return t("Escolha uma captura .nam.", "Choose a .nam capture.")
             if not Path(self.nam.capture).exists():
@@ -1421,7 +1452,7 @@ class FirmwarePage(QWidget):
         n = len(self.project.irs)
         self.mode_btns["cabir"].setText(t(f"CabIR\nAté {m.nir_max} IRs como efeito", f"CabIR\nUp to {m.nir_max} IRs as an effect"))
         self.mode_btns["nam"].setText(t("NAM\nUma captura A2 Lite", "NAM\nAn A2 Lite capture"))
-        self.mode_btns["nam"].setEnabled(self.pedal.id == "g3")
+        self.mode_btns["nam"].setEnabled(self.pedal.id in ("g3", "g5"))
         cabs = len(self.project.cabs)
         self.mode_btns["cab"].setText(t("IR no lugar de um CAB\n", "IR in place of a CAB\n") + (f"{cabs} CAB(s) trocado(s)" if cabs else
                                                                     t("Sem efeito novo", "No new effect")))
@@ -1783,6 +1814,8 @@ class FirmwarePage(QWidget):
         task = Task(None, self)
         if self.mode == "nam":
             nam = core.NamProject.from_json(self.nam.to_json())
+            if nam.option not in core.nam_options(self.pedal.id):
+                nam.option = "full"
             kind = f"nam_{nam.option}"
             irs = [" ".join(x for x in n if x) for n in nam.names]
             task.fn = lambda: core.generate_nam(fw, nam, out, pool=fitpool.get(), cache_dir=fitpool.CACHE_DIR,

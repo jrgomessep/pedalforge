@@ -407,7 +407,7 @@ EN = {
     "textos que nao existem no firmware: {texts}": "texts not in the firmware: {texts}",
     "rotulo do CAB {n}: {error}": "CAB {n} label: {error}",
     "{script} recusou a imagem (veja o registro)": "{script} rejected the image (see the log)",
-    "o NAM por enquanto só existe na G3": "NAM only exists on the G3 for now",
+    "o NAM ainda não existe na {pedal}": "NAM does not exist on the {pedal} yet",
     "no maximo {n} IRs no NAM": "at most {n} IRs in NAM",
     "captura: {filename} ({gear})": "capture: {filename} ({gear})",
     "IR {k}: {filename}, erro RMS {rms} dB": "IR {k}: {filename}, RMS error {rms} dB",

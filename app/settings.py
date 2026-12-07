@@ -26,7 +26,7 @@ DEFAULTS = {
     "backup_dir": "",                    # patch backups; "" = Documents\PedalForge\Backups
     "slot9": "cabir",                    # what ID 9 is on the pedal: cabir, nam_full, nam_eco or bomber (DSP costs)
     "slot9_irs": None,                   # display names of the IRs flashed with it (None = not known)
-    "slot9_g5": "cabir",                 # the same for the G5 (cabir or bomber: no NAM image for it)
+    "slot9_g5": "cabir",                 # the same for the G5 (cabir, nam_full or bomber: its NAM is full rate only)
     "slot9_irs_g5": None,
     "language": "",                      # "" = Windows' language, "pt" or "en" (the tour and new screens so far)
     "tour_done": False,                  # first-run tour: shown at every start until "Não mostrar mais"
@@ -73,7 +73,7 @@ def slot9(cfg, pedal):
     set when PedalForge flashes it or by hand in Configurações."""
     if pedal == "g5":
         kind = cfg.get("slot9_g5") or "cabir"
-        return (kind if kind in ("cabir", "bomber") else "cabir"), cfg.get("slot9_irs_g5")
+        return (kind if kind in ("cabir", "nam_full", "bomber") else "cabir"), cfg.get("slot9_irs_g5")
     return cfg.get("slot9") or "cabir", cfg.get("slot9_irs")
 
 

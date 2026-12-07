@@ -259,12 +259,12 @@ def fit_irs(paths):
     return out
 
 
-def cab_tables(irs):
-    """{symbol: float32 rows} of the .nam_cab tables: CAB_MAX_IRS cabinets (unused ones zero, the
+def cab_tables(irs, room=CAB_MAX_IRS):
+    """{symbol: float32 rows} of the .nam_cab tables: `room` cabinets (unused ones zero, the
     effect only reads the first nam_cab_count) and CabIR's HPF/LPF."""
     from g3_cab_fit import rbj
     q = 2 ** -0.5
-    ir = [list(x["secs"]) for x in irs] + [[[0.0] * 5] * 6] * (CAB_MAX_IRS - len(irs))
+    ir = [list(x["secs"]) for x in irs] + [[[0.0] * 5] * 6] * (room - len(irs))
     return {"nam_cab_ir": [v for secs in ir for sec in secs for v in sec],
             "nam_cab_hpf": [v for f in HPF_HZ for v in rbj("hp", f, q)],
             "nam_cab_lpf": [v for f in LPF_HZ for v in rbj("lp", f, q)]}
@@ -290,18 +290,18 @@ def name_lines(ir):
     return out
 
 
-def name_table(irs):
-    """nam_cab_name[CAB_MAX_IRS][3][12] as bytes (unused rows zero)."""
-    b = bytearray(CAB_MAX_IRS * 36)
+def name_table(irs, room=CAB_MAX_IRS):
+    """nam_cab_name[room][3][12] as bytes (unused rows zero)."""
+    b = bytearray(room * 36)
     for i, ir in enumerate(irs):
         for j, x in enumerate(name_lines(ir)):
             b[36 * i + 12 * j:36 * i + 12 * j + len(x)] = x.encode("ascii")
     return bytes(b)
 
 
-def write_cab(work, irs):
+def write_cab(work, irs, room=CAB_MAX_IRS):
     """nam_cab_g3.h/.c: the cabinet biquads and CabIR's HPF/LPF in .nam_cab, the count in .const."""
-    tabs = cab_tables(irs)
+    tabs = cab_tables(irs, room)
 
     def rows(vals):
         return ",\n    ".join("{" + ", ".join(f"{float(np.float32(v)):.9e}f" for v in vals[i:i + 5]) + "}"
@@ -316,7 +316,7 @@ def write_cab(work, irs):
     for sym, n in (("nam_cab_ir", "[NAM_CAB_N][6][5]"), ("nam_cab_hpf", "[10][5]"), ("nam_cab_lpf", "[10][5]")):
         c += [f'#pragma DATA_SECTION({sym}, ".nam_cab")', f"#pragma DATA_ALIGN({sym}, 8)",
               f"const float {sym}{n} = {{\n    {rows(tabs[sym])}}};"]
-    names = name_table(irs)
+    names = name_table(irs, room)
     c.append("const char nam_cab_name[NAM_CAB_N][3][12] = {" + ", ".join(str(v) for v in names) + "};")
     (work / "nam_cab_g3.c").write_text("\n".join(c) + "\n")
     return 4 * sum(len(v) for v in tabs.values())

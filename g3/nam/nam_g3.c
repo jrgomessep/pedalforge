@@ -106,6 +106,9 @@ typedef struct {
 #define FW_BUF_L      0x11F00140u
 #endif
 
+#ifndef NAM_SLOTS
+#define NAM_SLOTS     6u                 /* G3: 6 slots; the G5 build passes 9 */
+#endif
 #define CURRENT_SLOT  (*(volatile unsigned int *)FW_CURRENT_SLOT)
 #define KNOB(s, k)    (*(volatile int *)(FW_KNOBS + (s) * 44u + 4u * (k)))
 #define COEF(s)       (*(volatile float **)(FW_COEF + 4u * (s)))
@@ -236,7 +239,7 @@ static inline void nam_run(void)
     float cw, cd, input, mix, level, target;
     unsigned int i, lo, hi;
 
-    if (s > 5u)
+    if (s >= NAM_SLOTS)
         return;
     st = (state_t *)STATE(s);
     cf = COEF(s);
@@ -380,7 +383,7 @@ void nam_p24(void)
 {
     unsigned int s = CURRENT_SLOT, t0, t1, k, c, p, worst, dt;
     state_t *st;
-    if (s > 5u)
+    if (s >= NAM_SLOTS)
         return;
     st = (state_t *)STATE(s);
     if (!st->tsc_on) {                       /* the counter starts on its first write */
@@ -466,7 +469,7 @@ void nam_empty(void)
     unsigned int s = CURRENT_SLOT, i;
     volatile float *cf;
     float g;
-    if (s > 5u)
+    if (s >= NAM_SLOTS)
         return;
     cf = COEF(s);
     g = cf[0] + cf[1];
@@ -484,9 +487,15 @@ void nam_empty(void)
  * The amps' CAB knob (index 9) keeps the firmware's drawing. */
 #define NAM_ID      9
 #define NAM_IDX_IR  5
+#ifndef FW_IS_AMP
 #define FW_IS_AMP   0xC00419CCu
+#endif
+#ifndef FW_DRAW_CAB
 #define FW_DRAW_CAB 0xC000EB58u
+#endif
+#ifndef FW_TEXT
 #define FW_TEXT     0xC000BBA0u
+#endif
 #define IS_AMP      ((int (*)(int))FW_IS_AMP)
 #define DRAW_CAB    ((void (*)(void *, int, int, int))FW_DRAW_CAB)
 #define TEXT        ((void (*)(void *, const char *, int, int))FW_TEXT)
