@@ -15,7 +15,7 @@
 
 **MIDI control:** [`midi/`](midi/README.md) switches effects, knobs and patches of a G3 from the PC over USB.
 
-**The easy way:** the **PedalForge** program edits the G3's patches from the PC (live, over USB) and builds CabIR with your own IRs and sends it to the pedal. It recognizes the G3 or the G5. The program is in [`app/`](app/); the 1.x window (**Loader Zoom**) is still in [`loader/`](loader/README.md).
+**The easy way:** the **PedalForge** program edits the patches of the G3 and, since 2.2, the G5 from the PC (live, over USB) and builds CabIR with your own IRs and sends it to the pedal. It recognizes the G3 or the G5. The program is in [`app/`](app/); the 1.x window (**Loader Zoom**) is still in [`loader/`](loader/README.md).
 
 ### Installation
 
@@ -84,7 +84,7 @@ Ferramentas **não oficiais** para estudar e modificar o firmware de pedaleiras 
 
 **Controle por MIDI:** [`midi/`](midi/README.pt-BR.md) liga e desliga efeitos, mexe em knobs e troca patches da G3 pelo PC, via USB.
 
-**O jeito fácil:** o programa **PedalForge** edita os patches da G3 pelo PC (ao vivo, pela USB) e monta o CabIR com os seus IRs e envia para a pedaleira. Ele reconhece a G3 ou a G5. O programa está em [`app/`](app/); a janela da 1.x (**Loader Zoom**) continua em [`loader/`](loader/README.pt-BR.md).
+**O jeito fácil:** o programa **PedalForge** edita os patches da G3 e, desde a 2.2, da G5 pelo PC (ao vivo, pela USB) e monta o CabIR com os seus IRs e envia para a pedaleira. Ele reconhece a G3 ou a G5. O programa está em [`app/`](app/); a janela da 1.x (**Loader Zoom**) continua em [`loader/`](loader/README.pt-BR.md).
 
 ### Instalação
 
