@@ -44,6 +44,48 @@ G5_EMPTY = 165                   # "ZP-None": the empty Z-Pedal choice (what the
 EMPTY = (THRU, G5_EMPTY)
 
 
+# Words the effect search also takes (Patches > library), in Portuguese and English, without accents.
+# A query word finds an effect when a word here starts with it (3 letters or more).
+CAT_WORDS = {
+    "dyn": "dinamica dynamics compressor compressao compression gate noise ruido chiado limiter limitador sustain",
+    "flt": "filtro filter equalizador equalizer eq wah envelope",
+    "drv": "distorcao distortion overdrive saturacao saturation fuzz boost booster ganho gain crunch",
+    "amp": "amplificador amplifier ampli cabecote head combo valvulado valvula tube",
+    "cab": "gabinete cabinet caixa falante speaker impulse",
+    "mod": "modulacao modulation",
+    "dly": "delay eco echo atraso repeticao repeat",
+    "rev": "reverb reverberacao ambiente ambience",
+    "thru": "vazio empty nada none",
+}
+# the gear some effects are modelled on (Zoom's manuals), so "marshall" or "tube screamer" find them
+GEAR_WORDS = {
+    "T Scream": "tube screamer ibanez ts808", "Governor": "guvnor marshall", "Dist+": "mxr",
+    "Dist 1": "boss ds1", "Squeak": "proco rat", "FuzzSmile": "fuzz face", "GreatMuff": "big muff ehx",
+    "MetalWRLD": "metal zone boss", "HotBox": "matchless", "Aco.Sim": "acustico acoustic violao",
+    "TheVibe": "univibe", "Cry": "crybaby", "PedalCry": "crybaby", "PedalVx": "vox",
+    "FD COMBO": "fender twin", "VX COMBO": "vox ac30", "US BLUES": "fender tweed bassman",
+    "BG CRUNCH": "mesa boogie", "BG DRIVE": "mesa boogie rectifier", "HW STACK": "hiwatt",
+    "TANGERINE": "orange", "MS CRUNCH": "marshall", "MS DRIVE": "marshall", "MS 1959": "marshall plexi",
+    "DZ DRIVE": "diezel", "TW ROCK": "two rock", "MATCH 30": "matchless", "FD VIBRO": "fender vibroverb",
+    "B-BREAKER": "marshall bluesbreaker", "BGN DRIVE": "bogner", "DELUXE-R": "fender deluxe",
+    "VX JMI": "vox ac30", "CabIR": "cabir",
+    # kinds of effect that are only some of their category's
+    "Octave": "oitava octaver", "PitchSHFT": "oitava octave", "MonoPitch": "oitava octave",
+    "PDL Pitch": "oitava octave whammy", "PDL MnPit": "oitava octave whammy", "OctPitch": "oitava octave",
+    "HPS": "harmonizador harmonizer", "Rt Closet": "leslie rotativo rotary", "Rotary-Z": "leslie rotativo",
+    "Chorus": "coro", "StereoCho": "coro chorus", "VintageCE": "coro chorus", "Ensemble": "coro chorus",
+    "BendCho": "coro chorus", "Cho+Dly": "coro chorus", "Cho+Rev": "coro chorus", "CHO&REV": "coro chorus",
+    "MonoSynth": "sintetizador", "Z-Syn": "sintetizador synth", "Z-Organ": "orgao organ",
+    "Tremolo": "tremolo", "DuoTrem": "tremolo", "Tremolo-Z": "tremolo", "TRM&PHSR": "tremolo phaser",
+    "Vibrato": "vibrato", "TheVibe": "univibe vibrato", "Slicer": "tremolo",
+}
+
+
+def search_words(e):
+    """The extra words the search takes for effect e (its category's and its gear's)."""
+    return (CAT_WORDS.get(e.cat, "") + " " + GEAR_WORDS.get(e.name, "")).split()
+
+
 def is_empty(eid):
     return eid in EMPTY
 
@@ -144,14 +186,14 @@ def with_nam(effects, option="full", n_irs=NAM_IRS):
     return effects
 
 
-def catalogue_for(base, slot9, irs=None):
+def catalogue_for(base, slot9, irs=None, unknown_irs=10):
     """What ID 9 is on the pedal (Configurações): "cabir", "nam_full", "nam_eco" or "bomber".
     irs: the display names of the IRs flashed with it, when known (sets the IR knob's range)."""
     if slot9 == "bomber":
         return base
     if slot9 in ("nam_full", "nam_eco"):
         return with_nam(base, slot9[4:], NAM_IRS if irs is None else len(irs))
-    return with_cabir(base, 10 if not irs else len(irs))
+    return with_cabir(base, unknown_irs if not irs else len(irs))
 
 
 def ir_shown(slot9, irs, value):

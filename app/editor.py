@@ -29,13 +29,19 @@ def fold(text):
 
 def matches(query, e):
     """True if every word of the query is in the effect's name or category; also without spaces
-    and dashes, so "tscream" finds "TS Scream" and "z wild" finds "ZWild"."""
+    and dashes, so "tscream" finds "TS Scream" and "z wild" finds "ZWild". A word of 3 letters or more
+    also finds the effect when one of its search words starts with it (effects.search_words):
+    "distorção" finds the drives, "eco" the delays, "marshall" the Marshall amps."""
     q = fold(query).split()
     if not q:
         return True
     hay = fold(f"{e.name} {e.cat_label}")
     flat = re.sub(r"[\s\-_.]", "", hay)
-    return all(w in hay or re.sub(r"[\-_.]", "", w) in flat for w in q) or "".join(q) in flat
+    if "".join(q) in flat:
+        return True
+    extra = effects.search_words(e)
+    return all(w in hay or re.sub(r"[\-_.]", "", w) in flat or (len(w) >= 3 and any(x.startswith(w) for x in extra))
+               for w in q)
 
 
 def label(text="", name=None, wrap=False):
@@ -904,7 +910,7 @@ class EditorPage(QWidget):
         v.addWidget(label(t("Biblioteca de efeitos", "Effect library"), "h2"))
         self.fx_search = QLineEdit()
         self.fx_search.setObjectName("search")
-        self.fx_search.setPlaceholderText(t("Buscar efeito (nome ou tipo)", "Search effect (name or type)"))
+        self.fx_search.setPlaceholderText(t("Buscar efeito (nome, tipo ou equipamento)", "Search effect (name, type or gear)"))
         self.fx_search.setClearButtonEnabled(True)
         self.fx_search.setToolTip(t("Enter coloca o primeiro resultado no slot selecionado · ↓ vai para a lista · Esc limpa", "Enter puts the first result in the selected slot · ↓ goes to the list · Esc clears"))
         self.fx_search.textChanged.connect(lambda _t: self._refresh_library())
@@ -963,13 +969,10 @@ class EditorPage(QWidget):
 
     @property
     def catalogue(self):
-        key = self.win.cfg.get("slot9") or ("cabir" if self.win.cfg.get("cabir", True) else "bomber")
-        if self.spec is patch.G5 and key not in ("cabir", "bomber"):
-            key = "bomber"                  # no NAM image for the G5 (yet)
-        irs = self.win.cfg.get("slot9_irs")
+        key, irs = settings.slot9(self.win.cfg, self.spec.pedal)    # each pedal has its own (G5: CabIR or Bomber)
         ck = (self.spec.pedal, key, tuple(irs) if irs is not None else None)
-        if ck != self._cat_key:
-            self._cat_key, self._cat = ck, effects.catalogue_for(self.fx, key, irs)
+        if ck != self._cat_key:                 # IRs not known: the G5's CabIR takes up to 14, the IR knob goes that far
+            self._cat_key, self._cat = ck, effects.catalogue_for(self.fx, key, irs, 14 if self.spec is patch.G5 else 10)
         return self._cat
 
     @property
@@ -1001,8 +1004,7 @@ class EditorPage(QWidget):
     def _shown(self, eid, name, value):
         """A knob's value as the pedal shows it; ID 9's IR knob by the IR's name, when known."""
         if eid == effects.CABIR_ID and name == "IR":
-            key = self.win.cfg.get("slot9") or "cabir"
-            text = effects.ir_shown(key, self.win.cfg.get("slot9_irs"), value)
+            text = effects.ir_shown(*settings.slot9(self.win.cfg, self.spec.pedal), value)
             if text:
                 return text
         return str(effects.shown(name, value))

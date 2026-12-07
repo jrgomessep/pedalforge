@@ -212,3 +212,26 @@ class G5FindingsTest(unittest.TestCase):
         self.assertTrue(fx[effects.G5_EMPTY].empty and fx[effects.THRU].empty)
         self.assertEqual(fx[effects.G5_EMPTY].name, fx[effects.THRU].name)
         self.assertEqual(fx[161].budget, 0.0)       # Echo-Z: slot 9 has DSP of its own
+
+
+class Slot9PerPedalTest(unittest.TestCase):
+    """What ID 9 is, kept per pedal: a G3 with NAM must not turn the G5's CabIR into a Bomber."""
+
+    def test_each_pedal_keeps_its_own(self):
+        from app import settings
+        cfg = dict(settings.DEFAULTS)
+        settings.set_slot9(cfg, "g3", "nam_full", ["A", "B"])
+        self.assertEqual(settings.slot9(cfg, "g3"), ("nam_full", ["A", "B"]))
+        self.assertEqual(settings.slot9(cfg, "g5"), ("cabir", None))
+        settings.set_slot9(cfg, "g5", "cabir", ["MARSHA G12", "ORANGE 4x12"])
+        self.assertEqual(settings.slot9(cfg, "g5")[1], ["MARSHA G12", "ORANGE 4x12"])
+        self.assertEqual(settings.slot9(cfg, "g3")[0], "nam_full")
+        cfg["slot9_g5"] = "nam_eco"                 # no NAM image for the G5: read as CabIR
+        self.assertEqual(settings.slot9(cfg, "g5")[0], "cabir")
+
+    def test_g5_cabir_catalogue(self):
+        fx = effects.load(pedal="g5")
+        cat = effects.catalogue_for(fx, "cabir", None, 14)
+        self.assertEqual(cat[effects.CABIR_ID].name, "CabIR")
+        self.assertEqual([p[:2] for p in cat[effects.CABIR_ID].params], [("IR", 13), ("HPF", 10), ("LPF", 10), ("Level", 150)])
+        self.assertEqual(effects.catalogue_for(fx, "cabir", ["a"] * 5, 14)[effects.CABIR_ID].params[0][1], 4)
