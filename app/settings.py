@@ -18,7 +18,8 @@ DEFAULTS = {
     "wheel_invert": False,
     "live_edit": True,                   # changes play on the pedal at once
     "confirm_store": True,
-    "auto_save": True,                   # leaving an edited patch keeps the changes (off: asks)
+    "auto_save": True,                   # G3: leaving an edited patch keeps the changes (off: asks)
+    "auto_save_g5": False,               # the same for the G5, off by default (a G5 often runs with AUTO SAVE off)
     "library_fit_only": False,           # effect library: hide the effects that do not fit the patch's DSP
     "ir_taps": 1024, "ir_normalize": True, "ir_trim": True,
     "check_updates": True,
@@ -75,6 +76,15 @@ def slot9(cfg, pedal):
         kind = cfg.get("slot9_g5") or "cabir"
         return (kind if kind in ("cabir", "nam_full", "bomber") else "cabir"), cfg.get("slot9_irs_g5")
     return cfg.get("slot9") or "cabir", cfg.get("slot9_irs")
+
+
+def auto_save(cfg, pedal):
+    """The editor's "Salvar automaticamente" on that pedal ("g3" / "g5"): each pedal keeps its own."""
+    return bool(cfg.get("auto_save_g5") if pedal == "g5" else cfg.get("auto_save"))
+
+
+def set_auto_save(cfg, pedal, on):
+    cfg["auto_save_g5" if pedal == "g5" else "auto_save"] = bool(on)
 
 
 def set_slot9(cfg, pedal, kind, irs):

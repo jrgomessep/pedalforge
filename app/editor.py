@@ -759,11 +759,12 @@ class EditorPage(QWidget):
         row.addLayout(col)
         row.addStretch(1)
         self.auto_save = Toggle(t("Salvar automaticamente", "Auto save"))
-        self.auto_save.setChecked(bool(self.win.cfg["auto_save"]))
+        self.auto_save.setChecked(settings.auto_save(self.win.cfg, self.spec.pedal))
         self.auto_save.setToolTip(
             t("Ligado: ao trocar de patch (no app ou na chave da pedaleira) as mudanças do patch que você deixou "
             "ficam gravadas.\nDesligado: ao trocar pelo app ele pergunta se grava; trocando pela chave, as "
-            "mudanças são descartadas.\nVale com o AUTO SAVE da pedaleira ligado ou desligado.", "On: when you change patch (in the app or on the pedal's switch) the changes to the patch you left are kept.\nOff: changing from the app asks whether to save; changing on the switch discards the changes.\nWorks with the pedal's AUTO SAVE on or off."))
+            "mudanças são descartadas.\nVale com o AUTO SAVE da pedaleira ligado ou desligado. Cada pedaleira guarda o seu "
+            "(na G5 começa desligado).", "On: when you change patch (in the app or on the pedal's switch) the changes to the patch you left are kept.\nOff: changing from the app asks whether to save; changing on the switch discards the changes.\nWorks with the pedal's AUTO SAVE on or off. Each pedal keeps its own (off at first on the G5)."))
         self.auto_save.toggled.connect(self._set_auto_save)
         row.addWidget(self.auto_save)
         self.btn_reload = QPushButton(t("Ler de novo", "Read again"))
@@ -1032,6 +1033,7 @@ class EditorPage(QWidget):
                                                "patches in the backups folder."), 15000)
         if self.patches.count() != self.spec.patches:
             self._fill_patches()
+        self._sync_auto_save()
         self.banner.hide()
 
     def _disconnected(self, reason):
@@ -1066,6 +1068,8 @@ class EditorPage(QWidget):
         return self.win.cfg.setdefault("patch_names", {}).setdefault(self.win.cfg.get("pedal") or "g3", {})
 
     def _fill_patches(self):
+        if hasattr(self, "auto_save"):          # the pedal may have changed: its own auto save
+            self._sync_auto_save()
         names = self._names()
         self.patches.clear()
         for n in range(self.spec.patches):
@@ -1122,7 +1126,7 @@ class EditorPage(QWidget):
         """What patch self.program must stay as in memory once left: the screen (save) or the stored
         copy (discard), or None if the user cancelled. The pedal's own AUTO SAVE may store the changes
         when the patch changes, or not; writing the answer afterwards (08) gives the same result either way."""
-        save = bool(self.win.cfg["auto_save"])
+        save = self.auto_saving
         if not save and ask:
             box = QMessageBox(QMessageBox.Question, "PedalForge",
                               t(f"O patch {self.lb(self.program)} ({self.patch.name}) tem mudanças que não foram salvas.", f"Patch {self.lb(self.program)} ({self.patch.name}) has changes that were not saved."),
@@ -1143,18 +1147,30 @@ class EditorPage(QWidget):
         otherwise the pedal gets the stored patch back (or its AUTO SAVE would keep the changes later)."""
         if not self.live.is_connected or not self.edited:
             return
-        if self.win.cfg["auto_save"]:
+        if self.auto_saving:
             self.live.put_memory(self.program, copy.deepcopy(self.patch))
         else:
             self.live.send_patch(copy.deepcopy(self.stored_copy))
 
+    @property
+    def auto_saving(self):
+        """The "Salvar automaticamente" of the pedal in use."""
+        return settings.auto_save(self.win.cfg, self.spec.pedal)
+
     def _set_auto_save(self, on):
-        self.win.cfg["auto_save"] = bool(on)
+        settings.set_auto_save(self.win.cfg, self.spec.pedal, on)
         settings.save(self.win.cfg)
         self._refresh_foot()
 
+    def _sync_auto_save(self):
+        """The toggle shows the setting of the pedal in use (each pedal keeps its own)."""
+        self.auto_save.blockSignals(True)
+        self.auto_save.setChecked(self.auto_saving)
+        self.auto_save.blockSignals(False)
+        self._refresh_foot()
+
     def _refresh_foot(self):
-        if self.win.cfg["auto_save"]:
+        if self.auto_saving:
             text = t("Salvar automaticamente: ao trocar de patch as mudanças ficam gravadas", "Auto save: changing patch keeps the changes")
         else:
             text = t("Sem salvar automaticamente: só fica gravado com Salvar no pedal (ao trocar, o app pergunta)", "No auto save: changes are kept only with Save to pedal (when changing, the app asks)")
@@ -1186,7 +1202,7 @@ class EditorPage(QWidget):
         if self.program >= 0 and n != self.program and self.edited:
             old, keep = self.program, self._leave(ask=False)
             self.live.put_memory(old, keep)
-            what = t("gravadas", "kept") if self.win.cfg["auto_save"] else t("descartadas", "discarded")
+            what = t("gravadas", "kept") if self.auto_saving else t("descartadas", "discarded")
             self.win.statusBar().showMessage(t(f"Mudanças do patch {self.lb(old)} {what}.", f"Changes to patch {self.lb(old)} {what}."), 6000)
         self.patch_no.setText(t(f"Patch {self.lb(n)} · carregando...", f"Patch {self.lb(n)} · loading..."))
 

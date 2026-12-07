@@ -76,3 +76,15 @@ class G5NamAppTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoSavePerPedalTest(unittest.TestCase):
+    def test_each_pedal_keeps_its_own(self):
+        sys.path.insert(0, str(ROOT))
+        from app import settings
+        cfg = dict(settings.DEFAULTS)
+        self.assertTrue(settings.auto_save(cfg, "g3"))
+        self.assertFalse(settings.auto_save(cfg, "g5"))          # off by default on the G5
+        settings.set_auto_save(cfg, "g5", True)
+        settings.set_auto_save(cfg, "g3", False)
+        self.assertEqual((settings.auto_save(cfg, "g3"), settings.auto_save(cfg, "g5")), (False, True))
