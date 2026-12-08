@@ -169,7 +169,7 @@ def main():
     ap.add_argument("--nam-host", type=int, choices=sorted(HOSTS), default=TARGET_ID,
                     help="the effect whose entry the NAM takes (default 9, Bomber)")
     ap.add_argument("--cabir-host", type=int, choices=sorted(HOSTS), default=TARGET_ID,
-                    help="the effect whose entry CabIR takes (default 9, Bomber; another one needs --nam)")
+                    help="the effect whose entry CabIR takes (default 9, Bomber)")
     ap.add_argument("--nam-cost", type=float, help="declared DSP cost (default: the option's, as on the G3)")
     ap.add_argument("--zero-section", action="store_true",
                     help="growth test: new section with zeros only, no CabIR")
@@ -311,8 +311,6 @@ def main():
 
     if a.nam_host == a.cabir_host and a.cabir and (a.nam or a.nam_built):
         ap.error("CabIR and the NAM need different hosts")
-    if a.cabir and a.cabir_host != TARGET_ID and not (a.nam or a.nam_built):
-        ap.error("CabIR alone only takes Bomber (ID 9): its knob page needs the NAM's dispatcher otherwise")
 
     # ---- CabIR (code in Bomber's audio area, section in the free window: at 0xC0190000 alone,
     # at 0xC0195000 beside the NAM with the --dual model)
@@ -344,6 +342,16 @@ def main():
         if struct.unpack_from("<I", mem.raw(bomber + REC, REC), 32)[0] != model.code_addr:
             sys.exit(f"Bomber's audio routine is not at {model.code_addr:#x}, where the model's code goes")
         patch(model.code_addr, model.code, f"CabIR code ({len(model.code)} B) in Bomber's area")
+        if not dual:                                   # its knob page compares with the host's ID in this word
+            host_addr = json.loads(Path(MODEL).read_text(encoding="utf-8")).get("host_id_addr")
+            if host_addr is None:
+                if a.cabir_host != TARGET_ID:
+                    sys.exit("this CabIR model only takes Bomber (no host_id_addr)")
+            else:
+                host_addr = int(host_addr, 16)
+                if not model.code_addr + len(model.code) <= host_addr == model.code_limit:   # the word right after the code area
+                    sys.exit("the host ID word is not past CabIR's code")
+                patch(host_addr, struct.pack("<i", a.cabir_host), f"CabIR: host ID {a.cabir_host} at {host_addr:#x}")
         for stub in ("cabir_cond", "cabir_draw"):          # the C functions the stubs branch to
             cab_sym[stub + "_c"] = branch_target(model.code, model.code_addr, cab_sym[stub])
             if not model.sec_lo <= cab_sym[stub + "_c"] < model.sec_lo + len(section):
@@ -431,16 +439,21 @@ def main():
         struct.pack_into("<iiII", nam_sec[1], o, *cfg)
         print(f"NAM: nam_ui_cfg = NAM ID {cfg[0]}, CabIR ID {cfg[1]}, cond {cfg[2]:#x}, draw {cfg[3]:#x}")
         ui_patch(sym, "nam_cond", "nam_draw")
-        # Bomber's audio area holds CabIR's code: if Bomber hosts nothing, it plays dry
-        if a.cabir and TARGET_ID not in (a.nam_host, a.cabir_host):
-            entry = mem.u32(IDS + 4 * TARGET_ID)
-            d = bytearray(mem.raw(entry + REC, REC))
-            d[0:12] = b"Vazio".ljust(12, b"\0")
-            struct.pack_into("<I", d, 32, sym["nam_empty"])
-            patch(entry + REC, bytes(d), f"Bomber: name Vazio, audio -> nam_empty={sym['nam_empty']:#x} "
-                                         "(its area holds CabIR's code)")
     elif a.cabir:
         ui_patch(cab_sym, "cabir_cond", "cabir_draw")
+    # Bomber's audio area holds CabIR's code: if Bomber hosts nothing, it plays dry ("Vazio")
+    if a.cabir and TARGET_ID not in ((a.nam_host,) if nam_sec is not None else ()) + (a.cabir_host,):
+        if nam_sec is not None:
+            empty, ename = sym["nam_empty"], "nam_empty"
+        else:
+            empty, ename = cab_sym.get("cabir_empty"), "cabir_empty"
+            if empty is None:
+                sys.exit("this CabIR model has no cabir_empty: it only takes Bomber")
+        entry = mem.u32(IDS + 4 * TARGET_ID)
+        d = bytearray(mem.raw(entry + REC, REC))
+        d[0:12] = b"Vazio".ljust(12, b"\0")
+        struct.pack_into("<I", d, 32, empty)
+        patch(entry + REC, bytes(d), f"Bomber: name Vazio, audio -> {ename}={empty:#x} (its area holds CabIR's code)")
 
     # ---- display art: over the host's own art (its effect is gone, so nothing else shows it), and
     # the host's image struct gets Z-Organ's knob boxes

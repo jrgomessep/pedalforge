@@ -44,6 +44,7 @@ CODE = (0xC002CB40, 0xC002D380)
 MAGIC = 0xCAB1BA53                                           # loader bank (format 3)
 SYMBOLS = ("cabir_p24", "cabir_cond", "cabir_draw", "cabir_bank", "cabir_bank_name",
             "cabir_bank_samples")
+OPTIONAL = ("cabir_empty",)                                  # only in builds that define CABIR_HOST_ADDR (G5)
 
 
 def bank_c(nir_max, irs):
@@ -116,6 +117,11 @@ SECTIONS {{ .text > BOMBER, align(32)
         s = alloc[n]
         sec[s["addr"] - SEC_LO:s["addr"] - SEC_LO + s["size"]] = data[s["off"]:s["off"] + s["size"]]
     sym = {n: symbol(data, secs, n) for n in SYMBOLS}
+    for n in OPTIONAL:
+        try:
+            sym[n] = symbol(data, secs, n)
+        except SystemExit:
+            pass
     code = data[t["off"]:t["off"] + t["size"]]
     code += bytes(-len(code) % 4)
     return dict(code=code, section=bytes(sec), sym=sym,

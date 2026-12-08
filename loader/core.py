@@ -516,7 +516,7 @@ def _process_irs(project, model, art, log):
     return proc, room
 
 
-def generate(fw, project, output, model=None, fits=None, log=print, editshare=None):
+def generate(fw, project, output, model=None, fits=None, log=print, editshare=None, cabir_host=9):
     """Generates <output>/bin_resource_mod.bin for fw.pedal. fits: {n_cab: fit_cab result} already
     computed (missing ones are computed here). editshare: an Edit&Share folder the user chose
     (else it is looked up). Returns the path of the .bin."""
@@ -551,7 +551,7 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
     elif project.irs:                                            # G5: g5_image.py builds the section and the patches
         _, room = _process_irs(project, model, b"", log)
         Project(irs=project.irs).save(tmp / "cabir_irs.json")
-        args += ["--cabir", str(tmp / "cabir_irs.json")]
+        args += ["--cabir", str(tmp / "cabir_irs.json"), "--cabir-host", str(cabir_host)]
         log(t("secao nova: {n} de {size} B ({free} B livres)", n=room["total"], size=model.sec_tam,
               free=room["free"]))
     fits = dict(fits or {})
@@ -572,7 +572,9 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
             args += ["--label", f"{n}={'/'.join(swap.label)}"]
     _run_builder(fw, output, args, log)
     project.save(output / "loader_project.json")
-    if project.irs:
+    if project.irs and cabir_host != 9:
+        log(t("Edit&Share: o CabIR no lugar de outro efeito que não o Bomber não tem arquivos para ele"))
+    elif project.irs:
         editshare_files(pedal, project, output, log, editshare)
     return output / "bin_resource_mod.bin"
 

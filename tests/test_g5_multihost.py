@@ -61,9 +61,27 @@ class G5MultiHostTest(unittest.TestCase):
         r, _ = self.build("--cabir", str(self.project5), "--cabir-host", "9", "--nam", str(CAPTURE))
         self.assertNotEqual(r.returncode, 0)
 
-    def test_cabir_alone_only_bomber(self):
-        r, _ = self.build("--cabir", str(PROJECT), "--cabir-host", "2")
-        self.assertNotEqual(r.returncode, 0)
+    def test_cabir_alone_in_monosynth(self):
+        r, out = self.build("--cabir", str(PROJECT), "--cabir-host", "11")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        mem = Mem.from_ais((out / "bin_resource_mod.bin").read_bytes())
+        self.assertEqual([name_of(mem, i) for i in (2, 9, 11)], ["Z-Organ", "Vazio", "CabIR"])
+        model = json.loads((ROOT / "g5" / "cabir_model_g5.json").read_text(encoding="utf-8"))
+        self.assertEqual(mem.u32(int(model["host_id_addr"], 16)), 11)
+        report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(report["flash"]["end"], "0x136000")
+
+    def test_cabir_alone_in_bomber_14_irs(self):
+        proj = json.loads(PROJECT.read_text(encoding="utf-8"))
+        proj["irs"] = (proj["irs"] * 2)[:14]
+        p14 = Path(tempfile.mkdtemp(prefix="g5_p14_")) / "p14.json"
+        p14.write_text(json.dumps(proj), encoding="utf-8")
+        r, out = self.build("--cabir", str(p14))
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        mem = Mem.from_ais((out / "bin_resource_mod.bin").read_bytes())
+        model = json.loads((ROOT / "g5" / "cabir_model_g5.json").read_text(encoding="utf-8"))
+        self.assertEqual(mem.u32(int(model["host_id_addr"], 16)), 9)
+        self.assertEqual(name_of(mem, 9), "CabIR")
 
 
 if __name__ == "__main__":
