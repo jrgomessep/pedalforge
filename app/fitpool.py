@@ -20,6 +20,12 @@ _pool = None
 _lock = threading.Lock()
 
 
+def _one_thread():
+    """Worker start: one BLAS thread each (processes x BLAS threads can run out of memory)."""
+    for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ[k] = "1"
+
+
 def _ready():
     import g3_cab_fit  # noqa: F401  (loads numpy/scipy in the worker)
     return True
@@ -31,7 +37,7 @@ def get():
     with _lock:
         if _pool is None and WORKERS > 1:
             try:
-                _pool = ProcessPoolExecutor(WORKERS)
+                _pool = ProcessPoolExecutor(WORKERS, initializer=_one_thread)
             except (OSError, NotImplementedError):
                 return None
         return _pool

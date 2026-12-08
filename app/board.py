@@ -219,8 +219,12 @@ class SlotWidget(QWidget):
         what = self._hit(e.position())
         if what and what[0] == "knob" and what[1] < len(self.effect.params):
             name, mx, _ = self.effect.params[what[1]]
-            self.setToolTip(t(f"{name}: {effects.shown(name, self.knobs[what[1]])} (de {effects.shown(name, mx)}) · "
-                            "roda do mouse gira", f"{name}: {effects.shown(name, self.knobs[what[1]])} (of {effects.shown(name, mx)}) · mouse wheel turns it"))
+            val = self.knobs[what[1]]
+            if name == "CAB" and self.effect.cat == "amp" and not self.effect.custom:
+                self.setToolTip(f"CAB: {val} · {effects.cab_shown(val)} · " + t("roda do mouse gira", "mouse wheel turns it"))
+            else:
+                self.setToolTip(t(f"{name}: {effects.shown(name, val)} (de {effects.shown(name, mx)}) · "
+                                "roda do mouse gira", f"{name}: {effects.shown(name, val)} (of {effects.shown(name, mx)}) · mouse wheel turns it"))
             self.setCursor(Qt.SizeVerCursor)
         else:
             self.setToolTip(t("Clique para editar · arraste para trocar de lugar", "Click to edit · drag to move it")

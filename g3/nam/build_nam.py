@@ -142,7 +142,8 @@ def generate_kernel(repo, model, work, steps=8):
     meta = root.get("metadata") or {}
     return weights, dict(sample_rate=root.get("sample_rate"), name=meta.get("name"),
                          modeled_by=meta.get("modeled_by"), gear_make=meta.get("gear_make"),
-                         gear_model=meta.get("gear_model"))
+                         gear_model=meta.get("gear_model"), gear_type=meta.get("gear_type"),
+                         tone_type=meta.get("tone_type"))
 
 
 def split_weights(weights):
@@ -228,7 +229,8 @@ def read_capture(path):
     meta = root.get("metadata") or {}
     return weights, dict(sample_rate=root.get("sample_rate"), name=meta.get("name"),
                          modeled_by=meta.get("modeled_by"), gear_make=meta.get("gear_make"),
-                         gear_model=meta.get("gear_model"))
+                         gear_model=meta.get("gear_model"), gear_type=meta.get("gear_type"),
+                         tone_type=meta.get("tone_type"))
 
 
 def fit_ir(path, pool=None, progress=None):
@@ -245,26 +247,67 @@ def fit_ir(path, pool=None, progress=None):
                 rms=round(float(rms), 3), max=round(float(mx), 3))
 
 
+def _one_thread():
+    """Pool worker start: one BLAS thread each (many processes x many BLAS threads ran out of memory)."""
+    for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ[k] = "1"
+
+
 def fit_irs(paths):
+    """Fits the IRs, the restarts spread over up to 8 processes (as the app's fitpool); serially when the
+    processes can't run (the result is the same)."""
     from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
     out = []
-    with ProcessPoolExecutor() as pool:
+    workers = max(1, min(8, (os.cpu_count() or 2) - 1))
+    pool = ProcessPoolExecutor(workers, initializer=_one_thread) if workers > 1 else None
+    try:
         for path in paths:
             try:
-                ir = fit_ir(path, pool)
+                try:
+                    ir = fit_ir(path, pool)
+                except BrokenProcessPool:
+                    print("  (worker processes failed; fitting in this process)", flush=True)
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    pool = None
+                    ir = fit_ir(path, None)
             except ValueError as e:
                 sys.exit(str(e))
             print(f"  IR {len(out) + 1}: {ir['name']}: fit RMS {ir['rms']:.2f} dB, max {ir['max']:.2f} dB", flush=True)
             out.append(ir)
+    finally:
+        if pool is not None:
+            pool.shutdown()
     return out
+
+
+def peak_db(secs):
+    """The highest gain (dB) of a fitted cabinet (6 biquads b0 b1 b2 a1 a2), 20 Hz to 20 kHz."""
+    from scipy.signal import sosfreqz
+    sos = np.array([[b0, b1, b2, 1.0, -a1, -a2] for b0, b1, b2, a1, a2 in secs])
+    f, h = sosfreqz(sos, worN=np.geomspace(20, 20000, 2048), fs=48000)
+    return float(20 * np.log10(np.max(np.abs(h)) + 1e-12))
+
+
+def headroom(secs):
+    """The fit sets 0 dB on average from 200 Hz to 3 kHz, but a cabinet's low resonance can stand up to
+    +6..+17 dB above that, and after NAM's full-scale output it clipped (G3, 08/12). A cabinet whose peak
+    is above 0 dB is turned down (in its first biquad's gain) until the peak is 0 dB."""
+    peak = peak_db(secs)
+    if peak <= 0:
+        return [list(sec) for sec in secs]
+    g = 10 ** (-peak / 20)
+    first = [secs[0][0] * g, secs[0][1] * g, secs[0][2] * g, secs[0][3], secs[0][4]]
+    return [first] + [list(sec) for sec in secs[1:]]
 
 
 def cab_tables(irs, room=CAB_MAX_IRS):
     """{symbol: float32 rows} of the .nam_cab tables: `room` cabinets (unused ones zero, the
-    effect only reads the first nam_cab_count) and CabIR's HPF/LPF."""
+    effect only reads the first nam_cab_count; each with its peak at 0 dB at most, see headroom)
+    and CabIR's HPF/LPF."""
     from g3_cab_fit import rbj
     q = 2 ** -0.5
-    ir = [list(x["secs"]) for x in irs] + [[[0.0] * 5] * 6] * (room - len(irs))
+    ir = [headroom(x["secs"]) for x in irs] + [[[0.0] * 5] * 6] * (room - len(irs))
     return {"nam_cab_ir": [v for secs in ir for sec in secs for v in sec],
             "nam_cab_hpf": [v for f in HPF_HZ for v in rbj("hp", f, q)],
             "nam_cab_lpf": [v for f in LPF_HZ for v in rbj("lp", f, q)]}
@@ -599,7 +642,8 @@ def assemble(tpl, weights, irs, mem, name="NAM", cost=None, empty=EMPTY_NAMES):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model", type=Path, help="A2 Lite capture (.nam)")
-    ap.add_argument("--name", default="NAM", help="effect name (up to 7 characters)")
+    ap.add_argument("--name", default="NAM", help="effect name, also drawn on the display: letters "
+                                                    "ACEIMNRVabimoptyz, about 4 (default NAM)")
     ap.add_argument("--option", choices=sorted(OPTIONS), default="full",
                     help="full = full rate, room for one light effect; eco = half rate, room for ~62 more")
     ap.add_argument("--cost", type=float, help="declared DSP cost (default: from --option)")
@@ -636,6 +680,12 @@ def main():
             sys.exit(f"--ir: {f} not found")
     if not 1 <= len(a.name) <= 7 or not a.name.isascii():
         sys.exit("--name: 1 to 7 ASCII characters")
+    from make_art import F57, width
+    bad = sorted(set(a.name) - set(F57))
+    if bad or width(a.name, F57, scl=2) > 66:
+        sys.exit(f"--name {a.name!r}: drawn on the display in a big font that has only the letters "
+                 f"{''.join(sorted(F57))} and fits about 4 of them" + (f" (missing: {''.join(bad)})" if bad else
+                                                                        " (too wide)") + "; e.g. NAM")
     cab = bool(a.ir)
     shipped = template_path(a.option, cab)
     compiling = a.make_template or a.compile or (not a.template and (a.probe or a.steps != opt["steps"]

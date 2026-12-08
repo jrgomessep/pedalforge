@@ -169,6 +169,25 @@ def start_apply(staging, target=None):
                      | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
 
 
+INSTALLER_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8AA3E014-1025-4D08-ADCA-5767DA3089FD}_is1"
+
+
+def sync_installed_version(version=VERSION, key=INSTALLER_KEY):
+    """Installed with the setup (release/installer.iss, per user): after the app updated itself, Windows'
+    list of installed apps still shows the version the setup put there. Writes the running version and
+    returns True when it changed; never raises (no installer, no Windows: nothing to do)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+            if winreg.QueryValueEx(k, "DisplayVersion")[0] == version:
+                return False
+            winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, version)
+            winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, f"PedalForge {version}")
+            return True
+    except (ImportError, OSError):
+        return False
+
+
 def cleanup_after_update():
     """In the new loader, after an update: deletes '<folder>.old' and the staging folder.
     Returns the version it was updated from, or None if this start is not after an update."""
@@ -176,6 +195,7 @@ def cleanup_after_update():
     staging = os.environ.pop("PEDALFORGE_UPDATE_STAGING", None)
     if not packaged():
         return None
+    sync_installed_version()
     folder = app_dir()
     # "<folder>.old" is also removed on later starts, if a cleanup was cut short
     trash = [d for d in [folder.with_name(folder.name + ".old")] if d.exists()]
