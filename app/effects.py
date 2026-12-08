@@ -238,6 +238,19 @@ def ir_shown(slot9, irs, value):
     return irs[value] if 0 <= value < len(irs) else None
 
 
+CAB_NAMES = ["FD COMBO 2x12", "DELUXE-R 1x12", "FD VIBRO 2x10", "US BLUES 4x10", "VX COMBO 2x12", "VX JMI 2x12",
+             "BG CRUNCH 1x12", "MATCH 30 2x12", "CAR DRIVE 1x12", "TW ROCK 1x12", "TONE CITY 4x12", "HW STACK 4x12",
+             "TANGERINE 4x12", "B-BREAKER 2x12", "MS CRUNCH 4x12", "MS 1959 4x12", "MS DRIVE 4x12", "BGN DRIVE 4x12",
+             "BG DRIVE 4x12", "DZ DRIVE 4x12", "ALIEN 4x12", "REVO-1 4x12"]   # the amps' CAB knob, 0..21; 22 = none
+
+
+def cab_shown(value):
+    """The amps' CAB knob by its cabinet's name, as the pedal shows it."""
+    if 0 <= value < len(CAB_NAMES):
+        return CAB_NAMES[value]
+    return "NO CAB" if value == len(CAB_NAMES) else str(value)
+
+
 EQ_GAINS = {"160", "400", "800", "3.2k", "6.4k", "12k", "Gain1", "Gain2"}   # formatter 0xc0023a10, 0..24
 
 

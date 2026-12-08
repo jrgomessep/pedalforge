@@ -18,11 +18,20 @@ echo Gerando / building PedalForge %VER% ...
 set "ZIP=dist\PedalForge-%VER%-win64.zip"
 rem the .zip (with LEIA-ME.txt) and its .sha256: release\package.py, the same as the release workflow
 "%PY%" release\package.py || goto error
+rem the installer (Inno Setup 6: winget install JRSoftware.InnoSetup), when it is on this PC
+set "ISCC="
+for %%d in ("%LOCALAPPDATA%\Programs\Inno Setup 6" "%ProgramFiles(x86)%\Inno Setup 6" "%ProgramFiles%\Inno Setup 6") do if exist "%%~d\ISCC.exe" set "ISCC=%%~d\ISCC.exe"
+if defined ISCC (
+  "%ISCC%" /Q /DAppVersion=%VER% release\installer.iss || goto error
+) else (
+  echo Inno Setup nao encontrado: instalador nao gerado / Inno Setup not found: no installer.
+)
 echo.
 echo Pronto / done:
 echo   dist\Loader Zoom\PedalForge.exe   (teste antes / test it first)
 echo   %ZIP%
 echo   %ZIP%.sha256
+if defined ISCC echo   dist\PedalForge-%VER%-setup.exe
 pause
 exit /b 0
 :error

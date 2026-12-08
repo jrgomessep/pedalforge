@@ -32,8 +32,12 @@ DEFAULTS = {
     "slot9_g5": "cabir",                 # the same for the G5 (cabir, nam_full or bomber: its NAM is full rate only)
     "slot9_irs_g5": None,
     "hosts_g5": None,                    # G5 with NAM and/or CabIR in chosen effects: {"9": [kind, irs], "2": [...]}
+    "rig": {},                           # what PedalForge flashed on each pedal, for the tone assistant (settings.rig)
+    "last_flash": {},                    # the last image flashed on each pedal, as a reference (settings.last_flash)
     "language": "",                      # "" = Windows' language, "pt" or "en" (the tour and new screens so far)
     "tour_done": False,                  # first-run tour: shown at every start until "Não mostrar mais"
+    "ai_tip_alert": True,                # an alert when a NAM capture or cabinet IR would suit the tone better
+    "ai_setup": {},                      # the player's gear (ai_tone.Setup)
     "nam": {},                           # Firmware > NAM: {capture, option, irs} (core.NamProject without format)
 }
 OLD_BACKUPS = DIR / "backups"            # where backups went before backup_dir existed
@@ -98,6 +102,55 @@ def set_slot9(cfg, pedal, kind, irs):
         cfg["hosts_g5"] = None
     else:
         cfg["slot9"], cfg["slot9_irs"] = kind, irs
+    if isinstance(cfg.get("rig"), dict):          # chosen by hand: the capture and IR files are not known
+        cfg["rig"].pop(pedal, None)
+
+
+def rig(cfg, pedal):
+    """What PedalForge flashed on that pedal, for the tone assistant: {"nam": the capture's name,
+    "label": its name on the art, "ir_files": {"effect ID": [IR file names]}}; {} when not known.
+    Each pedal keeps its own (set by set_rig when an image is flashed)."""
+    r = (cfg.get("rig") or {}).get(pedal)
+    if isinstance(r, dict):
+        return r
+    # settings from before 2.7: one NAM page for both pedals; its capture is this pedal's only when no
+    # other pedal has a NAM
+    def has_nam(p):
+        return any(k.startswith("nam") for k, _ in hosts(cfg, p).values())
+    cap = (cfg.get("nam") or {}).get("capture") or ""
+    other = "g3" if pedal == "g5" else "g5"
+    if cap and has_nam(pedal) and not has_nam(other):
+        return {"nam": Path(cap).stem}
+    return {}
+
+
+def set_rig(cfg, pedal, r):
+    if not isinstance(cfg.get("rig"), dict):
+        cfg["rig"] = {}
+    cfg["rig"][pedal] = r
+
+
+def last_flash(cfg, pedal):
+    """The last image PedalForge flashed on that pedal: {"date", "original", "mode", "project" (the
+    CabIR list and CAB swaps, core.Project json), "nam" (core.NamProject json or None), "image" (its kept
+    copy or ""), "sha256", "boost"}; {} when not known."""
+    r = (cfg.get("last_flash") or {}).get(pedal)
+    return r if isinstance(r, dict) else {}
+
+
+def g3_running_boost(cfg):
+    """Whether the G3 runs at 372 MHz now (the editor's limit 260): what the last image PedalForge flashed on
+    it says (the original firmware is 300 MHz); with no record, the setting (images built from now on)."""
+    rec = last_flash(cfg, "g3")
+    if rec:
+        return bool(rec.get("boost")) and not rec.get("original")
+    return bool(cfg.get("g3_boost"))
+
+
+def set_last_flash(cfg, pedal, rec):
+    if not isinstance(cfg.get("last_flash"), dict):
+        cfg["last_flash"] = {}
+    cfg["last_flash"][pedal] = rec
 
 
 HOST_KINDS = ("cabir", "nam_full", "nam_eco", "vazio")

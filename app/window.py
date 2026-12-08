@@ -10,7 +10,7 @@ from .editor import EditorPage
 from .firmware import FirmwarePage
 from .live import Live
 from .settings_page import SettingsPage, apply as apply_settings
-from .start import StartScreen, pedal_name
+from .start import CARDS, StartScreen, pedal_name
 from .widgets import Logo
 
 PAGES = ["Patches", "Firmware", t("Configurações", "Settings")]
@@ -183,6 +183,24 @@ class MainWindow(QMainWindow):
         self.editor_page.before_disconnect()
         self.live.disconnect()
         e.accept()
+
+    def adopt_pedal(self, found):
+        """Another pedal than the chosen one answered the editor (a G3 plugged in where the G5 was): the
+        app switches to it, as if it had been chosen at the start. Not while flashing. True if it switched."""
+        pid = self.cfg.get("pedal")
+        if not found or found.pedal == pid or found.pedal not in {c[0] for c in CARDS if c[0] and c[3]} or self.firmware_page.flashing:
+            return False
+        self.cfg["pedal"] = found.pedal
+        settings.save(self.cfg)
+        if self.pages.currentIndex() == 1:
+            self.firmware_page.refresh()
+        elif self.pages.currentIndex() == 2:
+            self.settings_page.refresh()
+        self.statusBar().showMessage(t(f"{pedal_name(found.pedal)} conectada: o PedalForge passou da "
+                                       f"{pedal_name(pid)} para a {pedal_name(found.pedal)}.",
+                                       f"{pedal_name(found.pedal)} connected: PedalForge switched from the "
+                                       f"{pedal_name(pid)} to the {pedal_name(found.pedal)}."), 10000)
+        return True
 
     def set_found(self, found):
         self.found = found

@@ -5,7 +5,9 @@ Centre: CabIR's IRs as cards (position, display preview, name lines, taps, optio
 response graph opening under the card; the space bar on top. Or the NAM page, or the CAB swap.
 Right: "Gravar na pedaleira" in 3 steps, over USB or with Zoom's updater.
 The work is done by loader/core.py, update.py and zoom_usb.py."""
+import hashlib
 import shutil
+import sys
 import time
 import webbrowser
 from pathlib import Path
@@ -17,7 +19,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
                                QLabel, QLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QRadioButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
-from . import device, fitpool, settings, theme  # noqa: F401  (device puts loader/ on sys.path)
+from . import device, fitpool, settings, theme, tone3000  # noqa: F401  (device puts loader/ on sys.path)
 from .i18n import num, t
 from .plot import ResponsePlot
 from .widgets import Task
@@ -250,6 +252,118 @@ def graph_icon(colour=None):
     return QIcon(pm)
 
 
+G3_LIMITS = {False: 210, True: 260}           # the G3's DSP limit: original (300 MHz) / unlocked (372 MHz)
+
+
+def g3_nam_option_text(key, boost):
+    """The G3's NAM option button: its cost and the DSP left for the other effects, in the processing mode
+    the G3 runs (the other mode in brackets)."""
+    cost = core.nam_cost(key)
+    room = {b: round(G3_LIMITS[b] - cost) for b in (False, True)}
+    title = t("Completa", "Full") if key == "full" else t("Econômica", "Economy")
+    sound = (t("Som fiel da captura (44,1 kHz).", "The capture's own sound (44.1 kHz).") if key == "full" else
+             t("A rede em meia taxa: som mais escuro (os agudos acima de 4 kHz caem).",
+               "The network at half rate: darker (highs above 4 kHz drop)."))
+    fits = {28: t("um efeito leve (delay, reverb Spring, chorus ou gate)", "one light effect (delay, Spring reverb, chorus or gate)"),
+            62: t("um drive e mais 2 ou 3 efeitos", "a drive and 2 or 3 more effects"),
+            78: t("um drive e mais 2 efeitos leves", "a drive and 2 more light effects"),
+            112: t("um drive e mais 4 ou 5 efeitos", "a drive and 4 or 5 more effects")}
+    now, other = room[boost], room[not boost]
+    what = fits.get(now, "")
+    line = (t(f"Sobram {now} de DSP", f"{now} of DSP left") + (f": {what}" if what else "") + ". "
+            + (t(f"(No processamento original: {other}.)", f"(With the original processing: {other}.)") if boost else
+               t(f"(Com o processamento liberado: {other}.)", f"(With the unlocked processing: {other}.)")))
+    return f"{title} · {t('custo', 'cost')} {cost:.0f}\n{sound}\n{line}"
+
+
+T3K_DIR = Path(__file__).parent / "assets" / "tone3000"
+
+
+def t3k_credit_label():
+    """A line under a file that came from TONE3000: tone, creator (links) and license."""
+    lab = QLabel()
+    lab.setObjectName("faint")
+    lab.setTextFormat(Qt.RichText)
+    lab.setOpenExternalLinks(True)
+    lab.setWordWrap(True)
+    lab.hide()
+    return lab
+
+
+def set_t3k_credit(lab, path):
+    info = tone3000.credit(path)
+    lab.setText(tone3000.credit_text(info) if info else "")
+    lab.setVisible(bool(info))
+
+
+def bring_to_front(win):
+    """PedalForge back in front after the browser (TONE3000): Windows only lets the foreground app hand the
+    focus over, so the input of the window in front is borrowed for a moment (AttachThreadInput)."""
+    if win is None:
+        return
+    if win.isMinimized():
+        win.showNormal()
+    win.raise_()
+    win.activateWindow()
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+        hwnd = int(win.winId())
+        fg = user32.GetForegroundWindow()
+        if not fg or fg == hwnd:
+            return
+        theirs = user32.GetWindowThreadProcessId(fg, None)
+        ours = kernel32.GetCurrentThreadId()
+        user32.AttachThreadInput(ours, theirs, True)
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            user32.AttachThreadInput(ours, theirs, False)
+    except (OSError, AttributeError, ValueError):
+        pass
+
+
+def t3k_button(text, tip):
+    """A "Procurar no TONE3000" button with TONE3000's compact T3K mark."""
+    b = QPushButton(text)
+    b.setIcon(QIcon(str(T3K_DIR / "t3k_logo.png")))
+    b.setIconSize(QSize(30, 10))
+    b.setToolTip(tip)
+    return b
+
+
+def powered_by_t3k(button=None, library=None):
+    """The "Procurar no TONE3000" button, then "Powered by TONE3000" with the full logo and a link to
+    tone3000.com (TONE3000's API terms)."""
+    w = QWidget()
+    h = QHBoxLayout(w)
+    h.setContentsMargins(0, 0, 0, 0)
+    h.setSpacing(8)
+    if button is not None:
+        h.addWidget(button)
+    if library is not None:
+        h.addWidget(library)
+    if button is not None or library is not None:
+        h.addSpacing(8)
+    txt = QLabel(f"<a href='{tone3000.SITE}' style='color:{theme.TEXT3}; text-decoration:none'>Powered by</a>")
+    txt.setTextFormat(Qt.RichText)
+    txt.setOpenExternalLinks(True)
+    h.addWidget(txt)
+    logo = QLabel()
+    pix = QPixmap(str(T3K_DIR / "tone3000_logo.png"))
+    if not pix.isNull():
+        logo.setPixmap(pix.scaledToHeight(14, Qt.SmoothTransformation))
+    logo.setCursor(Qt.PointingHandCursor)
+    logo.setToolTip(tone3000.SITE)
+    logo.mousePressEvent = lambda e: webbrowser.open(tone3000.SITE)
+    h.addWidget(logo)
+    h.addStretch(1)
+    return w
+
+
 class IRCard(QFrame):
     """One IR of the bank, as a card. The graph panel opens under it."""
 
@@ -288,6 +402,8 @@ class IRCard(QFrame):
         mid.setSpacing(8)
         self.file = label("", "h3")
         mid.addWidget(self.file)
+        self.credit = t3k_credit_label()
+        mid.addWidget(self.credit)
         names = QHBoxLayout()
         names.setSpacing(8)
         self.lines = []
@@ -352,6 +468,7 @@ class IRCard(QFrame):
         self.down.setEnabled(k < n - 1)
         self.file.setText(ir.file_name())
         self.file.setToolTip(ir.path)
+        set_t3k_credit(self.credit, ir.path)
         for e, text in zip(self.lines, ir.lines):
             if e.text() != text:
                 e.setText(text)
@@ -576,6 +693,9 @@ class FirmwarePage(QWidget):
         self.nam_read = (None, None, None)   # (path, metadata, error) of the capture last read
         self.nam_suggest = False             # a capture was just chosen: suggest its name for the art
         self.built_hosts = None              # {effect ID: (kind, irs)} the last image replaces
+        self.built_rig = None                # the capture and IR file names in it (settings.rig)
+        self.built_ref = None                # (mode, project json, NAM json or None) of the last image (settings.last_flash)
+        self.restored_for = None             # the pedal whose last flashed list was loaded at start
         self.setAcceptDrops(True)
 
         page = QHBoxLayout(self)
@@ -660,6 +780,56 @@ class FirmwarePage(QWidget):
         v.addLayout(row)
         return h
 
+    # ------------------------------------------------------------ on the pedal now
+    def _on_pedal_card(self):
+        """What PedalForge put on the pedal (NAM, CabIR) and a button to take it off (the original firmware).
+        One card on each page; _fill_on_pedal keeps them current."""
+        card, cv = frame("card", (16, 12, 16, 12), 10, horizontal=True)
+        text = label("", "muted", wrap=True)
+        cv.addWidget(text, 1)
+        b = QPushButton(t("Remover da pedaleira", "Remove from the pedal"))
+        b.setToolTip(t("Grava o firmware original: tira o NAM, o CabIR e as trocas de CAB. Os patches não são apagados.",
+                       "Flashes the original firmware: removes NAM, CabIR and the CAB swaps. Patches are not deleted."))
+        b.clicked.connect(self._flash_original)
+        cv.addWidget(b, 0, Qt.AlignVCenter)
+        if not hasattr(self, "on_pedal"):
+            self.on_pedal = []
+        self.on_pedal.append((card, text, b))
+        return card
+
+    def _fill_on_pedal(self):
+        p = self.pedal
+        hosts = settings.hosts(self.win.cfg, p.id)
+        rig = settings.rig(self.win.cfg, p.id)
+        names = dict(HOST_NAMES)
+        parts = []
+        for eid, (kind, irs) in sorted(hosts.items()):
+            where = t(f"no lugar do {names.get(eid, f'ID {eid}')}", f"in place of the {names.get(eid, f'ID {eid}')}")
+            n = len(irs) if irs else 0
+            nir = t(f", {n} IRs", f", {n} IRs") if n else ""
+            if kind.startswith("nam"):
+                cap = f" \u201c{rig['nam']}\u201d" if rig.get("nam") else ""
+                opt = t("Completa", "Full") if kind == "nam_full" else t("Econômica", "Economy")
+                parts.append(f"<b>NAM</b>{cap} ({opt}{nir}) {where}")
+            elif kind == "cabir":
+                parts.append(f"<b>CabIR</b> ({n} IRs) {where}" if n else f"<b>CabIR</b> {where}")
+        if parts:
+            text = t(f"Na sua {p.name} agora: ", f"On your {p.name} now: ") + "; ".join(parts) + "."
+        else:
+            text = ""
+        rec = settings.last_flash(self.win.cfg, p.id)
+        when = t(f" Última gravação: {rec['date']}.", f" Last flash: {rec['date']}.") if rec.get("date") else ""
+        if parts:
+            text += when
+        else:
+            text = t(f"Na sua {p.name} agora: firmware original, sem NAM nem CabIR.",
+                     f"On your {p.name} now: original firmware, no NAM or CabIR.") + when
+        for card, lab, b in getattr(self, "on_pedal", []):
+            lab.setTextFormat(Qt.RichText)
+            lab.setText(text)
+            b.setVisible(bool(parts))
+            b.setEnabled(not self.flashing)
+
     # ------------------------------------------------------------ layout: CabIR
     def _cabir_page(self):
         scroll, v = self._page()
@@ -669,9 +839,20 @@ class FirmwarePage(QWidget):
         self.btn_save.clicked.connect(self._save_project)
         self.btn_add = QPushButton(t("Adicionar IRs...", "Add IRs..."))
         self.btn_add.setObjectName("primary")
-        self.btn_add.clicked.connect(self._add)
+        self.btn_add.clicked.connect(lambda: self._add())
+        self.btn_t3k_irs = t3k_button(t("Procurar no TONE3000", "Browse TONE3000"),
+                                      t("Escolha IRs de caixa no TONE3000 (abre no navegador, com a sua conta de lá) "
+                                        "e eles entram na lista", "Pick cabinet IRs on TONE3000 (opens in the browser, "
+                                        "with your account there) and they go into the list"))
+        self.btn_t3k_irs.clicked.connect(lambda: self._t3k_irs("cabir"))
         self._title(v, "CabIR", t("Entra no lugar do Bomber. O knob IR escolhe o gabinete; HPF, LPF e Level ajustam o som.", "Goes in place of the Bomber. The IR knob picks the cabinet; HPF, LPF and Level shape the sound."),
                     [self.btn_open, self.btn_save, self.btn_add])
+        self.btn_t3k_lib_irs = QPushButton(t("Baixados", "Downloaded"))
+        self.btn_t3k_lib_irs.setToolTip(t("Os IRs que você já baixou do TONE3000, para usar de novo ou apagar",
+                                          "The IRs you already downloaded from TONE3000, to use again or delete"))
+        self.btn_t3k_lib_irs.clicked.connect(lambda: self.t3k_library("cabir"))
+        v.addWidget(powered_by_t3k(self.btn_t3k_irs, self.btn_t3k_lib_irs))
+        v.addWidget(self._on_pedal_card())
         space, sv = frame("card", (16, 14, 16, 14), 8)
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -719,17 +900,44 @@ class FirmwarePage(QWidget):
         self.btn_nam_pick = QPushButton(t("Escolher captura...", "Choose capture..."))
         self.btn_nam_pick.setObjectName("primary")
         self.btn_nam_pick.clicked.connect(self._nam_pick)
+        self.btn_t3k_nam = t3k_button(t("Procurar no TONE3000", "Browse TONE3000"),
+                                      t("Escolha uma captura NAM no TONE3000 (abre no navegador, com a sua conta de "
+                                        "lá); o PedalForge baixa a versão A2 Lite, a que a pedaleira roda",
+                                        "Pick a NAM capture on TONE3000 (opens in the browser, with your account there); "
+                                        "PedalForge downloads the A2 Lite version, the one the pedal runs"))
+        self.btn_t3k_nam.clicked.connect(lambda: self.t3k_nam())
         self._title(v, t("Captura NAM", "NAM capture"),
                     t("Uma captura A2 Lite como efeito, com gabinetes (IRs): na G3 no lugar do Bomber, até 7 IRs; na G5 no "
                       "lugar do efeito que você escolher, até 14 IRs. Arraste um .nam ou arquivos .wav para esta página.",
                       "An A2 Lite capture as an effect, with cabinets (IRs): on the G3 in place of the Bomber, up to 7 IRs; on "
                       "the G5 in place of the effect you choose, up to 14 IRs. Drop a .nam or .wav files on this page."), [self.btn_nam_pick], badge="Beta")
+        self.btn_t3k_lib_nam = QPushButton(t("Baixados", "Downloaded"))
+        self.btn_t3k_lib_nam.setToolTip(t("As capturas e os IRs que você já baixou do TONE3000, para usar de novo ou "
+                                          "apagar", "The captures and IRs you already downloaded from TONE3000, to use "
+                                          "again or delete"))
+        self.btn_t3k_lib_nam.clicked.connect(lambda: self.t3k_library("nam"))
+        v.addWidget(powered_by_t3k(self.btn_t3k_nam, self.btn_t3k_lib_nam))
+        v.addWidget(self._on_pedal_card())
         cap, cv = frame("card", (16, 14, 16, 14), 6)
-        cv.addWidget(label(t("Captura", "Capture"), "tiny"))
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        col = QVBoxLayout()
+        col.setSpacing(6)
+        col.addWidget(label(t("Captura", "Capture"), "tiny"))
         self.nam_file = label("", "h3")
-        cv.addWidget(self.nam_file)
+        col.addWidget(self.nam_file)
+        top.addLayout(col, 1)
+        self.btn_nam_clear = QPushButton(t("Tirar captura", "Remove capture"))
+        self.btn_nam_clear.setToolTip(t("Tira a captura da imagem (os IRs ficam); a do TONE3000 pode ser apagada do PC",
+                                        "Takes the capture out of the image (the IRs stay); one from TONE3000 can be "
+                                        "deleted from the PC"))
+        self.btn_nam_clear.clicked.connect(self._nam_clear)
+        top.addWidget(self.btn_nam_clear, 0, Qt.AlignTop)
+        cv.addLayout(top)
         self.nam_gear = label("", "muted", wrap=True)
         cv.addWidget(self.nam_gear)
+        self.nam_credit = t3k_credit_label()
+        cv.addWidget(self.nam_credit)
         v.addWidget(cap)
         opt, ov = frame("card", (16, 14, 16, 14), 10)
         ov.addWidget(label(t("Opção", "Option"), "h3"))
@@ -769,6 +977,10 @@ class FirmwarePage(QWidget):
         head.addStretch(1)
         self.btn_nam_irs = QPushButton(t("Adicionar IRs...", "Add IRs..."))
         self.btn_nam_irs.clicked.connect(lambda: self._nam_add_irs())
+        self.btn_t3k_nam_irs = t3k_button(t("TONE3000", "TONE3000"), t("Escolha IRs de caixa no TONE3000 para o NAM",
+                                                                         "Pick cabinet IRs on TONE3000 for the NAM"))
+        self.btn_t3k_nam_irs.clicked.connect(lambda: self._t3k_irs("nam"))
+        head.addWidget(self.btn_t3k_nam_irs)
         head.addWidget(self.btn_nam_irs)
         iv.addLayout(head)
         self.nam_ir_box = QVBoxLayout()
@@ -947,21 +1159,34 @@ class FirmwarePage(QWidget):
                 by = meta.get("modeled_by")
                 self.nam_gear.setText("✓ A2 Lite" + (f" · {gear}" if gear else "") + (f" · {t('por', 'by')} {by}" if by else ""))
             restyle(self.nam_gear, "error" if missing or err else "muted")
+        set_t3k_credit(self.nam_credit, self.nam.capture)
+        self.btn_nam_clear.setVisible(bool(self.nam.capture))
+        self.btn_nam_clear.setEnabled(not self.flashing)
         g5 = self.pedal.id == "g5"
         options = core.nam_options(self.pedal.id)
         for key, b in self.nam_opt_btns.items():
             b.setVisible(key in options)
-        self.nam_opt_btns["full"].setText(
-            t("Completa · taxa cheia\nSom fiel da captura (44,1 kHz). Na G5 sobra DSP: testado com 7 amps pesados "
-              "nos outros slots, sem estalo.", "Full · full rate\nThe capture's own sound (44.1 kHz). The G5 has DSP to "
-              "spare: tried with 7 heavy amps in the other slots, no crackle.") if g5
-            else self.nam_opt_btns["full"].property("g3_text"))
+        if g5:
+            self.nam_opt_btns["full"].setText(
+                t("Completa · taxa cheia\nSom fiel da captura (44,1 kHz). Na G5 sobra DSP: testado com 7 amps pesados "
+                  "nos outros slots, sem estalo.", "Full · full rate\nThe capture's own sound (44.1 kHz). The G5 has DSP "
+                  "to spare: tried with 7 heavy amps in the other slots, no crackle."))
+        else:
+            for key, b in self.nam_opt_btns.items():
+                b.setText(g3_nam_option_text(key, bool(self.win.cfg.get("g3_boost"))))
+        boost = bool(self.win.cfg.get("g3_boost"))
         self.nam_opt_note.setText(
             t("Medido numa G5 em 07/12/2026. A Econômica (meia taxa) não faz falta nela.",
               "Measured on a G5 on 07/12/2026. The Economy option (half rate) is not needed there.") if g5 else
-            t("Medido numa G3: além disso o som estala. A pedaleira e o medidor de DSP do editor recusam o que passa.",
-              "Measured on a G3: past that the sound crackles. The pedal and the editor's DSP meter refuse what goes "
-              "past."))
+            (t(f"Sua G3: processamento liberado (372 MHz, Configurações), limite de DSP {G3_LIMITS[True]}. ",
+               f"Your G3: unlocked processing (372 MHz, Settings), DSP limit {G3_LIMITS[True]}. ") if boost else
+             t(f"Sua G3: processamento original (300 MHz), limite de DSP {G3_LIMITS[False]}. Com o processamento "
+               f"liberado (Configurações) o limite vai a {G3_LIMITS[True]}. ",
+               f"Your G3: original processing (300 MHz), DSP limit {G3_LIMITS[False]}. With the unlocked processing "
+               f"(Settings) the limit goes to {G3_LIMITS[True]}. "))
+            + t("Medido numa G3: além disso o som estala. A pedaleira e o medidor de DSP do editor recusam o que passa.",
+                "Measured on a G3: past that the sound crackles. The pedal and the editor's DSP meter refuse what goes "
+                "past."))
         self.nam_warn.setText(
             t("O NAM entra no lugar do efeito escolhido em \"Na G5\" (e o CabIR, se incluído, no de outro); os outros "
               "efeitos continuam como são. Para voltar, grave o CabIR ou o firmware original.",
@@ -991,6 +1216,9 @@ class FirmwarePage(QWidget):
             name = label(Path(path).name + ("" if Path(path).exists() else t("  (não encontrado)", "  (not found)")),
                          "error" if not Path(path).exists() else None)
             mid.addWidget(name)
+            cr = t3k_credit_label()
+            set_t3k_credit(cr, path)
+            mid.addWidget(cr)
             lines = QHBoxLayout()
             lines.setSpacing(6)
             for j, lim in enumerate(core.LIMITS):
@@ -1024,6 +1252,7 @@ class FirmwarePage(QWidget):
         most = core.nam_max_irs(self.pedal.id)
         self.nam_ir_count.setText(f"{n} {t('de', 'of')} {most}")
         self.btn_nam_irs.setEnabled(n < most and not self.flashing)
+        self.btn_t3k_nam_irs.setEnabled(n < most and not self.flashing)
         self.btn_nam_pick.setEnabled(not self.flashing)
         self.nam_ir_note.setText(
             t("Sem IR, a captura toca como foi gravada: use assim se ela já tem o gabinete (full rig). Com IRs, o efeito "
@@ -1050,6 +1279,41 @@ class FirmwarePage(QWidget):
         self.nam_suggest = True
         self.nam_read = (None, None, None)
         self._nam_save()
+
+    def _nam_clear(self):
+        """Firmware > NAM > Tirar captura: no capture; a file downloaded from TONE3000 may also be deleted."""
+        path = self.nam.capture
+        if not path or self.flashing:
+            return
+        info = tone3000.credit(path)
+        delete = False
+        if info and Path(path).exists():
+            box = QMessageBox(QMessageBox.Question, "PedalForge",
+                              t(f"Tirar a captura “{Path(path).name}”?", f"Remove the capture “{Path(path).name}”?"),
+                              parent=self)
+            box.setInformativeText(t("Ela veio do TONE3000. Você pode só tirar da imagem ou também apagar o arquivo "
+                                     "baixado (dá para baixar de novo quando quiser).",
+                                     "It came from TONE3000. You can just take it out of the image or also delete the "
+                                     "downloaded file (you can download it again any time)."))
+            only = box.addButton(t("Só tirar", "Just remove"), QMessageBox.AcceptRole)
+            gone = box.addButton(t("Tirar e apagar o arquivo", "Remove and delete the file"), QMessageBox.DestructiveRole)
+            box.addButton(t("Cancelar", "Cancel"), QMessageBox.RejectRole)
+            clicked = self.ask_box(box)
+            if clicked not in (only, gone):
+                return
+            delete = clicked is gone
+        self.nam.capture = ""
+        self.nam.label = ""
+        self.nam_read = (None, None, None)
+        self._nam_save()
+        if delete:
+            tone3000.delete_download(path)
+            self.log_write(t(f"captura apagada: {path}", f"capture deleted: {path}"))
+
+    def ask_box(self, box):
+        """Shows a question box; tests replace this. Returns the button clicked."""
+        box.exec()
+        return box.clickedButton()
 
     def _nam_pick(self):
         start = str(Path(self.nam.capture).parent) if self.nam.capture else ""
@@ -1095,6 +1359,217 @@ class FirmwarePage(QWidget):
         if self.nam.option != key:
             self.nam.option = key
             self._nam_save()
+
+    # ------------------------------------------------------------ TONE3000
+    def t3k_root(self):
+        """Where TONE3000 downloads go: Documents\\PedalForge\\TONE3000\\<creator> - <tone>."""
+        return settings.default_backups().parent / "TONE3000"
+
+    def t3k_open(self, url):
+        """Opens TONE3000's page in the browser; tests replace this."""
+        return webbrowser.open(url)
+
+    def _t3k_pick(self, fmt, then, gears=None, term=""):
+        """The player picks a tone in TONE3000's page (system browser); then(pick) on the window thread.
+        term: what the tone assistant suggests searching for (shown and copied to the clipboard)."""
+        if getattr(self, "t3k_busy", False):
+            return
+        self.t3k_busy = True
+        self.t3k_cancel = False
+        box = QMessageBox(QMessageBox.Information, "PedalForge",
+                          "<b>" + t("Escolha no TONE3000", "Pick on TONE3000") + "</b>", parent=self)
+        box.setInformativeText(t("A página do TONE3000 abriu no seu navegador. Na primeira vez, entre com a sua conta de "
+                                 "lá (é grátis: só o e-mail e um código que chega nele; o PedalForge não vê nem guarda "
+                                 "o seu login). Escolha {what}: o PedalForge volta para a frente e baixa sozinho.",
+                                 "TONE3000's page opened in your browser. The first time, sign in with your account "
+                                 "there (it's free: just your e-mail and a code sent to it; PedalForge neither sees nor "
+                                 "keeps your sign-in). Pick {what}: PedalForge comes back to the front and downloads "
+                                 "it by itself.").format(
+            what=t("uma captura NAM", "a NAM capture") if fmt == "nam" else t("um IR de caixa", "a cabinet IR")))
+        if term:
+            from PySide6.QtGui import QGuiApplication
+            QGuiApplication.clipboard().setText(term)
+            box.setInformativeText(box.informativeText() + "\n\n" + t(
+                f"Busque por: “{term}” (já está copiado: cole na busca do TONE3000).",
+                f"Search for: “{term}” (already copied: paste it into TONE3000's search)."))
+        box.setStandardButtons(QMessageBox.Cancel)
+        box.setWindowModality(Qt.WindowModal)
+        box.rejected.connect(lambda: setattr(self, "t3k_cancel", True))
+        self.t3k_box = box
+        task = Task(lambda: tone3000.fetch(fmt, self.t3k_root(), gears, lambda: self.t3k_cancel, self.t3k_open), self)
+
+        def end():
+            self.t3k_busy = False
+            box.done(0)
+
+        def ok(pick):
+            end()
+            bring_to_front(self.window())
+            self.log_write(t(f"TONE3000: \u201c{pick['tone'].get('title')}\u201d, de {tone3000.creator(pick['tone'])}",
+                             f"TONE3000: \u201c{pick['tone'].get('title')}\u201d, by {tone3000.creator(pick['tone'])}"))
+            then(pick)
+
+        def bad(e):
+            end()
+            if not isinstance(e, tone3000.Cancelled):
+                self.t3k_error(str(e))
+        task.done.connect(ok)
+        task.failed.connect(bad)
+        self.tasks.append(task)
+        task.start()
+        self.t3k_show(box)
+
+    def t3k_show(self, box):
+        """Shows the waiting box (not blocking); tests replace this."""
+        box.show()
+
+    def t3k_error(self, text):
+        QMessageBox.warning(self, "PedalForge", t("Não deu para trazer do TONE3000:\n", "Could not get it from TONE3000:\n") + text)
+
+    def _t3k_download(self, fn, then):
+        task = Task(fn, self)
+        task.done.connect(then)
+        task.failed.connect(lambda e: self.t3k_error(str(e)))
+        self.tasks.append(task)
+        task.start()
+
+    def t3k_nam(self, gears=None, term=""):
+        """Firmware > NAM > Procurar no TONE3000: the A2 Lite version of the picked capture becomes the capture."""
+        def got(pick):
+            def check(path):
+                import build_nam
+                build_nam.read_capture(path)
+
+            def failed(e):
+                if str(e) != "no-lite":
+                    self.t3k_error(str(e))
+                    return
+                have = ", ".join(tone3000.sizes(pick["models"])) or t("nenhum", "none")
+                self.t3k_error(t(f"“{pick['tone'].get('title')}” não tem uma versão A2 Lite que a pedaleira "
+                                 f"rode (o TONE3000 lista: {have}). Escolha outra captura; no TONE3000, procure as que "
+                                 "têm o tamanho Lite.", f"“{pick['tone'].get('title')}” has no A2 Lite version "
+                                 f"the pedal runs (TONE3000 lists: {have}). Pick another capture; on TONE3000, look "
+                                 "for the ones with the Lite size."))
+            task = Task(None, self)
+            task.fn = lambda: tone3000.get_nam(pick, check, task.message.emit)
+            task.message.connect(self.log_write)
+            task.done.connect(self._t3k_nam_done)
+            task.failed.connect(failed)
+            self.tasks.append(task)
+            task.start()
+        self._set_mode("nam")
+        self._t3k_pick("nam", got, gears, term)
+
+    def _t3k_nam_done(self, path):
+        self.log_write(t(f"captura baixada: {path}", f"capture downloaded: {path}"))
+        self._nam_set_capture(path)
+
+    def t3k_ir_for_tone(self, term=""):
+        """The tone assistant's "Procurar IR": the IR goes in the CabIR list (on the G3 a CabIR image takes the
+        NAM's place: the assistant said so)."""
+        self._set_mode("cabir")
+        self._t3k_irs("cabir", term)
+
+    def t3k_use(self, path):
+        """The tone assistant's "Usar" on a download: a capture becomes the NAM's; an IR goes in the CabIR
+        list (on the G3 that image replaces the NAM, which the assistant's tip says). Then the player builds and
+        flashes as usual."""
+        path = str(path)
+        if path.lower().endswith(".nam"):
+            self._set_mode("nam")
+            self._nam_set_capture(path)
+        else:
+            self._set_mode("cabir")
+            if any(str(ir.path).lower() == path.lower() for ir in self.project.irs):
+                return
+            if len(self.project.irs) >= self.model().nir_max:
+                QMessageBox.information(self, "PedalForge", t("A lista de IRs já está cheia: tire um para entrar este.",
+                                                              "The IR list is already full: remove one first."))
+                return
+            self._add([path])
+
+    def t3k_in_use(self):
+        """Every file the current lists use (they are not deleted from the library)."""
+        return [self.nam.capture, *self.nam.irs, *[ir.path for ir in self.project.irs],
+                *[c.path for c in self.project.cabs.values()]]
+
+    def t3k_library(self, where):
+        """Firmware > NAM / CabIR > Baixados: downloads from TONE3000 used again (no network)."""
+        from .t3k_library import Library
+        kinds = (".nam", ".wav") if where == "nam" else (".wav",)
+        d = Library(self, self.t3k_root(), kinds, self.t3k_in_use())
+        if not self.run_library(d):
+            return
+        nams = [str(f) for f in d.chosen if f.suffix.lower() == ".nam"]
+        wavs = [str(f) for f in d.chosen if f.suffix.lower() == ".wav"]
+        if where == "nam":
+            if nams:
+                self._nam_set_capture(nams[0])
+            if wavs:
+                self._nam_add_irs(wavs)
+        elif wavs:
+            self._add(wavs)
+
+    def run_library(self, d):
+        """Shows the library; tests replace this. True = Usar."""
+        from PySide6.QtWidgets import QDialog
+        return d.exec() == QDialog.Accepted
+
+    def _t3k_irs(self, where, term=""):
+        """where: "cabir" (the CabIR list) or "nam" (the NAM's cabinets)."""
+        if where == "nam":
+            room = core.nam_max_irs(self.pedal.id) - len(self.nam.irs)
+        else:
+            room = self.model().nir_max - len(self.project.irs)
+        if room <= 0:
+            QMessageBox.information(self, "PedalForge", t("A lista de IRs já está cheia.", "The IR list is already full."))
+            return
+
+        def got(pick):
+            ms = [m for m in pick["models"] if m.get("model_url")]
+            if not ms:
+                self.t3k_error(t("Este tom não tem IRs para baixar.", "This tone has no IRs to download."))
+                return
+            chosen = ms if len(ms) == 1 else self.t3k_choose(pick["tone"], ms, room)
+            if not chosen:
+                return
+
+            def done(paths):
+                self.log_write(t(f"{len(paths)} IR(s) baixado(s) do TONE3000", f"{len(paths)} IR(s) downloaded from TONE3000"))
+                if where == "nam":
+                    self._nam_add_irs([str(p) for p in paths])
+                else:
+                    self._add([str(p) for p in paths])
+            self._t3k_download(lambda: tone3000.get_irs(pick, chosen[:room]), done)
+        self._t3k_pick("ir", got, None, term)
+
+    def t3k_choose(self, tone, ms, room):
+        """A tone with several IRs: which ones to add (at most room). Tests replace this."""
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QListWidget, QListWidgetItem
+        d = QDialog(self)
+        d.setWindowTitle("TONE3000")
+        lv = QVBoxLayout(d)
+        lv.addWidget(label(t(f"\u201c{tone.get('title')}\u201d tem {len(ms)} IRs. Marque quais entram (cabem {room}).",
+                             f"\u201c{tone.get('title')}\u201d has {len(ms)} IRs. Tick which go in ({room} fit)."), wrap=True))
+        lst = QListWidget()
+        for k, m in enumerate(ms):
+            it = QListWidgetItem(m.get("name") or f"IR {k + 1}")
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Checked if k < min(room, 1) else Qt.Unchecked)
+            lst.addItem(it)
+        lv.addWidget(lst, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lv.addWidget(bb)
+        d.resize(460, 380)
+        if d.exec() != QDialog.Accepted:
+            return []
+        picked = [m for k, m in enumerate(ms) if lst.item(k).checkState() == Qt.Checked]
+        if len(picked) > room:
+            QMessageBox.information(self, "PedalForge", t("Cabem {n}; entraram os {n} primeiros.",
+                                                          "{n} fit; the first {n} went in.").format(n=room))
+        return picked[:room]
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls() and any(u.toLocalFile().lower().endswith((".nam", ".wav")) for u in e.mimeData().urls()):
@@ -1289,9 +1764,66 @@ class FirmwarePage(QWidget):
         elif not path:
             self.updater_lbl.setText(t(f"✗ Nenhum updater. Indique o da {p.name} {p.firmware} em Configurações.", f"✗ No updater. Point to the {p.name} {p.firmware} one in Settings."))
             restyle(self.updater_lbl, "error")
+        self._restore_flashed()
         self._fill_cabs()
         self._fill_nam()
         self._update_all()
+
+    def _record_flash(self, pedal, kept):
+        """settings.last_flash: what was just flashed on that pedal, so the next start shows it again."""
+        try:
+            sha = hashlib.sha256(Path(self.flashed_image).read_bytes()).hexdigest()
+        except OSError:
+            sha = ""
+        rec = {"date": time.strftime("%d/%m/%Y %H:%M"), "original": bool(self.flash_original), "image": kept,
+               "sha256": sha, "boost": pedal.id == "g3" and not self.flash_original and bool(self.win.cfg.get("g3_boost"))}
+        if not self.flash_original and self.built_ref:
+            rec["mode"], rec["project"], rec["nam"] = self.built_ref
+        settings.set_last_flash(self.win.cfg, pedal.id, rec)
+        self.restored_for = pedal.id
+
+    def _flashed_project(self, p):
+        """core.Project of the last image flashed on pedal p, or None. Settings from before 2.7 have no
+        record: then the output folder's loader_project.json is taken when its IRs are the files the
+        pedal's CabIR was flashed with (settings.rig)."""
+        rec = settings.last_flash(self.win.cfg, p.id)
+        if rec:
+            if rec.get("original") or not rec.get("project"):
+                return None
+            try:
+                return core.Project.from_json(rec["project"])
+            except (ValueError, TypeError, KeyError):
+                return None
+        files = (settings.rig(self.win.cfg, p.id).get("ir_files") or {}).get("9")
+        out = self.win.cfg.get("output")
+        if not files or not out or settings.hosts(self.win.cfg, p.id).get(9, ("",))[0] != "cabir":
+            return None
+        try:
+            pr = core.Project.load(Path(out) / "loader_project.json")
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+        return pr if [ir.file_name() for ir in pr.irs] == list(files) else None
+
+    def _restore_flashed(self):
+        """At start and when the pedal changes (nothing unsaved): the CabIR list and CAB swaps of the
+        last image flashed on the pedal."""
+        p = self.pedal
+        if self.restored_for == p.id or self.flashing or self.dirty:
+            return
+        self.restored_for = p.id
+        pr = self._flashed_project(p)
+        if pr is None or not (pr.irs or pr.cabs):
+            return
+        self.project = core.Project(irs=pr.irs[:self.model().nir_max], cabs=pr.cabs)
+        self.fits = {}
+        self.graph = None
+        self.last_bin = None
+        self._fill_cards()
+        self.log_write(t(f"lista da última gravação na {p.name} carregada ({len(pr.irs)} IRs)",
+                         f"list of the last flash on the {p.name} loaded ({len(pr.irs)} IRs)"))
+        missing = [ir.file_name() for ir in pr.irs if not Path(ir.path).exists()]
+        if missing:
+            self.log_write(t("IRs não encontrados: ", "IRs not found: ") + ", ".join(missing))
 
     def _load_updater(self, path):
         if not Path(path).exists():
@@ -1437,13 +1969,15 @@ class FirmwarePage(QWidget):
         self._changed()
         self._show_curves()
 
-    def _add(self):
-        files, _ = QFileDialog.getOpenFileNames(self, t("Adicionar IRs", "Add IRs"), self.win.cfg.get("ir_folder", ""),
-                                                "IRs (*.wav)")
+    def _add(self, files=None):
+        if files is None:
+            files, _ = QFileDialog.getOpenFileNames(self, t("Adicionar IRs", "Add IRs"),
+                                                    self.win.cfg.get("ir_folder", ""), "IRs (*.wav)")
+            if files:
+                self.win.cfg["ir_folder"] = str(Path(files[0]).parent)
+                settings.save(self.win.cfg)
         if not files:
             return
-        self.win.cfg["ir_folder"] = str(Path(files[0]).parent)
-        settings.save(self.win.cfg)
         room = self.model().nir_max - len(self.project.irs)
         if len(files) > room:
             QMessageBox.information(self, "PedalForge", t(f"A {self.pedal.name} aceita {self.model().nir_max} IRs no "
@@ -1602,6 +2136,7 @@ class FirmwarePage(QWidget):
                     None) or self._label_error()
 
     def _update_all(self):
+        self._fill_on_pedal()
         m = self.model()
         n = len(self.project.irs)
         self.mode_btns["cabir"].setText(t(f"CabIR\nAté {m.nir_max} IRs como efeito", f"CabIR\nUp to {m.nir_max} IRs as an effect"))
@@ -1970,6 +2505,7 @@ class FirmwarePage(QWidget):
             self.log_write(t("processamento liberado ligado (Configurações): 372 MHz, limite 260",
                              "unlocked processing on (Settings): 372 MHz, limit 260"))
         task = Task(None, self)
+        mode, nam_json = self.mode, None
         if self.mode == "nam":
             nam = core.NamProject.from_json(self.nam.to_json())
             if nam.option not in core.nam_options(self.pedal.id):
@@ -1978,19 +2514,27 @@ class FirmwarePage(QWidget):
             irs = [" ".join(x for x in n if x) for n in nam.names]
             g5 = self.pedal.id == "g5"
             hosts = {nam.host if g5 else 9: (kind, irs)}
+            meta = self._nam_check()[0] or {}
+            rig = {"nam": Path(nam.capture).stem, "label": nam.label if g5 else "",
+                   "meta": {k: str(meta[k]) for k in ("name", "gear_make", "gear_model", "gear_type", "tone_type")
+                            if meta.get(k)},
+                   "ir_files": {str(nam.host if g5 else 9): [Path(x).name for x in nam.irs]}}
             cabir_irs = list(project.irs) if g5 and nam.with_cabir else None
             if cabir_irs:
                 hosts[nam.cabir_host] = ("cabir", [" ".join(x for x in ir.lines if x) for ir in cabir_irs])
+                rig["ir_files"][str(nam.cabir_host)] = [ir.file_name() for ir in cabir_irs]
                 if 9 not in hosts:
                     hosts[9] = ("vazio", None)
             elif not g5 or nam.host != 9:
                 nam.with_cabir = False
+            nam_json = nam.to_json()
             task.fn = lambda: core.generate_nam(fw, nam, out, pool=fitpool.get(), cache_dir=fitpool.CACHE_DIR,
                                                 log=task.message.emit, cabir_irs=cabir_irs, boost=boost)[0]
         else:
             kind = "cabir" if project.irs else None
             irs = [" ".join(x for x in ir.lines if x) for ir in project.irs]
             hosts = {9: (kind, irs)} if kind else None
+            rig = {"ir_files": {"9": [ir.file_name() for ir in project.irs]}} if kind else None
             task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit, boost=boost)
         task.message.connect(self.log_write)
 
@@ -1999,6 +2543,8 @@ class FirmwarePage(QWidget):
             self.built_kind = kind
             self.built_irs = irs
             self.built_hosts = hosts
+            self.built_rig = rig
+            self.built_ref = (mode, project.to_json(), nam_json)
             self.last_bin = Path(path)
             self.dirty = False
             self.phase = "built"
@@ -2034,8 +2580,10 @@ class FirmwarePage(QWidget):
                                     "original sai dele.", "Point to the official updater in Settings: the original firmware comes from it."))
             return
         if QMessageBox.question(self, "PedalForge", t(f"Gravar de novo o firmware {self.pedal.firmware} original da "
-                                f"{self.pedal.name}?\n\nTira o CabIR e as trocas de CAB. Os patches não são apagados; "
-                                "os que usam o CabIR passam a mostrar o Bomber nesse slot.", f"Flash the original {self.pedal.firmware} firmware of the {self.pedal.name} again?\n\nIt removes CabIR and the CAB swaps. Patches are not deleted; the ones using CabIR show the Bomber in that slot.")) != QMessageBox.Yes:
+                                f"{self.pedal.name}?\n\nTira o NAM, o CabIR e as trocas de CAB, e os efeitos que eles "
+                                "substituíram voltam. Os patches não são apagados; os que usavam o NAM ou o CabIR "
+                                "voltam a tocar o efeito original nesse slot.\n\nA pedaleira precisa estar no modo de "
+                                "atualização, como numa gravação normal.", f"Flash the original {self.pedal.firmware} firmware of the {self.pedal.name} again?\n\nIt removes NAM, CabIR and the CAB swaps, and the effects they replaced come back. Patches are not deleted; the ones that used NAM or CabIR play the original effect in that slot again.\n\nThe pedal must be in update mode, as for a normal flash.")) != QMessageBox.Yes:
             return
         self.flash_original = True
         self._flash()
@@ -2157,11 +2705,13 @@ class FirmwarePage(QWidget):
     def _keep_image(self, image):
         """Configurações > "Guardar cada imagem gravada": a dated copy in <output>/gravadas."""
         if not self.win.cfg["keep_images"] or not self.win.cfg.get("output"):
-            return
+            return ""
         dest = Path(self.win.cfg["output"]) / t("gravadas", "kept")
         dest.mkdir(parents=True, exist_ok=True)
         what = "original" if self.flash_original else f"{len(self.project.irs)}irs_{len(self.project.cabs)}cabs"
-        shutil.copy2(image, dest / f"{time.strftime('%Y%m%d-%H%M%S')}_{self.pedal.id}_{what}.bin")
+        copy = dest / f"{time.strftime('%Y%m%d-%H%M%S')}_{self.pedal.id}_{what}.bin"
+        shutil.copy2(image, copy)
+        return str(copy)
 
     def _save_flash_log(self, result):
         try:
@@ -2197,7 +2747,8 @@ class FirmwarePage(QWidget):
         self._fill_cabs()
         self._save_flash_log("resultado: ok" if error is None else f"resultado: ERRO {error}")
         if error is None:
-            self._keep_image(self.flashed_image)
+            kept = self._keep_image(self.flashed_image)
+            self._record_flash(pedal, kept)
             self.log_write(t(f"gravado na {pedal.name}.", f"flashed to the {pedal.name}."))
             self.phase = "done"
             self.progress.setValue(self.progress.maximum())
@@ -2217,8 +2768,14 @@ class FirmwarePage(QWidget):
             elif self.built_hosts:
                 settings.set_hosts(self.win.cfg, pedal.id, {k: (v[0], list(v[1]) if v[1] is not None else None)
                                                              for k, v in self.built_hosts.items()})
+                settings.set_rig(self.win.cfg, pedal.id, self.built_rig or {})
+            settings.save(self.win.cfg)
+            from .settings_page import apply
+            apply(self.win.cfg)                              # the editor's G3 limit follows what was flashed
+            ed = getattr(self.win, "editor_page", None)
+            if ed is not None and ed.patch is not None:
+                ed._refresh_all()
             if self.flash_original or self.built_hosts:
-                settings.save(self.win.cfg)
                 self.win.settings_page.refresh()
             self._update_all()
             self._fill_cards()

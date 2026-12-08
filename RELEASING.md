@@ -13,7 +13,8 @@ A release is a `.zip` with PedalForge as a Windows program (`PedalForge.exe`, no
 1. Bump `VERSION` in `loader/version.py` (e.g. `1.0.0` → `1.1.0`) and commit it.
 2. Double-click **`Build exe.bat`** (it installs `requirements-build.txt` in `.venv` and runs PyInstaller). It writes:
    - `dist\Loader Zoom\PedalForge.exe`: open it, edit a patch, build an image, and ideally send it to a pedal;
-   - `dist\PedalForge-<version>-win64.zip` and `.zip.sha256` (made by `release/package.py`, also used by the workflow). The `.zip` has `release\LEIA-ME.txt` (Portuguese and English: extract everything before opening, SmartScreen, the official updaters) next to the `Loader Zoom` folder.
+   - `dist\PedalForge-<version>-win64.zip` and `.zip.sha256` (made by `release/package.py`, also used by the workflow). The `.zip` has `release\LEIA-ME.txt` (Portuguese and English: extract everything before opening, SmartScreen, the official updaters) next to the `Loader Zoom` folder;
+   - `dist\PedalForge-<version>-setup.exe`, the installer (`release/installer.iss`, Inno Setup 6), when Inno Setup is on the PC (`winget install JRSoftware.InnoSetup`). Per user, no administrator, in `%LOCALAPPDATA%\Programs\PedalForge\Loader Zoom`, so the app's own update still works; never change the script's `AppId`. After the app updates itself, `loader/updates.py` (`sync_installed_version`) fixes the version shown in Windows' installed apps.
 
 `dist\` and `build\` are in `.gitignore`.
 
@@ -26,7 +27,7 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 
-The **release** workflow (`.github/workflows/release.yml`) runs on GitHub's Windows machine (free for public repositories): it checks that the tag matches `loader/version.py`, builds the `.exe`, zips it with its SHA-256 and creates a **draft** release. Open **Releases** on GitHub, review the notes and click **Publish release**.
+The **release** workflow (`.github/workflows/release.yml`) runs on GitHub's Windows machine (free for public repositories): it checks that the tag matches `loader/version.py`, builds the `.exe`, zips it with its SHA-256, builds the installer (`setup.exe`, with its SHA-256; Inno Setup comes from Chocolatey when the machine lacks it) and creates a **draft** release. Open **Releases** on GitHub, review the notes and click **Publish release**.
 
 Only published releases count as new versions: loaders that are already installed show the "new version" bar from then on (`loader/updates.py` asks `api.github.com/repos/<repo>/releases/latest`). From 1.1 on, their **Update** button downloads the release's `PedalForge-<version>-win64.zip` and `.zip.sha256` (keep these names: `release/package.py` makes them) and runs the NEW version's `loader/apply_update.py` to swap the folders. Its command line (`--pid --target --staging --from`) is a contract between versions: keep it compatible.
 
@@ -45,7 +46,8 @@ Uma release é um `.zip` com o PedalForge como programa do Windows (`PedalForge.
 1. Aumente o `VERSION` em `loader/version.py` (por exemplo `1.0.0` → `1.1.0`) e faça o commit.
 2. Dê dois cliques no **`Build exe.bat`** (ele instala o `requirements-build.txt` no `.venv` e roda o PyInstaller). Ele gera:
    - `dist\Loader Zoom\PedalForge.exe`: abra, edite um patch, gere uma imagem e, se der, envie para um pedal;
-   - `dist\PedalForge-<versão>-win64.zip` e `.zip.sha256` (feitos pelo `release/package.py`, usado também pelo workflow). O `.zip` leva o `release\LEIA-ME.txt` (português e inglês: extrair tudo antes de abrir, SmartScreen, os updaters oficiais) ao lado da pasta `Loader Zoom`.
+   - `dist\PedalForge-<versão>-win64.zip` e `.zip.sha256` (feitos pelo `release/package.py`, usado também pelo workflow). O `.zip` leva o `release\LEIA-ME.txt` (português e inglês: extrair tudo antes de abrir, SmartScreen, os updaters oficiais) ao lado da pasta `Loader Zoom`;
+   - `dist\PedalForge-<versão>-setup.exe`, o instalador (`release/installer.iss`, Inno Setup 6), quando o Inno Setup está no PC (`winget install JRSoftware.InnoSetup`). Por usuário, sem administrador, em `%LOCALAPPDATA%\Programs\PedalForge\Loader Zoom`, para o atualizar do próprio app continuar funcionando; nunca mude o `AppId` do script. Depois que o app se atualiza sozinho, o `loader/updates.py` (`sync_installed_version`) corrige a versão mostrada em Aplicativos instalados do Windows.
 
 `dist\` e `build\` estão no `.gitignore`.
 
@@ -58,7 +60,7 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 
-O workflow **release** (`.github/workflows/release.yml`) roda na máquina Windows do GitHub (grátis para repositórios públicos): ele confere se a tag bate com o `loader/version.py`, gera o `.exe`, zipa com o SHA-256 e cria a release como **rascunho**. Abra **Releases** no GitHub, revise as notas e clique em **Publish release**.
+O workflow **release** (`.github/workflows/release.yml`) roda na máquina Windows do GitHub (grátis para repositórios públicos): ele confere se a tag bate com o `loader/version.py`, gera o `.exe`, zipa com o SHA-256, gera o instalador (`setup.exe`, com o SHA-256; o Inno Setup vem do Chocolatey se a máquina não tiver) e cria a release como **rascunho**. Abra **Releases** no GitHub, revise as notas e clique em **Publish release**.
 
 Só releases publicadas contam como versão nova: a partir daí, os loaders já instalados mostram a faixa de "nova versão" (o `loader/updates.py` consulta `api.github.com/repos/<repo>/releases/latest`). A partir da 1.1, o botão **Atualizar** deles baixa o `PedalForge-<versão>-win64.zip` e o `.zip.sha256` da release (mantenha esses nomes: quem gera é o `release/package.py`) e roda o `loader/apply_update.py` da versão NOVA para trocar as pastas. A linha de comando dele (`--pid --target --staging --from`) é um contrato entre versões: mantenha compatível.
 

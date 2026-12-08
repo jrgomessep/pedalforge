@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropS
 
 from .i18n import num, t
 from . import effects, patch, settings, theme
+from .ai_panel import AiPanel
 from .board import Board
 from .widgets import Toggle
 from .patch import MAX_SLOTS, NAME_LEN
@@ -638,6 +639,10 @@ class EditorPage(QWidget):
         bottom.addWidget(self.t_knobs, 3)
         self.t_library = self._library_card()
         bottom.addWidget(self.t_library, 2)
+        self.ai = AiPanel(self)                    # the tone assistant takes the library's place while open
+        self.ai.hide()
+        self.ai.closed.connect(lambda: self._ai_open(False))
+        bottom.addWidget(self.ai, 2)
         mv.addLayout(bottom, 1)
         self.foot = label("", "faint")
         mv.addWidget(self.foot)
@@ -758,6 +763,13 @@ class EditorPage(QWidget):
         col.addWidget(self.patch_level)
         row.addLayout(col)
         row.addStretch(1)
+        self.btn_ai = QPushButton(t("✨ Criar timbre com IA", "✨ Make a tone with AI"))
+        self.btn_ai.setCheckable(True)
+        self.btn_ai.setToolTip(t("Descreva o som e o seu equipamento: o Claude propõe um patch, que toca na hora "
+                                 "como prévia.", "Describe the sound and your gear: Claude proposes a patch, which "
+                                 "plays right away as a preview."))
+        self.btn_ai.toggled.connect(self._ai_open)
+        row.addWidget(self.btn_ai)
         self.auto_save = Toggle(t("Salvar automaticamente", "Auto save"))
         self.auto_save.setChecked(settings.auto_save(self.win.cfg, self.spec.pedal))
         self.auto_save.setToolTip(
@@ -1011,6 +1023,9 @@ class EditorPage(QWidget):
             text = effects.ir_shown(host[0], host[1], value)
             if text:
                 return text
+        e = self.catalogue.get(eid)
+        if name == "CAB" and e is not None and e.cat == "amp" and not e.custom:
+            return effects.cab_shown(value)
         return str(effects.shown(name, value))
 
     def connect_pedal(self):
@@ -1022,6 +1037,7 @@ class EditorPage(QWidget):
         self.live.connect()
 
     def _connected(self, found):
+        switched = self.win.adopt_pedal(found)        # another pedal than the chosen one: the app follows it
         self.win.set_found(found)
         if found.update_mode:
             return
@@ -1034,8 +1050,8 @@ class EditorPage(QWidget):
                                                "os patches na pasta de backups.",
                                                "G5: new editor. On every connection PedalForge keeps a copy of all "
                                                "patches in the backups folder."), 15000)
-        if self.patches.count() != self.spec.patches:
-            self._fill_patches()
+        if switched or self.patches.count() != self.spec.patches:
+            self._fill_patches()                      # each pedal has its own patch names and labels
         self._sync_auto_save()
         self.banner.hide()
 
@@ -1199,6 +1215,60 @@ class EditorPage(QWidget):
         self.active = None
         self._set_enabled(True)
         self._refresh_all()
+        self.ai.patch_left()
+
+    # ------------------------------------------------------------ tone assistant
+    def _ai_open(self, on):
+        if not on:
+            self.ai.release()                           # a request running is dropped, a preview undone
+        self.ai.setVisible(on)
+        self.t_library.setVisible(not on)
+        if self.btn_ai.isChecked() != on:
+            self.btn_ai.setChecked(on)
+
+    def ai_context(self):
+        from . import ai_tone
+        rig = settings.rig(self.win.cfg, self.spec.pedal)
+        files = {}
+        for k, v in (rig.get("ir_files") or {}).items():
+            try:
+                files[int(k)] = [str(x) for x in v]
+            except (TypeError, ValueError):
+                continue
+        return ai_tone.Context(self.spec, self.catalogue, self.dsp_limit, settings.hosts(self.win.cfg, self.spec.pedal),
+                               nam_name=str(rig.get("nam") or ""), ir_files=files, nam_label=str(rig.get("label") or ""),
+                               nam_meta=dict(rig.get("meta") or {}), downloads=self.ai_downloads(rig, files))
+
+    def ai_downloads(self, rig, files):
+        """Captures and IRs downloaded from TONE3000 (Baixados) that are not on the pedal, for the assistant."""
+        from . import tone3000
+        page = getattr(self.win, "firmware_page", None)
+        if page is None:
+            return []
+        on_pedal = {str(rig.get("nam") or "").lower()} | {n.lower() for v in files.values() for n in v}
+        out = []
+        try:
+            found = tone3000.downloads(page.t3k_root())
+        except OSError:
+            return []
+        for d in found:
+            for f in d["files"]:
+                kind = "nam" if f.suffix.lower() == ".nam" else "ir" if f.suffix.lower() == ".wav" else ""
+                if not kind or f.name.lower() in on_pedal or f.stem.lower() in on_pedal:
+                    continue
+                out.append({"file": f.name, "kind": kind, "title": d["info"].get("title") or "",
+                            "gear": d["info"].get("gear") or "", "path": str(f)})
+        return out
+
+    def ai_show(self, p):
+        """The assistant's preview (or the patch it gives back) as the open patch: plays now with live edit."""
+        self.patch = p
+        self.active = None
+        self._refresh_all()
+        if self.playing and self.live.is_connected:
+            self.live.send_patch(p)
+        else:
+            self.held = True
 
     def _pedal_program(self, n):
         """Patch changed on the pedal (footswitch): the patch left gets its changes kept or dropped."""

@@ -26,7 +26,7 @@ import zoom_usb                                               # noqa: E402
 from version import VERSION                                   # noqa: E402
 
 SECTIONS = [("conexao", t("Pedaleira e conexão", "Pedal and connection")), ("gravacao", t("Gravação do firmware", "Firmware flashing")), ("editshare", "Edit&Share"),
-            ("editor", t("Editor de patches", "Patch editor")), ("irs", "IRs"), ("geral", t("Geral", "General")), ("dados", t("Dados locais", "Local data"))]
+            ("editor", t("Editor de patches", "Patch editor")), ("ia", t("Assistente de IA", "AI assistant")), ("irs", "IRs"), ("geral", t("Geral", "General")), ("dados", t("Dados locais", "Local data"))]
 AUTO_PORT = t("Detectar sozinho (ZOOM)", "Detect automatically (ZOOM)")
 # Dados locais: (key, title, note, checked by default). Backups and settings start unchecked.
 LOCAL_DATA = [
@@ -69,7 +69,7 @@ def apply(cfg):
     effects.DSP_LIMIT = float(cfg["dsp_limit"])
     effects.DSP_WARN = float(cfg["dsp_warn"])
     effects.DSP_BAD = float(cfg["dsp_bad"])
-    effects.G3_BOOST = bool(cfg["g3_boost"])
+    effects.G3_BOOST = settings.g3_running_boost(cfg)        # the editor's limit follows what is on the G3
     from .editor import WheelSlider
     WheelSlider.invert = bool(cfg["wheel_invert"])
 
@@ -117,7 +117,7 @@ class SettingsPage(QWidget):
         col.setSpacing(18)
         col.addWidget(label(t("Configurações", "Settings"), "h1"))
         col.addWidget(label(t("O que se ajusta uma vez. Tudo é salvo na hora, neste computador.", "What you set once. Everything is saved right away, on this computer."), "muted"))
-        self.cards = [self._connection(), self._flashing(), self._editshare(), self._editor(), self._irs(),
+        self.cards = [self._connection(), self._flashing(), self._editshare(), self._editor(), self._ai(), self._irs(),
                       self._general(), self._local_data()]
         for c in self.cards:
             col.addWidget(c)
@@ -237,12 +237,12 @@ class SettingsPage(QWidget):
         v.addWidget(label(t("As imagens da G3 geradas pelo PedalForge (CabIR, NAM, CABs) põem o processador a 372 MHz em vez "
                             "dos 300 do firmware da Zoom, e o limite de DSP sobe de 210 para 260: cabem mais efeitos juntos. "
                             "O chip da G3 é o mesmo da G5 e é especificado pela TI até 375 MHz, mas isto não é da Zoom: "
-                            "use por sua conta. O editor passa a contar com 260 na G3 (grave uma imagem com isto ligado). "
+                            "use por sua conta. O editor conta com 260 quando a última imagem gravada na G3 tem isto ligado. "
                             "Para voltar, desligue, gere e grave de novo, ou grave o firmware original.",
                             "The G3 images PedalForge builds (CabIR, NAM, CABs) run the processor at 372 MHz instead of the "
                             "300 of Zoom's firmware, and the DSP limit goes from 210 to 260: more effects fit together. The "
                             "G3's chip is the G5's and TI rates it up to 375 MHz, but this is not Zoom's: use it at your own "
-                            "risk. The editor counts 260 on the G3 (flash an image with this on). To go back, turn it off, "
+                            "risk. The editor counts 260 when the last image flashed on the G3 has this on. To go back, turn it off, "
                             "build and flash again, or flash the original firmware."), "faint", wrap=True))
 
         box = QFrame()
@@ -309,6 +309,18 @@ class SettingsPage(QWidget):
         v.addLayout(r)
         self.es_names = label("", "faint", wrap=True)
         v.addWidget(self.es_names)
+        return f
+
+    def _ai(self):
+        f, v = self._card(t("Assistente de IA", "AI assistant"),
+                          t("O \"Criar timbre com IA\" do editor copia um pedido para você colar no chat da sua IA "
+                            "(Claude, ChatGPT, Gemini...) e traz o timbre da resposta. Só texto vai no pedido (o catálogo "
+                            "de efeitos, o seu equipamento e o som que você quer).",
+                            "The editor's \"Make a tone with AI\" copies a request to paste into your AI chat (Claude, "
+                            "ChatGPT, Gemini...) and brings the tone from the answer. Only text goes in the request (the "
+                            "effect catalogue, your gear and the sound you want)."))
+        v.addWidget(self._check(t("Avisar quando faltar uma captura NAM ou IR para o timbre",
+                                  "Alert when a NAM capture or IR is missing for the tone"), "ai_tip_alert"))
         return f
 
     def _editor(self):

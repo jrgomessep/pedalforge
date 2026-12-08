@@ -124,6 +124,8 @@ class Clock372ImageTest(unittest.TestCase):
     @unittest.skipUnless(NAM_PROJECT.exists(), "NAM project not on this machine")
     def test_nam_5_irs_equals_the_flashed_image(self):
         nam = self.core.NamProject.from_json(json.loads(NAM_PROJECT.read_text(encoding="utf-8")))
+        if "90sDualRec" not in Path(nam.capture).name or len(nam.irs) != 5:
+            self.skipTest("the app's NAM project is no longer the flashed one (90sDualRec + 5 IRs)")
         out = Path(tempfile.mkdtemp(prefix="g3_372_nam_"))
         path, _ = self.core.generate_nam(self.fw, nam, out, log=lambda *_: None, boost=True)
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), FLASHED_372)

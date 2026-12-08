@@ -43,6 +43,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## TONE3000
+
+- Site: https://www.tone3000.com · API: https://www.tone3000.com/api (plano para desenvolvedores independentes, com "Powered by TONE3000" e link, conforme os termos da API).
+- `app/assets/tone3000/tone3000_logo.png` e `t3k_logo.png`: logos oficiais do pacote de marca do TONE3000 (https://www.tone3000.com/TONE3000%20Logos.zip), sem alteração. Marca do TONE3000; não indica parceria nem endosso.
+- `app/tone3000.py` usa só a chave publicável do PedalForge (OAuth 2.0 com PKCE); cada pessoa entra com a própria conta. As capturas e IRs baixados pertencem aos criadores, sob a licença de cada tom, guardada em `tone3000.json` ao lado dos arquivos.
+
 ## Ferramentas externas (não incluídas)
 
 - **TI C6000 Code Generation Tools 8.5.0.LTS** (`cl6x`, `dis6x`): compilador e disassembler da Texas Instruments. Cada pessoa baixa e instala por conta própria.
