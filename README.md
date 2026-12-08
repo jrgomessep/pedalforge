@@ -13,7 +13,7 @@ By **Eroaldo Jr** · YouTube: [PedalForge Lab](https://www.youtube.com/@PedalFor
 | Pedal | Status |
 |---|---|
 | **G3** (classic, firmware 2.10) | Working: a **CabIR** effect (cabinet IR, 1024-tap FIR, 5 IRs) replaces the Bomber effect. Flashed and tested on a real unit. See [`g3/`](g3/README.md). |
-| **G5** (firmware 1.20) | Working: the same **CabIR** in place of Bomber, with up to **14 IRs**, and IRs in place of CABs. Flashed and tested on a real unit. See [`g5/`](g5/README.md). |
+| **G5** (firmware 1.20) | Working: the same **CabIR** in place of Bomber, with up to **14 IRs**, and IRs in place of CABs; **NAM** (A2 Lite) and CabIR (4 IRs) together, each in place of an effect you choose (Bomber, Z-Organ or MonoSynth). Flashed and tested on a real unit. See [`g5/`](g5/README.md). |
 
 **MIDI control:** [`midi/`](midi/README.md) switches effects, knobs and patches of a G3 from the PC over USB.
 
@@ -86,7 +86,7 @@ Ferramentas **não oficiais** para estudar e modificar o firmware de pedaleiras 
 | Pedal | Estado |
 |---|---|
 | **G3** (clássica, firmware 2.10) | Funcionando: efeito **CabIR** (IR de gabinete, FIR de 1024 pontos, 5 IRs) no lugar do Bomber. Gravado e testado num pedal real. Ver [`g3/`](g3/README.pt-BR.md). |
-| **G5** (firmware 1.20) | Funcionando: o mesmo **CabIR** no lugar do Bomber, com até **14 IRs**, e IRs no lugar de CABs. Gravado e testado num pedal real. Ver [`g5/`](g5/README.md#português). |
+| **G5** (firmware 1.20) | Funcionando: o mesmo **CabIR** no lugar do Bomber, com até **14 IRs**, e IRs no lugar de CABs; **NAM** (A2 Lite) e CabIR (4 IRs) juntos, cada um no lugar de um efeito que você escolhe (Bomber, Z-Organ ou MonoSynth). Gravado e testado num pedal real. Ver [`g5/`](g5/README.md#português). |
 
 **Controle por MIDI:** [`midi/`](midi/README.pt-BR.md) liga e desliga efeitos, mexe em knobs e troca patches da G3 pelo PC, via USB.
 

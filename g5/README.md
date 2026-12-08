@@ -52,13 +52,23 @@ A grown image is zero-padded to end at **`0x136000`**, a 4 KB sector start (on t
 
 `g5_check_dump.py <dump> <bin_resource_mod.bin> [<backup>]` checks a dump taken after flashing: the image, the free area, and (against the backup) the bootloader, the factory presets and the patch banks.
 
-### CabIR for the G5 (compiled, not flashed)
+### CabIR for the G5
 
 `cabir_g5.py` compiles the G3's CabIR source (`g3/cabir/cabir_f14.c`, whose addresses are `FW_*` macros) with the G5 addresses and writes `cabir_model_g5.json`, in the same format as the G3 model. The audio code (1,792 B) fits in Bomber's area with 416 B to spare, and the self-test passes. Compared with the G3 build, the only differences are the address constants (checked in the disassembly). The new section is 30,068 B: room for **14 IRs of 1024 points** (the G3 fits 5).
 
 `g5_image.py --cabir project.json` puts CabIR in place of Bomber with the IRs of a G3 loader project: the audio code in Bomber's area, Bomber's entry set up like Z-Organ (OnOff, descriptor, the 4 knobs IR/HPF/LPF/Level) and the 3 UI patches, the same as on the G3; the display art goes over Bomber's (`--no-art` keeps Bomber's picture). The image grows (new AIS section at `0xC0190000`) and ends at flash `0x136000` (`--flash-end` changes it).
 
 `g5_image.py --zero-section` builds the growth test: the same new section, all zeros, with no CabIR. It proves that a bigger image flashes on the G5 before any new code runs.
+
+### NAM and CabIR in chosen effects (flashed and tested, 07/12/2026)
+
+`g5_image.py --nam <nam.json> --nam-host <ID>` puts the NAM in place of Bomber (9), Z-Organ (2) or MonoSynth (11); `--cabir <project> --cabir-host <ID>` does the same for CabIR, and both can go in the same image (different hosts). Both live in the proven free RAM window `0xC0190000..0xC0198000` (32 KB): the NAM at `0xC0190000..0xC0194FE0`, then three art words and four shared words, then CabIR at `0xC0195000` (`cabir_model_g5_dual.json`, **at most 4 IRs** beside the NAM). Higher SDRAM (`0xC0F00000`) froze the G5 on any knob page redraw and is not used.
+
+- The knob page hooks go to the NAM's dispatcher (`nam_ui_cfg`: NAM ID, CabIR ID, CabIR's cond/draw), which calls CabIR with its own ID.
+- CabIR's audio code always sits in Bomber's area: if Bomber hosts neither, it becomes **"Vazio"** (dry signal).
+- **NAM has priority:** while a NAM runs in the chain (a beat counter in the shared words), CabIR passes dry, its IR knob shows `NAM / ON / BLOCK` and its art changes to "CabIR / NAM ON". This removed the crackles of running both at once.
+- The NAM art carries the capture's name (`--nam-label`, up to 11 characters).
+- CabIR alone (14 IRs) now runs in all **9 slots** (slots 7 and 8 used to pass dry). Its knob page reads the host's ID from the last word of Bomber's area (`host_id_addr` in the model), so `--cabir-host` also works without the NAM; the app keeps CabIR alone on Bomber, because another host would also leave Bomber "Vazio".
 
 ### First test: IR in place of a CAB (data only)
 
@@ -146,13 +156,23 @@ Uma imagem que cresce é completada com zeros até terminar em **`0x136000`**, i
 
 O `g5_check_dump.py <dump> <bin_resource_mod.bin> [<backup>]` confere um dump tirado depois de gravar: a imagem, a área livre e (contra o backup) o carregador, os presets de fábrica e os bancos de patches.
 
-### CabIR para a G5 (compilado, não gravado)
+### CabIR para a G5
 
 O `cabir_g5.py` compila o código do CabIR da G3 (`g3/cabir/cabir_f14.c`, cujos endereços são macros `FW_*`) com os endereços da G5 e grava o `cabir_model_g5.json`, no mesmo formato do modelo da G3. O código de áudio (1.792 B) cabe na área do Bomber com 416 B de folga, e o autoteste passa. Comparado com a compilação da G3, as únicas diferenças são as constantes de endereço (conferidas no disassembly). A seção nova tem 30.068 B: cabem **14 IRs de 1024 pontos** (na G3 cabem 5).
 
 O `g5_image.py --cabir projeto.json` coloca o CabIR no lugar do Bomber com os IRs de um projeto do loader da G3: o código de áudio na área do Bomber, a entrada do Bomber configurada como a do Z-Organ (OnOff, descritor, os 4 knobs IR/HPF/LPF/Level) e os 3 desvios de interface, como na G3; a arte do display vai por cima da do Bomber (`--no-art` mantém o desenho do Bomber). A imagem cresce (seção AIS nova em `0xC0190000`) e termina na flash em `0x136000` (o `--flash-end` muda isso).
 
 O `g5_image.py --zero-section` monta o teste de crescimento: a mesma seção nova, só com zeros, sem CabIR. Ele prova que uma imagem maior grava na G5 antes de rodar qualquer código novo.
+
+### NAM e CabIR em efeitos escolhidos (gravado e testado, 07/12/2026)
+
+O `g5_image.py --nam <nam.json> --nam-host <ID>` coloca o NAM no lugar do Bomber (9), do Z-Organ (2) ou do MonoSynth (11); o `--cabir <projeto> --cabir-host <ID>` faz o mesmo com o CabIR, e os dois podem ir na mesma imagem (em hospedeiros diferentes). Os dois ficam na janela de RAM livre já comprovada `0xC0190000..0xC0198000` (32 KB): o NAM em `0xC0190000..0xC0194FE0`, depois três palavras de arte e quatro palavras compartilhadas, depois o CabIR em `0xC0195000` (`cabir_model_g5_dual.json`, **no máximo 4 IRs** junto com o NAM). A SDRAM mais alta (`0xC0F00000`) travou a G5 ao redesenhar qualquer página de knobs e não é usada.
+
+- Os desvios da página de knobs vão para o despachante do NAM (`nam_ui_cfg`: ID do NAM, ID do CabIR, cond/draw do CabIR), que chama o CabIR com o ID dele.
+- O código de áudio do CabIR fica sempre na área do Bomber: se o Bomber não hospeda nenhum dos dois, ele vira **"Vazio"** (sinal seco).
+- **O NAM tem prioridade:** enquanto um NAM roda na cadeia (um contador de batidas nas palavras compartilhadas), o CabIR passa seco, o knob IR mostra `NAM / ON / BLOCK` e a arte muda para "CabIR / NAM ON". Isso acabou com os estalos de rodar os dois juntos.
+- A arte do NAM leva o nome da captura (`--nam-label`, até 11 caracteres).
+- O CabIR sozinho (14 IRs) agora roda nos **9 slots** (os slots 7 e 8 passavam seco). A página de knobs lê o ID do hospedeiro na última palavra da área do Bomber (`host_id_addr` no modelo), então o `--cabir-host` funciona também sem o NAM; o app mantém o CabIR sozinho no Bomber, porque outro hospedeiro deixaria o Bomber "Vazio" também.
 
 ### Primeiro teste: IR no lugar de um CAB (só dados)
 
