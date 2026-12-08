@@ -137,6 +137,27 @@ static float filter_ir(state_t *st, int side, int hpf, int lpf, float x)
     return x;
 }
 
+#ifndef CABIR_SLOTS
+#define CABIR_SLOTS 6u                       /* G3: 6 slots; the G5 build passes 9 */
+#endif
+#ifdef CABIR_NAM_BEAT
+/* G5, CabIR beside the NAM: the NAM adds 1 to the word at CABIR_NAM_BEAT on every call. While
+ * it keeps changing, a NAM is on in the chain and CabIR passes the dry signal (both together
+ * overload the DSP and crackle). CabIR plays again 64 calls (~11 ms) after it stops. The other
+ * 3 words (last value seen, calls without change, blocked flag for the knob page) sit before it,
+ * in the 16 bytes the NAM's part of the window keeps for this (g5/nam_g5.py). */
+#define BEAT_SEEN    (*(volatile unsigned int *)(CABIR_NAM_BEAT - 12u))
+#define BEAT_QUIET   (*(volatile unsigned int *)(CABIR_NAM_BEAT - 8u))
+#define CAB_BLOCKED  (*(volatile unsigned int *)(CABIR_NAM_BEAT - 4u))
+#define NAM_BEAT     (*(volatile unsigned int *)(CABIR_NAM_BEAT))
+#define BEAT_RESUME  64u
+/* the display art follows: 3 words written by g5_image.py 16 bytes before them (the host's image
+ * struct art field, the normal art, the "NAM ON" art); a zero field leaves the art alone */
+#define ART_FIELD    (*(volatile unsigned int *)(CABIR_NAM_BEAT - 28u))
+#define ART_NORMAL   (*(volatile unsigned int *)(CABIR_NAM_BEAT - 24u))
+#define ART_BLOCKED  (*(volatile unsigned int *)(CABIR_NAM_BEAT - 20u))
+#endif
+
 void cabir_p24(void)
 {
     unsigned int s = CURRENT_SLOT;
@@ -147,7 +168,7 @@ void cabir_p24(void)
     float target, g, cw, cd;
     int i, ir, hpf, lpf, pos;
 
-    if (s > 5u)
+    if (s >= CABIR_SLOTS)
         return;
     st = (state_t *)STATE(s);
     cf = COEF(s);
@@ -165,6 +186,28 @@ void cabir_p24(void)
     cw = cf[0];                                  /* effect gain (on/off ramp) */
     cd = cf[1];                                  /* dry signal gain */
 
+#ifdef CABIR_NAM_BEAT
+    {
+        unsigned int b = NAM_BEAT;
+        if (b != BEAT_SEEN) {
+            BEAT_SEEN = b;
+            BEAT_QUIET = 0;
+        } else if (BEAT_QUIET < BEAT_RESUME) {
+            BEAT_QUIET = BEAT_QUIET + 1u;
+        }
+        CAB_BLOCKED = BEAT_QUIET < BEAT_RESUME;
+        if (ART_FIELD && ART_BLOCKED)
+            *(volatile unsigned int *)ART_FIELD = CAB_BLOCKED ? ART_BLOCKED : ART_NORMAL;
+        if (CAB_BLOCKED) {
+            st->mag = 0;                         /* starts clean (IR, history) when it plays again */
+            for (i = 0; i < 8; i++) {
+                L[i] *= cw + cd;
+                R[i] *= cw + cd;
+            }
+            return;
+        }
+    }
+#endif
     if (st->mag != MAGIC || st->ir != (unsigned int)ir) {
         st->ok = load_ir(h, (unsigned int)ir);
         st->ir = (unsigned int)ir;
@@ -200,12 +243,39 @@ void cabir_p24(void)
     st->pos = (unsigned int)pos;
 }
 
+#ifdef CABIR_HOST_ADDR
+/* Bomber's entry when CabIR takes another effect's: its audio area holds this code, so it plays
+ * the dry signal (with the on/off ramp), as "Vazio". */
+void cabir_empty(void)
+{
+    unsigned int s = CURRENT_SLOT;
+    volatile float *cf;
+    float g;
+    int i;
+    if (s >= CABIR_SLOTS)
+        return;
+    cf = COEF(s);
+    g = cf[0] + cf[1];
+    for (i = 0; i < 8; i++) {
+        BUF_L[i] *= g;
+        BUF_R[i] *= g;
+    }
+}
+#endif
+
 /* ---- UI: IR knob drawn in the style of the CAB selector (trampolines in ui_stubs.asm) ----
  * On the knob page, the index counts records from the effect's entry:
  * 0 = OnOff, 1 = descriptor, 2.. = knobs. Amps' CAB = 9; CabIR's IR = 2.
  * CabIR draws the 3 names from its own bank, the same way 0xC000EB58
  * draws the CAB's: text 0xC000BBA0(ctx, s, y + 17, x + 8*line). */
+#ifdef CABIR_HOST_ADDR
+/* G5, CabIR alone: it may take Bomber's, Z-Organ's or MonoSynth's entry; g5/g5_image.py writes
+ * the host's ID in this word, the last of Bomber's audio area (past CabIR's code), so the IR
+ * section keeps its size (14 IRs of 1024 points still fit). */
+#define ID_CABIR     (*(volatile const int *)CABIR_HOST_ADDR)
+#else
 #define ID_CABIR     9
+#endif
 #define IDX_IR       2
 #ifndef FW_IS_AMP
 #define FW_IS_AMP       0xC00419CCu

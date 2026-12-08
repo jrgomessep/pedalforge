@@ -458,6 +458,9 @@ void nam_p24(void)
 #else
 void nam_p24(void)
 {
+#ifdef NAM_BEAT
+    (*(volatile unsigned int *)NAM_BEAT)++;   /* CabIR passes dry while this changes (cabir_f14.c) */
+#endif
     nam_run();
 }
 #endif
@@ -485,7 +488,29 @@ void nam_empty(void)
  * "draw a CAB name") at the trampolines in nam_ui_stubs.asm, which add the effect ID and
  * the knob's index on the page (0 OnOff, 1 descriptor, 2 Input, 3 Mix, 4 Level, 5 IR).
  * The amps' CAB knob (index 9) keeps the firmware's drawing. */
+#ifdef NAM_MULTI_HOST
+/* G5: the NAM may take Bomber's, Z-Organ's or MonoSynth's entry and CabIR another one, so the
+ * knob page's two calls come here for every effect. g5/g5_image.py writes the NAM's host ID
+ * and, with CabIR in the same image, CabIR's host ID and its cabir_cond_c/cabir_draw_c (called
+ * with ID 9, the one CabIR was compiled for). */
+typedef struct {
+    int nam_id;
+    int cab_id;
+    int (*cab_cond)(int, int);
+    void (*cab_draw)(void *, int, int, int, int);
+} NamUiCfg;
+#pragma DATA_SECTION(nam_ui_cfg, ".nam_cfg")
+#pragma DATA_ALIGN(nam_ui_cfg, 8)
+far volatile NamUiCfg nam_ui_cfg = { 9, -1, 0, 0 };
+#define NAM_ID      (nam_ui_cfg.nam_id)
+#define CABIR_OWN_ID 9
+#ifdef NAM_BEAT
+#define CAB_BLOCKED  (*(volatile unsigned int *)(NAM_BEAT - 4u))   /* set by CabIR */
+static const char nam_cab_blocked[3][12] = { "NAM", "ON", "BLOCK" };
+#endif
+#else
 #define NAM_ID      9
+#endif
 #define NAM_IDX_IR  5
 #ifndef FW_IS_AMP
 #define FW_IS_AMP   0xC00419CCu
@@ -506,6 +531,10 @@ int nam_cond_c(int id, int idx)
 {
     if (id == NAM_ID)
         return idx == NAM_IDX_IR;
+#ifdef NAM_MULTI_HOST
+    if (id == nam_ui_cfg.cab_id && nam_ui_cfg.cab_cond)
+        return nam_ui_cfg.cab_cond(CABIR_OWN_ID, idx);
+#endif
     return IS_AMP(id) && idx == 9;
 }
 
@@ -514,6 +543,19 @@ void nam_draw_c(void *ctx, int y, int x, int value, int id)
     const char (*name)[12];
     int k;
     if (id != NAM_ID) {
+#ifdef NAM_MULTI_HOST
+        if (id == nam_ui_cfg.cab_id && nam_ui_cfg.cab_draw) {
+#ifdef NAM_BEAT
+            if (CAB_BLOCKED == 1u) {
+                for (k = 0; k < 3; k++)
+                    TEXT(ctx, nam_cab_blocked[k], y + 17, x + 8 * k);
+                return;
+            }
+#endif
+            nam_ui_cfg.cab_draw(ctx, y, x, value, CABIR_OWN_ID);
+            return;
+        }
+#endif
         DRAW_CAB(ctx, y, x, value);
         return;
     }

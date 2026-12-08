@@ -36,6 +36,13 @@ def t(s, **kw):
 
 
 EN = {
+    # --- G5: NAM and CabIR in chosen effects
+    "o CabIR junto com o NAM precisa de IRs (página CabIR)": "CabIR beside the NAM needs IRs (CabIR page)",
+    "no maximo {n} IRs no CabIR junto com o NAM": "at most {n} IRs in CabIR beside the NAM",
+    "o NAM e o CabIR precisam ficar no lugar de efeitos diferentes": "NAM and CabIR must take different effects' places",
+    "CabIR IR {k}: {filename}": "CabIR IR {k}: {filename}",
+    "Edit&Share: o CabIR no lugar de outro efeito que não o Bomber não tem arquivos para ele":
+        "Edit&Share: CabIR in place of an effect other than the Bomber has no files for it",
     # --- startup / fatal errors
     "Loader Zoom - erro ao abrir": "Zoom Loader - error on startup",
     "Loader Zoom - erro": "Zoom Loader - error",
