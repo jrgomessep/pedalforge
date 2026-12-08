@@ -165,6 +165,7 @@ def main():
     ap.add_argument("--nam-ir", type=Path, action="append", default=[], help="IR (.wav) for the NAM, up to 14")
     ap.add_argument("--nam-built", type=Path, help="nam.json of a section assembled by nam_g5.assemble")
     ap.add_argument("--nam-name", default="NAM", help="effect name (1 to 7 characters)")
+    ap.add_argument("--empty-name", default="Vazio", help="name of an emptied effect on the display (English: Empty)")
     ap.add_argument("--nam-label", help="capture name on the NAM's art, under the title (up to 11: A-Z 0-9 - . + / ' space)")
     ap.add_argument("--nam-host", type=int, choices=sorted(HOSTS), default=TARGET_ID,
                     help="the effect whose entry the NAM takes (default 9, Bomber)")
@@ -451,9 +452,9 @@ def main():
                 sys.exit("this CabIR model has no cabir_empty: it only takes Bomber")
         entry = mem.u32(IDS + 4 * TARGET_ID)
         d = bytearray(mem.raw(entry + REC, REC))
-        d[0:12] = b"Vazio".ljust(12, b"\0")
+        d[0:12] = a.empty_name.encode("ascii")[:11].ljust(12, b"\0")
         struct.pack_into("<I", d, 32, empty)
-        patch(entry + REC, bytes(d), f"Bomber: name Vazio, audio -> {ename}={empty:#x} (its area holds CabIR's code)")
+        patch(entry + REC, bytes(d), f"Bomber: name {a.empty_name}, audio -> {ename}={empty:#x} (its area holds CabIR's code)")
 
     # ---- display art: over the host's own art (its effect is gone, so nothing else shows it), and
     # the host's image struct gets Z-Organ's knob boxes

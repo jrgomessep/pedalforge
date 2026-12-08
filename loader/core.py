@@ -554,7 +554,7 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
     elif project.irs:                                            # G5: g5_image.py builds the section and the patches
         _, room = _process_irs(project, model, b"", log)
         Project(irs=project.irs).save(tmp / "cabir_irs.json")
-        args += ["--cabir", str(tmp / "cabir_irs.json"), "--cabir-host", str(cabir_host)]
+        args += ["--cabir", str(tmp / "cabir_irs.json"), "--cabir-host", str(cabir_host), "--empty-name", empty_names()[0]]
         log(t("secao nova: {n} de {size} B ({free} B livres)", n=room["total"], size=model.sec_tam,
               free=room["free"]))
     fits = dict(fits or {})
@@ -583,6 +583,13 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
     elif project.irs:
         editshare_files(pedal, project, output, log, editshare)
     return output / "bin_resource_mod.bin"
+
+
+def empty_names():
+    """Display names of the effects an image empties (their code areas hold PedalForge's code), in
+    the app's language: ("Vazio", "Vazio2") or ("Empty", "Empty2")."""
+    import i18n
+    return ("Empty", "Empty2") if i18n.LANG == "en" else ("Vazio", "Vazio2")
 
 
 def _boost_args(fw, flash_free, tmp, log, nam_alts=None):
@@ -793,7 +800,7 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_ir
         label = clean_label(nam.label)
         (tmp / "nam.json").write_text(json.dumps(dict(section="section.bin", sym=sym, n_irs=len(irs), cost=cost,
                                                        name="NAM", label=label or None)), encoding="utf-8")
-        args = ["--nam-built", str(tmp / "nam.json"), "--nam-host", str(nam.host)]
+        args = ["--nam-built", str(tmp / "nam.json"), "--nam-host", str(nam.host), "--empty-name", empty_names()[0]]
         if nam.with_cabir:
             cab = list(cabir_irs or [])
             if not cab:
@@ -812,7 +819,7 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_ir
         return output / "bin_resource_mod.bin", dict(info, cost=cost, option=nam.option,
                                                      irs=[i["name"] for i in irs], meta=meta)
     tpl = json.loads(bn.template_path(nam.option, bool(irs)).read_text(encoding="utf-8"))
-    alts, sec, info = bn.assemble(tpl, weights, irs, fw.mem, cost=cost)
+    alts, sec, info = bn.assemble(tpl, weights, irs, fw.mem, cost=cost, empty=empty_names())
     log(t("secao nova: {n} de {size} B ({free} B livres)", n=len(sec), size=bn.SEC_SIZE, free=bn.SEC_SIZE - len(sec)))
     tmp = Path(tempfile.mkdtemp(prefix="pedalforge_nam_"))
     (tmp / "nam.json").write_text(json.dumps(alts, indent=1), encoding="utf-8")

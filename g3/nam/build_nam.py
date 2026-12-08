@@ -386,7 +386,10 @@ def ui_changes(mem, sym):
     return alts
 
 
-def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None, arts=None, knobs=KNOBS):
+EMPTY_NAMES = ("Vazio", "Vazio2")                           # emptied Z-Organ / M-Filter (English: Empty, Empty2)
+
+
+def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None, arts=None, knobs=KNOBS, empty=EMPTY_NAMES):
     """Patches to the original 2.10 image; each "before" is read from mem."""
     alts = []
 
@@ -439,12 +442,12 @@ def entry_changes(mem, sym, chunks_in_place, name="NAM", cost=None, arts=None, k
     if arts:
         struct.pack_into("<I", zi, 8, arts["nam"])
         alt(BOMBER_IMG + 4, zi[4:56], f"NAM: image struct = Z-Organ's (3 boxes), art {name} at {arts['nam']:#x}")
-        alt(ZORGAN_IMG + 8, struct.pack("<I", arts["empty"]), f"Z-Organ: art Vazio at {arts['empty']:#x}")
+        alt(ZORGAN_IMG + 8, struct.pack("<I", arts["empty"]), f"Z-Organ: art {empty[0]} at {arts['empty']:#x}")
     else:
         alt(BOMBER_IMG + 4, zi[4:56], "NAM: image struct = Z-Organ's (3 boxes, Z-Organ art)")
 
     # Z-Organ and M-Filter: their code areas hold weights now
-    for onoff, desc, new_name in ((ZORGAN_ONOFF, zdesc, "Vazio"), (MFILTER_ONOFF, mdesc, "Vazio2")):
+    for onoff, desc, new_name in ((ZORGAN_ONOFF, zdesc, empty[0]), (MFILTER_ONOFF, mdesc, empty[1])):
         d = bytearray(desc)
         d[0:8] = new_name.encode("ascii").ljust(8, b"\0")
         struct.pack_into("<I", d, 0x18, sym["nam_empty"])
@@ -525,7 +528,7 @@ def compile_template(cgt, repo, model, work, steps=8, cab=False, probe=False, pr
     return tpl
 
 
-def assemble(tpl, weights, irs, mem, name="NAM", cost=None):
+def assemble(tpl, weights, irs, mem, name="NAM", cost=None, empty=EMPTY_NAMES):
     """A template + a capture's weights (read_capture) + fitted cabinets (dicts with name and
     secs, as fit_irs gives them) -> (patches for g3_rebuild_image.py --changes, new section,
     info). No compiler: this is what the app runs."""
@@ -568,7 +571,7 @@ def assemble(tpl, weights, irs, mem, name="NAM", cost=None):
     arts, where = {}, []
     _, room_lo, room_hi = weight_regions(chunks)[-1]
     room_lo = max([room_lo] + [ad + len(b) for ad, b, _ in in_place if room_lo <= ad < room_hi])
-    for key, title, labels in (("nam", name, ("IN", "MIX", "LVL")), ("empty", "Vazio", ())):
+    for key, title, labels in (("nam", name, ("IN", "MIX", "LVL")), ("empty", empty[0], ())):
         rle, _ = custom_art(mem, title, labels)
         at = (room_lo + 3) & ~3
         if at + len(rle) <= room_hi:
@@ -586,7 +589,7 @@ def assemble(tpl, weights, irs, mem, name="NAM", cost=None):
         raise ValueError(f"new section too big with the art: {len(sec)} of {SEC_SIZE} B")
     alts = entry_changes(mem, {k: sym[k] for k in ("nam_p24", "nam_empty", "nam_cond", "nam_draw") if k in sym},
                          in_place,
-                         name=name, cost=cost, arts=arts, knobs=knobs)
+                         name=name, cost=cost, arts=arts, knobs=knobs, empty=empty)
     info = dict(weight_sum=f"{total:#010x}", section_bytes=len(sec),
                 section_sha256=hashlib.sha256(sec).hexdigest(), knobs=[k[0] for k in knobs],
                 arts=where, ir_names=[name_lines(i) for i in irs], in_place=[(hex(a), len(b), d) for a, b, d in in_place])

@@ -9,7 +9,8 @@ MAP = Path(__file__).resolve().parent.parent / "g3" / "docs" / "g3_effects_map_2
 MAP_G5 = Path(__file__).resolve().parent.parent / "g5" / "docs" / "g5_effects_map_1.20.md"
 THRU = 107
 CABIR_ID = 9                     # Bomber on the original firmware, CabIR or NAM on a PedalForge one
-EMPTIED = {2: "Vazio", 0: "Vazio2"}   # Z-Organ and M-Filter in a NAM image: their code areas hold the weights
+EMPTIED = {2: t("Vazio", "Empty"), 0: t("Vazio2", "Empty2")}   # Z-Organ and M-Filter in a NAM image: their code areas
+                                 # hold the weights (the image names them in the app's language: core.empty_names)
 # NAM's declared cost per option = the G3's admission budget (210) - the room left for the other
 # effects (28 / 62), as g3/nam/build_nam.py writes it (OPTIONS, measured 06/12/2026)
 NAM_COST = {"full": 182.0, "eco": 148.0}

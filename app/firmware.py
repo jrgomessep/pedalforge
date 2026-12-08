@@ -882,7 +882,7 @@ class FirmwarePage(QWidget):
                           "crackle): use the NAM's own IRs.").format(n=core.CABIR_WITH_NAM))
             if 9 not in (n.host, n.cabir_host):
                 note.append(t("O Bomber vira \"Vazio\" (sem efeito): o código de áudio do CabIR fica no espaço dele.",
-                              "The Bomber becomes \"Vazio\" (no effect): CabIR's audio code lives in its space."))
+                              "The Bomber becomes \"Empty\" (no effect): CabIR's audio code lives in its space."))
         else:
             note.append(t("Sem o CabIR, a imagem só tem o NAM. Nome na capa: até {n} caracteres (A–Z, 0–9).",
                           "Without CabIR the image has only the NAM. Name on the art: up to {n} characters (A-Z, 0-9).")
@@ -955,7 +955,7 @@ class FirmwarePage(QWidget):
               "other effects stay as they are. To go back, flash CabIR or the original firmware.") if g5 else
             t("O NAM entra no lugar do Bomber, e o Z-Organ e o M-Filter viram \"Vazio\" e \"Vazio2\" (os pesos da rede "
               "ficam no espaço deles). Para voltar, grave o CabIR ou o firmware original.",
-              "NAM takes the Bomber's place, and Z-Organ and M-Filter become \"Vazio\" and \"Vazio2\" (the network's "
+              "NAM takes the Bomber's place, and Z-Organ and M-Filter become \"Empty\" and \"Empty2\" (the network's "
               "weights live in their space). To go back, flash CabIR or the original firmware."))
         b = self.nam_opt_btns[self.nam.option if self.nam.option in options else "full"]
         b.blockSignals(True)                 # the G5 shows "full" without forgetting the G3's choice
@@ -2160,7 +2160,7 @@ class FirmwarePage(QWidget):
             if kind and kind.startswith("nam") and self.built_hosts and set(self.built_hosts) != {9}:
                 names = dict(HOST_NAMES)
                 after = " ".join(t("{what} fica no lugar do {name}.", "{what} takes the {name}'s place.").format(
-                    what="NAM" if k.startswith("nam") else ("CabIR" if k == "cabir" else t("\"Vazio\"", "\"Vazio\"")),
+                    what="NAM" if k.startswith("nam") else ("CabIR" if k == "cabir" else t("\"Vazio\"", "\"Empty\"")),
                     name=names.get(eid, f"ID {eid}")) for eid, (k, _) in sorted(self.built_hosts.items()))
             if self.flash_original:                              # the editor's catalogue and DSP costs follow it
                 settings.set_slot9(self.win.cfg, pedal.id, "bomber", [])
