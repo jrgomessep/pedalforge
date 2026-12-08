@@ -409,6 +409,8 @@ EN = {
         "IR {k}: {filename} -> {taps} taps, '{name}', tail cut {tail_cut:.2f}%",
     "nao cabe: faltam {n} B na secao nova": "does not fit: {n} B short in the new section",
     "secao nova: {n} de {size} B ({free} B livres)": "new section: {n} of {size} B ({free} B free)",
+    "sem espaço para o processamento liberado ({n} B): use um IR a menos": "no room for the unlocked processing ({n} B): use one IR less",
+    "processamento liberado: {mhz} MHz, limite de DSP {limit:g}": "unlocked processing: {mhz} MHz, DSP limit {limit:g}",
     "CAB {n}: ajustando {filename} ...": "CAB {n}: fitting {filename} ...",
     "CAB {n}: {filename}, erro RMS {rms} dB": "CAB {n}: {filename}, RMS error {rms} dB",
     "textos que nao existem no firmware: {texts}": "texts not in the firmware: {texts}",

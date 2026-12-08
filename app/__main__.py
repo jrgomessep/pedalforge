@@ -1,19 +1,27 @@
 """PedalForge app (PySide6): python -m app"""
 import multiprocessing
 import sys
+from pathlib import Path
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from . import i18n, settings
 from .theme import QSS
+
+ICON = Path(__file__).resolve().parent.parent / "loader" / "icon.ico"   # loader/make_icon.py
 
 
 def main():
     multiprocessing.freeze_support()      # the CAB fit runs in worker processes (app/fitpool.py), also in the .exe
     i18n.set_lang(settings.load()["language"])   # before the screens' modules are imported
     from .window import MainWindow
+    if sys.platform == "win32":           # its own taskbar entry and icon (not python.exe's, when run from source)
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PedalForge.App")
     app = QApplication(sys.argv)
     app.setApplicationName("PedalForge")
+    app.setWindowIcon(QIcon(str(ICON)))
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
     win = MainWindow()

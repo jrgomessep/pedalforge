@@ -9,13 +9,22 @@ MAP = Path(__file__).resolve().parent.parent / "g3" / "docs" / "g3_effects_map_2
 MAP_G5 = Path(__file__).resolve().parent.parent / "g5" / "docs" / "g5_effects_map_1.20.md"
 THRU = 107
 CABIR_ID = 9                     # Bomber on the original firmware, CabIR or NAM on a PedalForge one
-EMPTIED = {2: "Vazio", 0: "Vazio2"}   # Z-Organ and M-Filter in a NAM image: their code areas hold the weights
+EMPTIED = {2: t("Vazio", "Empty"), 0: t("Vazio2", "Empty2")}   # Z-Organ and M-Filter in a NAM image: their code areas
+                                 # hold the weights (the image names them in the app's language: core.empty_names)
 # NAM's declared cost per option = the G3's admission budget (210) - the room left for the other
 # effects (28 / 62), as g3/nam/build_nam.py writes it (OPTIONS, measured 06/12/2026)
 NAM_COST = {"full": 182.0, "eco": 148.0}
 NAM_IRS = 5                      # IRs in the NAM + IR test image (knob IR 0..5)
 DSP_LIMIT = 210.0                # the G3 admits effects up to this sum (209.97 accepted, 210.23 refused)
 DSP_SCALE = 222.0
+G3_BOOST = False                 # Configurações: G3 with the unlocked processing (372 MHz, g3/g3_clock372.py)
+G3_BOOST_LIMIT = 260.0           # its admission limit (210 x 372 / 300; 259.57 played clean on a G3, 07/12/2026)
+
+
+def g3_limit():
+    """The G3's DSP limit in the editor: Configurações' value, scaled to 260 with the unlocked processing."""
+    return DSP_LIMIT * (G3_BOOST_LIMIT / 210.0 if G3_BOOST else 1.0)
+
 DSP_WARN = 180.0                 # amber from here, red from DSP_BAD (Configurações)
 DSP_BAD = 200.0
 G5_DSP_TESTED = 780.88           # the G5 ran its 8 heaviest amps (8 x 97.61) at once, every one heard in the sound and

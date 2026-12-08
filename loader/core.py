@@ -516,10 +516,11 @@ def _process_irs(project, model, art, log):
     return proc, room
 
 
-def generate(fw, project, output, model=None, fits=None, log=print, editshare=None, cabir_host=9):
+def generate(fw, project, output, model=None, fits=None, log=print, editshare=None, cabir_host=9, boost=False):
     """Generates <output>/bin_resource_mod.bin for fw.pedal. fits: {n_cab: fit_cab result} already
     computed (missing ones are computed here). editshare: an Edit&Share folder the user chose
-    (else it is looked up). Returns the path of the .bin."""
+    (else it is looked up). boost: G3 with the unlocked processing (372 MHz, g3_clock372.py).
+    Returns the path of the .bin."""
     pedal = fw.pedal
     model = model or fw.model()
     output = Path(output).resolve()
@@ -530,6 +531,7 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
     if len(project.irs) > model.nir_max:
         raise ValueError(t("no maximo {n} IRs no CabIR", n=model.nir_max))
     args = []
+    sec_len = 0                                                  # G3: bytes of the new section (CabIR)
     tmp = Path(tempfile.mkdtemp(prefix="pedalforge_loader_"))
     if project.irs and pedal.id == "g3":
         from build_cabir_section import entry_changes
@@ -545,13 +547,14 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
         alts = entry_changes(fw.mem, sym, model.code, knobs_for(len(proc)))
         (tmp / "cabir.json").write_text(json.dumps(alts, indent=1), encoding="utf-8")
         (tmp / "section.bin").write_bytes(sec)
+        sec_len = len(sec)
         args += ["--changes", str(tmp / "cabir.json"),
                  "--new-section", f"{model.sec_lo:X}={tmp / 'section.bin'}"]
         log(t("secao nova: {n} de {size} B ({free} B livres)", n=len(sec), size=model.sec_tam, free=room["free"]))
     elif project.irs:                                            # G5: g5_image.py builds the section and the patches
         _, room = _process_irs(project, model, b"", log)
         Project(irs=project.irs).save(tmp / "cabir_irs.json")
-        args += ["--cabir", str(tmp / "cabir_irs.json"), "--cabir-host", str(cabir_host)]
+        args += ["--cabir", str(tmp / "cabir_irs.json"), "--cabir-host", str(cabir_host), "--empty-name", empty_names()[0]]
         log(t("secao nova: {n} de {size} B ({free} B livres)", n=room["total"], size=model.sec_tam,
               free=room["free"]))
     fits = dict(fits or {})
@@ -570,6 +573,9 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
                 raise ValueError(t("rotulo do CAB {n}: {error}", n=n, error=error or t(
                     "textos que nao existem no firmware: {texts}", texts=", ".join(missing))))
             args += ["--label", f"{n}={'/'.join(swap.label)}"]
+    if boost and pedal.id == "g3":
+        from build_cabir_section import SEC_SIZE
+        args = _boost_args(fw, SEC_SIZE - sec_len, tmp, log) + args
     _run_builder(fw, output, args, log)
     project.save(output / "loader_project.json")
     if project.irs and cabir_host != 9:
@@ -577,6 +583,32 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
     elif project.irs:
         editshare_files(pedal, project, output, log, editshare)
     return output / "bin_resource_mod.bin"
+
+
+def empty_names():
+    """Display names of the effects an image empties (their code areas hold PedalForge's code), in
+    the app's language: ("Vazio", "Vazio2") or ("Empty", "Empty2")."""
+    import i18n
+    return ("Empty", "Empty2") if i18n.LANG == "en" else ("Vazio", "Vazio2")
+
+
+def _boost_args(fw, flash_free, tmp, log, nam_alts=None):
+    """Builder arguments for the G3's unlocked processing (372 MHz): its patches and, when the flash
+    has room, the hook's own new section. They go BEFORE the other new section (the last one is
+    padded to the end of the flash)."""
+    import g3_clock372 as ck
+    try:
+        alts, secs = ck.plan(fw.mem, flash_free, nam_alts)
+    except ValueError:
+        raise ValueError(t("sem espaço para o processamento liberado ({n} B): use um IR a menos",
+                           n=ck.SECTION_COST)) from None
+    (tmp / "clock372.json").write_text(json.dumps(alts, indent=1), encoding="utf-8")
+    args = ["--changes", str(tmp / "clock372.json")]
+    for addr, data in secs:
+        (tmp / "clock372.bin").write_bytes(data)
+        args += ["--new-section", f"{addr:X}={tmp / 'clock372.bin'}"]
+    log(t("processamento liberado: {mhz} MHz, limite de DSP {limit:g}", mhz=ck.MHZ, limit=ck.LIMIT))
+    return args
 
 
 def _run_builder(fw, output, args, log):
@@ -732,11 +764,11 @@ def nam_space(n_irs):
     return dict(total=len(tpl["section"]) // 2, limit=bn.SEC_SIZE)
 
 
-def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_irs=None):
+def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_irs=None, boost=False):
     """Generates <output>/bin_resource_mod.bin with the NAM capture in place of the Bomber (G3 2.10),
     from the shipped template: no compiler. On the G5 the NAM goes in nam.host and, with
     nam.with_cabir, CabIR (cabir_irs: [IR], up to CABIR_WITH_NAM) in nam.cabir_host.
-    Returns (path of the .bin, info)."""
+    boost: G3 with the unlocked processing (372 MHz). Returns (path of the .bin, info)."""
     import build_nam as bn
     if fw.pedal.id not in ("g3", "g5"):
         raise ValueError(t("o NAM ainda não existe na {pedal}", pedal=fw.pedal.name))
@@ -768,7 +800,7 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_ir
         label = clean_label(nam.label)
         (tmp / "nam.json").write_text(json.dumps(dict(section="section.bin", sym=sym, n_irs=len(irs), cost=cost,
                                                        name="NAM", label=label or None)), encoding="utf-8")
-        args = ["--nam-built", str(tmp / "nam.json"), "--nam-host", str(nam.host)]
+        args = ["--nam-built", str(tmp / "nam.json"), "--nam-host", str(nam.host), "--empty-name", empty_names()[0]]
         if nam.with_cabir:
             cab = list(cabir_irs or [])
             if not cab:
@@ -787,13 +819,15 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_ir
         return output / "bin_resource_mod.bin", dict(info, cost=cost, option=nam.option,
                                                      irs=[i["name"] for i in irs], meta=meta)
     tpl = json.loads(bn.template_path(nam.option, bool(irs)).read_text(encoding="utf-8"))
-    alts, sec, info = bn.assemble(tpl, weights, irs, fw.mem, cost=cost)
+    alts, sec, info = bn.assemble(tpl, weights, irs, fw.mem, cost=cost, empty=empty_names())
     log(t("secao nova: {n} de {size} B ({free} B livres)", n=len(sec), size=bn.SEC_SIZE, free=bn.SEC_SIZE - len(sec)))
     tmp = Path(tempfile.mkdtemp(prefix="pedalforge_nam_"))
     (tmp / "nam.json").write_text(json.dumps(alts, indent=1), encoding="utf-8")
     (tmp / "section.bin").write_bytes(sec)
-    _run_builder(fw, output, ["--changes", str(tmp / "nam.json"), "--new-section", f"{bn.SEC_LO:X}={tmp / 'section.bin'}"],
-                 log)
+    args = ["--changes", str(tmp / "nam.json"), "--new-section", f"{bn.SEC_LO:X}={tmp / 'section.bin'}"]
+    if boost:
+        args = _boost_args(fw, bn.SEC_SIZE - len(sec), tmp, log, nam_alts=alts) + args
+    _run_builder(fw, output, args, log)
     nam.save(output / "nam_project.json")
     return output / "bin_resource_mod.bin", dict(info, cost=cost, option=nam.option, irs=[i["name"] for i in irs],
                                                  meta=meta)

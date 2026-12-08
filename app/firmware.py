@@ -530,6 +530,20 @@ class CabRow(QFrame):
 HOST_NAMES = ((9, "Bomber"), (2, "Z-Organ"), (11, "MonoSynth"))    # effects g5_image.py may replace
 
 
+def replaced_effects(pedal_id, hosts):
+    """[(original effect, what takes its place)] for an image's hosts ({effect ID: (kind, irs)}). A G3 NAM
+    image also empties Z-Organ and M-Filter (their code areas hold the weights)."""
+    names = {**dict(HOST_NAMES), 0: "M-Filter"}
+    empty = core.empty_names()
+    out = []
+    for eid, (kind, _) in sorted((hosts or {}).items(), key=lambda kv: (kv[0] != 9, kv[0])):
+        what = "NAM" if kind.startswith("nam") else "CabIR" if kind == "cabir" else empty[0]
+        out.append((names.get(eid, f"ID {eid}"), what))
+    if pedal_id == "g3" and any(k.startswith("nam") for k, _ in (hosts or {}).values()):
+        out += [("Z-Organ", empty[0]), ("M-Filter", empty[1])]
+    return out
+
+
 class FirmwarePage(QWidget):
     def __init__(self, win):
         super().__init__()
@@ -882,7 +896,7 @@ class FirmwarePage(QWidget):
                           "crackle): use the NAM's own IRs.").format(n=core.CABIR_WITH_NAM))
             if 9 not in (n.host, n.cabir_host):
                 note.append(t("O Bomber vira \"Vazio\" (sem efeito): o código de áudio do CabIR fica no espaço dele.",
-                              "The Bomber becomes \"Vazio\" (no effect): CabIR's audio code lives in its space."))
+                              "The Bomber becomes \"Empty\" (no effect): CabIR's audio code lives in its space."))
         else:
             note.append(t("Sem o CabIR, a imagem só tem o NAM. Nome na capa: até {n} caracteres (A–Z, 0–9).",
                           "Without CabIR the image has only the NAM. Name on the art: up to {n} characters (A-Z, 0-9).")
@@ -955,7 +969,7 @@ class FirmwarePage(QWidget):
               "other effects stay as they are. To go back, flash CabIR or the original firmware.") if g5 else
             t("O NAM entra no lugar do Bomber, e o Z-Organ e o M-Filter viram \"Vazio\" e \"Vazio2\" (os pesos da rede "
               "ficam no espaço deles). Para voltar, grave o CabIR ou o firmware original.",
-              "NAM takes the Bomber's place, and Z-Organ and M-Filter become \"Vazio\" and \"Vazio2\" (the network's "
+              "NAM takes the Bomber's place, and Z-Organ and M-Filter become \"Empty\" and \"Empty2\" (the network's "
               "weights live in their space). To go back, flash CabIR or the original firmware."))
         b = self.nam_opt_btns[self.nam.option if self.nam.option in options else "full"]
         b.blockSignals(True)                 # the G5 shows "full" without forgetting the G3's choice
@@ -1951,6 +1965,10 @@ class FirmwarePage(QWidget):
         self.log_write(t("gerando a imagem...", "building the image..."))
         fw, project = self.fw, core.Project(irs=list(self.project.irs), cabs=dict(self.project.cabs))
         fits = dict(self.fits)
+        boost = self.pedal.id == "g3" and bool(self.win.cfg.get("g3_boost"))   # Configurações: 372 MHz
+        if boost:
+            self.log_write(t("processamento liberado ligado (Configurações): 372 MHz, limite 260",
+                             "unlocked processing on (Settings): 372 MHz, limit 260"))
         task = Task(None, self)
         if self.mode == "nam":
             nam = core.NamProject.from_json(self.nam.to_json())
@@ -1968,12 +1986,12 @@ class FirmwarePage(QWidget):
             elif not g5 or nam.host != 9:
                 nam.with_cabir = False
             task.fn = lambda: core.generate_nam(fw, nam, out, pool=fitpool.get(), cache_dir=fitpool.CACHE_DIR,
-                                                log=task.message.emit, cabir_irs=cabir_irs)[0]
+                                                log=task.message.emit, cabir_irs=cabir_irs, boost=boost)[0]
         else:
             kind = "cabir" if project.irs else None
             irs = [" ".join(x for x in ir.lines if x) for ir in project.irs]
             hosts = {9: (kind, irs)} if kind else None
-            task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit)
+            task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit, boost=boost)
         task.message.connect(self.log_write)
 
         def ok(path):
@@ -2022,6 +2040,40 @@ class FirmwarePage(QWidget):
         self.flash_original = True
         self._flash()
 
+    def _confirm_replaced(self, pedal):
+        """Before flashing a PedalForge image: which pedal effects it replaces or empties, with
+        "Não avisar novamente" (Configurações turns it back on). True = go on."""
+        lost = replaced_effects(pedal.id, self.built_hosts)
+        boost = pedal.id == "g3" and bool(self.win.cfg.get("g3_boost"))
+        if not self.win.cfg.get("warn_replaced", True) or not (lost or boost):
+            return True
+        lines = "\n".join(f"  •  {a}  →  {b}" for a, b in lost)
+        text = (t("Esta imagem substitui efeitos da pedaleira:\n\n", "This image replaces pedal effects:\n\n") + lines + "\n\n" +
+                t("Os patches que usam esses efeitos passam a tocar o efeito novo no lugar (ou ficam sem ele, onde virar "
+                  "\"Vazio\"); os patches em si não são apagados. Para ter os efeitos originais de volta, grave o firmware "
+                  "original (página Firmware).",
+                  "Patches that use these effects play the new effect in their place (or go without it where it becomes "
+                  "\"Empty\"); the patches themselves are not deleted. To get the original effects back, flash the "
+                  "original firmware (Firmware page).")) if lost else ""
+        if boost:
+            text += ("\n\n" if text else "") + t("Processamento liberado (Configurações): a G3 vai rodar a 372 MHz, "
+                                                 "com limite de DSP 260.", "Unlocked processing (Settings): the G3 will "
+                                                 "run at 372 MHz, with a DSP limit of 260.")
+        box = QMessageBox(QMessageBox.Warning, t(f"Antes de gravar na {pedal.name}", f"Before flashing the {pedal.name}"),
+                          text, parent=self)
+        dont = QCheckBox(t("Não avisar novamente", "Don't warn me again"))
+        box.setCheckBox(dont)
+        go = box.addButton(t("Continuar", "Continue"), QMessageBox.AcceptRole)
+        box.addButton(t("Cancelar", "Cancel"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is not go:
+            return False
+        if dont.isChecked():
+            self.win.cfg["warn_replaced"] = False
+            settings.save(self.win.cfg)
+            self.win.settings_page.refresh()
+        return True
+
     def _flash(self):
         original = self.flash_original
         if original:
@@ -2039,6 +2091,8 @@ class FirmwarePage(QWidget):
             return
         if self.win.cfg["flash_method"] == "official":
             self._open_official(upd, firmware, exe, pedal, image)
+            return
+        if not original and not self._confirm_replaced(pedal):
             return
         self.flashed_image = image
         warn = "" if original or self.model().tested else (t("\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num "
@@ -2156,7 +2210,7 @@ class FirmwarePage(QWidget):
             if kind and kind.startswith("nam") and self.built_hosts and set(self.built_hosts) != {9}:
                 names = dict(HOST_NAMES)
                 after = " ".join(t("{what} fica no lugar do {name}.", "{what} takes the {name}'s place.").format(
-                    what="NAM" if k.startswith("nam") else ("CabIR" if k == "cabir" else t("\"Vazio\"", "\"Vazio\"")),
+                    what="NAM" if k.startswith("nam") else ("CabIR" if k == "cabir" else t("\"Vazio\"", "\"Empty\"")),
                     name=names.get(eid, f"ID {eid}")) for eid, (k, _) in sorted(self.built_hosts.items()))
             if self.flash_original:                              # the editor's catalogue and DSP costs follow it
                 settings.set_slot9(self.win.cfg, pedal.id, "bomber", [])

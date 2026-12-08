@@ -3,6 +3,7 @@
 *.exe
 *.zip
 *.bin
+!g3/clock372/pll372.bin
 *.ais
 work/
 g3/work/

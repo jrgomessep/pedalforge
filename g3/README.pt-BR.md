@@ -81,6 +81,16 @@ A imagem tem de terminar em `0xF3000`, e o `g3_rebuild_image.py --new-section` j
 
 **Recuperação:** uma gravação interrompida não afeta o modo de atualização (testado). Basta repetir o passo 1 e gravar uma imagem conhecida ou o updater original.
 
+## Processamento liberado (372 MHz)
+
+O DSP da G3 é um **TMS320C6745BPTP3**: grau de velocidade 3, especificado pela TI até **375 MHz** (datasheet SPRS377F), a mesma peça que a G5 roda a ~372 MHz. O firmware 2.10 da Zoom põe 300 MHz. Com **Liberar o processamento da G3** ligado (Configurações do PedalForge), o `g3_clock372.py` acrescenta à imagem:
+
+- o gancho de boot [`clock372/pll372.asm`](clock372/pll372.asm) (288 B, já montado em `pll372.bin`), chamado do `c_int00`: PREDIV /2, PLLM x31 = 372 MHz, SDRAM a 124 MHz pelo SYSCLK5 com o refresh da G5;
+- os divisores da UART2 (a ligação com o subsystem, 125.000 baud) e do SPI0 para SYSCLK2 = 186 MHz (sem eles a G3 mostra "Subsystem is writing" a cada boot);
+- a constante 300.000.000 do firmware -> 372.000.000, e o limite de admissão de DSP 210 -> 260 (210 x 372 / 300).
+
+O gancho vai numa seção AIS própria em `0xC0100000` quando sobram 300 B na flash; senão (imagem NAM com 5 IRs), depois dos gabinetes no fim da área de código do Bomber. Os dois foram gravados e conferidos numa G3 (07–08/12/2026): orçamento de 8.435 ciclos/amostra (= a G5), boot, botões, tela, som, NAM + 5 IRs e CabIR OK; cadeias de 236,55, 248,85, 259,57 e NAM + HW STACK (255,56) tocaram limpo, e um terceiro amp de 89,43 (268,29) foi recusado. Ligado, o CabIR cabe 4 IRs de 1024 pontos.
+
 ## Scripts
 
 | Script | Função |
