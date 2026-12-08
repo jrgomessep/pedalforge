@@ -81,6 +81,16 @@ The image must end at `0xF3000`, and `g3_rebuild_image.py --new-section` already
 
 **Recovery:** an interrupted flash does not affect update mode (tested). Just repeat step 1 and flash a known image or the original updater.
 
+## Unlocked processing (372 MHz)
+
+The G3's DSP is a **TMS320C6745BPTP3**: speed grade 3, rated by TI up to **375 MHz** (datasheet SPRS377F), the same part the G5 runs at ~372 MHz. Zoom's firmware 2.10 sets 300 MHz. With **Liberar o processamento da G3** on (PedalForge's Configurações), `g3_clock372.py` adds to the image:
+
+- the boot hook [`clock372/pll372.asm`](clock372/pll372.asm) (288 B, prebuilt in `pll372.bin`), called from `c_int00`: PREDIV /2, PLLM x31 = 372 MHz, SDRAM at 124 MHz from SYSCLK5 with the G5's refresh;
+- UART2 (the link with the subsystem, 125,000 baud) and SPI0 dividers for SYSCLK2 = 186 MHz (without them the G3 shows "Subsystem is writing" at every boot);
+- the firmware's 300,000,000 constant -> 372,000,000, and the DSP admission limit 210 -> 260 (210 x 372 / 300).
+
+The hook goes in its own AIS section at `0xC0100000` when the flash has 300 B left, else (a NAM image with 5 IRs) after the cabinets at the end of the Bomber code area. Both were flashed and checked on a G3 (07–08/12/2026): budget 8,435 cycles/sample (= the G5), boot, buttons, display, sound, NAM + 5 IRs and CabIR fine; chains of 236.55, 248.85, 259.57 and NAM + HW STACK (255.56) played clean, a third 89.43 amp (268.29) was refused. With it on, CabIR takes 4 IRs of 1024 taps.
+
 ## Scripts
 
 | Script | Purpose |

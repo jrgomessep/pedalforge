@@ -12,7 +12,7 @@ By **Eroaldo Jr** · YouTube: [PedalForge Lab](https://www.youtube.com/@PedalFor
 
 | Pedal | Status |
 |---|---|
-| **G3** (classic, firmware 2.10) | Working: a **CabIR** effect (cabinet IR, 1024-tap FIR, 5 IRs) replaces the Bomber effect. Flashed and tested on a real unit. See [`g3/`](g3/README.md). |
+| **G3** (classic, firmware 2.10) | Working: a **CabIR** effect (cabinet IR, 1024-tap FIR, 5 IRs) replaces the Bomber effect. Flashed and tested on a real unit. Optional **unlocked processing**: the DSP at 372 MHz (the G5's clock) instead of 300, DSP limit 260 instead of 210. See [`g3/`](g3/README.md). |
 | **G5** (firmware 1.20) | Working: the same **CabIR** in place of Bomber, with up to **14 IRs**, and IRs in place of CABs; **NAM** (A2 Lite) and CabIR (4 IRs) together, each in place of an effect you choose (Bomber, Z-Organ or MonoSynth). Flashed and tested on a real unit. See [`g5/`](g5/README.md). |
 
 **MIDI control:** [`midi/`](midi/README.md) switches effects, knobs and patches of a G3 from the PC over USB.
@@ -43,6 +43,7 @@ You need a Windows PC, a USB cable for the pedal, and some cabinet IRs in `.wav`
 3. **Firmware**: point **Configurações** to Zoom's official updater, then:
    - **CabIR**: **Adicionar IRs...** and choose your `.wav` files; each one gets a position on the CabIR **IR** knob, a 3-line name for the display, its taps (1024 sounds most like the IR; 512 or 256 take less space) and channel. The bar shows the space left: the G3 takes 4 IRs of 1024 taps (+1 of 512), the G5 takes 14.
    - **IR no lugar de um CAB**: replaces any of the amps' 22 cabinets with an approximation of an IR (no new effect).
+   - **G3, unlocked processing** (optional, off by default; **Configurações → Gravação do firmware → Liberar o processamento da G3**): the G3 images PedalForge builds run the DSP at **372 MHz**, the clock the G5 runs the same chip at, instead of the 300 MHz of Zoom's firmware. The pedal then accepts effects up to a sum of **260** instead of 210, and the editor counts 260. Tested on a G3 (07–08/12/2026) with NAM + 5 IRs and with CabIR: chains up to 259.57 played clean. With it on, CabIR takes 4 IRs of 1024 taps (the 512-tap fifth leaves no room for it). Before flashing, PedalForge lists the pedal effects the image replaces.
    - **Gerar imagem**, put the pedal in update mode and **Gravar**: PedalForge writes over USB by itself (Zoom's updater does not open), block by block, and checks each one. G3: with the power off, hold both PATCH SELECT (▼ ▲) and plug in the USB cable; G5: with the power off and USB connected, hold foot switches **1 and 2** and turn the power on. It writes nothing if the pedal is not the one the image was built for.
 4. On the pedal, the **CabIR** effect takes Bomber's place. The **IR** knob picks the IR, and the other knobs are HPF, LPF and Level.
 
@@ -63,7 +64,7 @@ Ideas we plan to try. None of them is promised: each one depends on what the fir
 
 ### Warning
 
-Modifying firmware can brick your pedal. Use at your own risk. Before flashing anything, back up the flash chip (e.g. with a CH341A programmer) and make sure you know how to return to the original firmware through update mode. Step by step, including CH341A recovery: [`recovery/`](recovery/README.md).
+Modifying firmware can brick your pedal. Use at your own risk. The G3's **unlocked processing** runs its DSP (a TMS320C6745, rated by TI up to 375 MHz) at 372 MHz instead of Zoom's 300: within the chip's datasheet, but not what Zoom ships, and tested on one pedal so far. Before flashing anything, back up the flash chip (e.g. with a CH341A programmer) and make sure you know how to return to the original firmware through update mode. Step by step, including CH341A recovery: [`recovery/`](recovery/README.md).
 
 "Zoom" is a trademark of Zoom Corporation. This project is not affiliated with, endorsed by or supported by Zoom Corporation.
 
@@ -85,7 +86,7 @@ Ferramentas **não oficiais** para estudar e modificar o firmware de pedaleiras 
 
 | Pedal | Estado |
 |---|---|
-| **G3** (clássica, firmware 2.10) | Funcionando: efeito **CabIR** (IR de gabinete, FIR de 1024 pontos, 5 IRs) no lugar do Bomber. Gravado e testado num pedal real. Ver [`g3/`](g3/README.pt-BR.md). |
+| **G3** (clássica, firmware 2.10) | Funcionando: efeito **CabIR** (IR de gabinete, FIR de 1024 pontos, 5 IRs) no lugar do Bomber. Gravado e testado num pedal real. **Processamento liberado** opcional: o DSP a 372 MHz (o clock da G5) em vez de 300, limite de DSP 260 em vez de 210. Ver [`g3/`](g3/README.pt-BR.md). |
 | **G5** (firmware 1.20) | Funcionando: o mesmo **CabIR** no lugar do Bomber, com até **14 IRs**, e IRs no lugar de CABs; **NAM** (A2 Lite) e CabIR (4 IRs) juntos, cada um no lugar de um efeito que você escolhe (Bomber, Z-Organ ou MonoSynth). Gravado e testado num pedal real. Ver [`g5/`](g5/README.md#português). |
 
 **Controle por MIDI:** [`midi/`](midi/README.pt-BR.md) liga e desliga efeitos, mexe em knobs e troca patches da G3 pelo PC, via USB.
@@ -116,6 +117,7 @@ Você precisa de um PC com Windows, um cabo USB para a pedaleira e alguns IRs de
 3. **Firmware**: indique o updater oficial da Zoom em **Configurações** e então:
    - **CabIR**: **Adicionar IRs...** e escolha os seus `.wav`; cada um ganha uma posição no knob **IR** do CabIR, um nome de 3 linhas para o display, os pontos (1024 fica mais parecido com o IR; 512 ou 256 ocupam menos) e o canal. A barra mostra o espaço que sobra: a G3 cabe 4 IRs de 1024 pontos (+1 de 512) e a G5 cabe 14.
    - **IR no lugar de um CAB**: troca qualquer um dos 22 gabinetes dos amps por uma aproximação de um IR (sem efeito novo).
+   - **G3, processamento liberado** (opcional, desligado de fábrica; **Configurações → Gravação do firmware → Liberar o processamento da G3**): as imagens da G3 geradas pelo PedalForge põem o DSP a **372 MHz**, o clock com que a G5 roda o mesmo chip, em vez dos 300 MHz do firmware da Zoom. A pedaleira passa a aceitar efeitos até a soma **260** em vez de 210, e o editor conta com 260. Testado numa G3 (07–08/12/2026) com NAM + 5 IRs e com o CabIR: cadeias até 259,57 tocaram limpo. Ligado, o CabIR cabe 4 IRs de 1024 pontos (o quinto, de 512, não deixa espaço). Antes de gravar, o PedalForge lista os efeitos da pedaleira que a imagem substitui.
    - **Gerar imagem**, coloque a pedaleira em modo de atualização e **Gravar**: o PedalForge grava pela USB sozinho (o updater da Zoom não abre), bloco a bloco, e confere cada um. G3: com ela desligada, segure os dois PATCH SELECT (▼ ▲) e ligue o cabo USB; G5: com ela desligada e o USB conectado, segure os footswitches **1 e 2** e ligue. Ele não grava nada se a pedaleira não for a da imagem.
 4. Na pedaleira, o efeito **CabIR** fica no lugar do Bomber. O knob **IR** escolhe o IR, e os outros knobs são HPF, LPF e Level.
 
@@ -136,7 +138,7 @@ Ideias que pretendemos tentar. Nenhuma delas é garantida: cada uma depende do q
 
 ### Aviso
 
-Modificar firmware pode deixar o pedal inutilizável. Use por sua conta e risco. Antes de qualquer gravação, faça um backup da flash (por exemplo com um programador CH341A) e saiba como voltar ao firmware original pelo modo de atualização. Passo a passo, incluindo a recuperação com CH341A: [`recovery/`](recovery/README.pt-BR.md).
+Modificar firmware pode deixar o pedal inutilizável. Use por sua conta e risco. O **processamento liberado** da G3 roda o DSP dela (um TMS320C6745, especificado pela TI até 375 MHz) a 372 MHz em vez dos 300 da Zoom: dentro da especificação do chip, mas não é o que a Zoom entrega, e por enquanto foi testado numa pedaleira só. Antes de qualquer gravação, faça um backup da flash (por exemplo com um programador CH341A) e saiba como voltar ao firmware original pelo modo de atualização. Passo a passo, incluindo a recuperação com CH341A: [`recovery/`](recovery/README.pt-BR.md).
 
 "Zoom" é marca da Zoom Corporation. Este projeto não tem relação com a Zoom, nem aprovação ou suporte dela.
 
