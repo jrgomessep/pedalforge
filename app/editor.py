@@ -982,7 +982,7 @@ class EditorPage(QWidget):
     def dsp_limit(self):
         """What slots 1-8 may add up to: the G3's measured 210 (Configurações), or, on the G5, the most
         they can sum, since it ran all 8 at the heaviest without trouble."""
-        return effects.G5_DSP_TESTED if self.spec is patch.G5 else effects.DSP_LIMIT
+        return effects.G5_DSP_TESTED if self.spec is patch.G5 else effects.g3_limit()
 
     def _pedal_slot(self, slot):
         """The G5's slot 9: the Z-Pedal's own unit. It takes only Z-Pedal effects, and they go nowhere else
@@ -1789,7 +1789,8 @@ class EditorPage(QWidget):
         name = "dspBad" if total >= effects.DSP_BAD * k else "dspWarn" if total >= effects.DSP_WARN * k else "dspNum"
         self.dsp_note.setText(t("G5: nenhum limite achado (os 8 amps mais pesados juntos funcionam)",
                                 "G5: no limit found (its 8 heaviest amps work together)") if self.spec is patch.G5
-                              else t(f"Limite da G3: {effects.DSP_LIMIT:.0f} (medido no pedal)", f"G3 limit: {effects.DSP_LIMIT:.0f} (measured on the pedal)"))
+                              else t(f"Limite da G3: {lim:.0f} (processamento liberado, 372 MHz)", f"G3 limit: {lim:.0f} (unlocked processing, 372 MHz)")
+                              if effects.G3_BOOST else t(f"Limite da G3: {lim:.0f} (medido no pedal)", f"G3 limit: {lim:.0f} (measured on the pedal)"))
         self.dsp_meter.limit, self.dsp_meter.scale = lim, effects.DSP_SCALE * k
         restyle(self.dsp_total, name)
         self.dsp_free.setText(t(f"de ~{self.dsp_limit:.0f} · ", f"of ~{self.dsp_limit:.0f} · ") + (t(f"passa {fmt(total - self.dsp_limit)}", f"over by {fmt(total - self.dsp_limit)}")

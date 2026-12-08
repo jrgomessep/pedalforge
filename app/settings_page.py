@@ -69,6 +69,7 @@ def apply(cfg):
     effects.DSP_LIMIT = float(cfg["dsp_limit"])
     effects.DSP_WARN = float(cfg["dsp_warn"])
     effects.DSP_BAD = float(cfg["dsp_bad"])
+    effects.G3_BOOST = bool(cfg["g3_boost"])
     from .editor import WheelSlider
     WheelSlider.invert = bool(cfg["wheel_invert"])
 
@@ -229,6 +230,20 @@ class SettingsPage(QWidget):
             self.method.addButton(b)
             v.addWidget(b)
         self.method.buttonToggled.connect(lambda b, on: on and self._set("flash_method", b.key, self._updater_note))
+
+        v.addWidget(label(t("Processamento da G3", "G3 processing"), "h3"))
+        v.addWidget(self._check(t("Liberar o processamento da G3 (372 MHz, como a G5)", "Unlock the G3's processing (372 MHz, like the G5)"),
+                                "g3_boost", self._boost_changed))
+        v.addWidget(label(t("As imagens da G3 geradas pelo PedalForge (CabIR, NAM, CABs) põem o processador a 372 MHz em vez "
+                            "dos 300 do firmware da Zoom, e o limite de DSP sobe de 210 para 260: cabem mais efeitos juntos. "
+                            "O chip da G3 é o mesmo da G5 e é especificado pela TI até 375 MHz, mas isto não é da Zoom: "
+                            "use por sua conta. O editor passa a contar com 260 na G3 (grave uma imagem com isto ligado). "
+                            "Para voltar, desligue, gere e grave de novo, ou grave o firmware original.",
+                            "The G3 images PedalForge builds (CabIR, NAM, CABs) run the processor at 372 MHz instead of the "
+                            "300 of Zoom's firmware, and the DSP limit goes from 210 to 260: more effects fit together. The "
+                            "G3's chip is the G5's and TI rates it up to 375 MHz, but this is not Zoom's: use it at your own "
+                            "risk. The editor counts 260 on the G3 (flash an image with this on). To go back, turn it off, "
+                            "build and flash again, or flash the original firmware."), "faint", wrap=True))
 
         box = QFrame()
         box.setObjectName("subcard")
@@ -577,6 +592,11 @@ class SettingsPage(QWidget):
     def _slot9_pedal(self):
         """The pedal the ID 9 choice is for: the one connected, else the one chosen at the start."""
         return self.win.editor_page.spec.pedal
+
+    def _boost_changed(self):
+        ed = self.win.editor_page
+        if ed.patch is not None:
+            ed._refresh_all()
 
     def _slot9_changed(self, kind):
         if self.filling or kind is None:

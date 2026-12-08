@@ -1951,6 +1951,10 @@ class FirmwarePage(QWidget):
         self.log_write(t("gerando a imagem...", "building the image..."))
         fw, project = self.fw, core.Project(irs=list(self.project.irs), cabs=dict(self.project.cabs))
         fits = dict(self.fits)
+        boost = self.pedal.id == "g3" and bool(self.win.cfg.get("g3_boost"))   # Configurações: 372 MHz
+        if boost:
+            self.log_write(t("processamento liberado ligado (Configurações): 372 MHz, limite 260",
+                             "unlocked processing on (Settings): 372 MHz, limit 260"))
         task = Task(None, self)
         if self.mode == "nam":
             nam = core.NamProject.from_json(self.nam.to_json())
@@ -1968,12 +1972,12 @@ class FirmwarePage(QWidget):
             elif not g5 or nam.host != 9:
                 nam.with_cabir = False
             task.fn = lambda: core.generate_nam(fw, nam, out, pool=fitpool.get(), cache_dir=fitpool.CACHE_DIR,
-                                                log=task.message.emit, cabir_irs=cabir_irs)[0]
+                                                log=task.message.emit, cabir_irs=cabir_irs, boost=boost)[0]
         else:
             kind = "cabir" if project.irs else None
             irs = [" ".join(x for x in ir.lines if x) for ir in project.irs]
             hosts = {9: (kind, irs)} if kind else None
-            task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit)
+            task.fn = lambda: core.generate(fw, project, out, fits=fits, log=task.message.emit, boost=boost)
         task.message.connect(self.log_write)
 
         def ok(path):
