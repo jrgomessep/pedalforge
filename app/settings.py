@@ -12,6 +12,7 @@ DEFAULTS = {
     "midi_port": "",                     # "" = find the ZOOM port by itself
     "flash_method": "usb",               # usb | official (Zoom's updater, with a copy carrying the image)
     "keep_images": True,                 # every image written stays in "output"
+    "warn_replaced": True,               # before flashing, say which pedal effects the image replaces or empties
     "editshare_path": "",                # Edit&Share resources folder, when not found by itself
     "dsp_limit": 210.0, "dsp_warn": 190.0, "dsp_bad": 210.0,
     "g3_boost": False,                   # G3 "unlocked processing": images at 372 MHz and the editor's limit 210 -> 260

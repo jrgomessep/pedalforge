@@ -530,6 +530,20 @@ class CabRow(QFrame):
 HOST_NAMES = ((9, "Bomber"), (2, "Z-Organ"), (11, "MonoSynth"))    # effects g5_image.py may replace
 
 
+def replaced_effects(pedal_id, hosts):
+    """[(original effect, what takes its place)] for an image's hosts ({effect ID: (kind, irs)}). A G3 NAM
+    image also empties Z-Organ and M-Filter (their code areas hold the weights)."""
+    names = {**dict(HOST_NAMES), 0: "M-Filter"}
+    empty = core.empty_names()
+    out = []
+    for eid, (kind, _) in sorted((hosts or {}).items(), key=lambda kv: (kv[0] != 9, kv[0])):
+        what = "NAM" if kind.startswith("nam") else "CabIR" if kind == "cabir" else empty[0]
+        out.append((names.get(eid, f"ID {eid}"), what))
+    if pedal_id == "g3" and any(k.startswith("nam") for k, _ in (hosts or {}).values()):
+        out += [("Z-Organ", empty[0]), ("M-Filter", empty[1])]
+    return out
+
+
 class FirmwarePage(QWidget):
     def __init__(self, win):
         super().__init__()
@@ -2026,6 +2040,40 @@ class FirmwarePage(QWidget):
         self.flash_original = True
         self._flash()
 
+    def _confirm_replaced(self, pedal):
+        """Before flashing a PedalForge image: which pedal effects it replaces or empties, with
+        "Não avisar novamente" (Configurações turns it back on). True = go on."""
+        lost = replaced_effects(pedal.id, self.built_hosts)
+        boost = pedal.id == "g3" and bool(self.win.cfg.get("g3_boost"))
+        if not self.win.cfg.get("warn_replaced", True) or not (lost or boost):
+            return True
+        lines = "\n".join(f"  •  {a}  →  {b}" for a, b in lost)
+        text = (t("Esta imagem substitui efeitos da pedaleira:\n\n", "This image replaces pedal effects:\n\n") + lines + "\n\n" +
+                t("Os patches que usam esses efeitos passam a tocar o efeito novo no lugar (ou ficam sem ele, onde virar "
+                  "\"Vazio\"); os patches em si não são apagados. Para ter os efeitos originais de volta, grave o firmware "
+                  "original (página Firmware).",
+                  "Patches that use these effects play the new effect in their place (or go without it where it becomes "
+                  "\"Empty\"); the patches themselves are not deleted. To get the original effects back, flash the "
+                  "original firmware (Firmware page).")) if lost else ""
+        if boost:
+            text += ("\n\n" if text else "") + t("Processamento liberado (Configurações): a G3 vai rodar a 372 MHz, "
+                                                 "com limite de DSP 260.", "Unlocked processing (Settings): the G3 will "
+                                                 "run at 372 MHz, with a DSP limit of 260.")
+        box = QMessageBox(QMessageBox.Warning, t(f"Antes de gravar na {pedal.name}", f"Before flashing the {pedal.name}"),
+                          text, parent=self)
+        dont = QCheckBox(t("Não avisar novamente", "Don't warn me again"))
+        box.setCheckBox(dont)
+        go = box.addButton(t("Continuar", "Continue"), QMessageBox.AcceptRole)
+        box.addButton(t("Cancelar", "Cancel"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is not go:
+            return False
+        if dont.isChecked():
+            self.win.cfg["warn_replaced"] = False
+            settings.save(self.win.cfg)
+            self.win.settings_page.refresh()
+        return True
+
     def _flash(self):
         original = self.flash_original
         if original:
@@ -2043,6 +2091,8 @@ class FirmwarePage(QWidget):
             return
         if self.win.cfg["flash_method"] == "official":
             self._open_official(upd, firmware, exe, pedal, image)
+            return
+        if not original and not self._confirm_replaced(pedal):
             return
         self.flashed_image = image
         warn = "" if original or self.model().tested else (t("\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num "

@@ -29,3 +29,21 @@ class EmptyNamesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplacedEffectsTest(unittest.TestCase):
+    """The warning before flashing: which pedal effects an image replaces or empties."""
+    def tearDown(self):
+        i18n.define("pt")
+
+    def test_lists(self):
+        sys.path.insert(0, str(ROOT))
+        from app.firmware import replaced_effects
+        i18n.define("pt")
+        self.assertEqual(replaced_effects("g3", {9: ("nam_full", [])}),
+                         [("Bomber", "NAM"), ("Z-Organ", "Vazio"), ("M-Filter", "Vazio2")])
+        self.assertEqual(replaced_effects("g3", {9: ("cabir", ["A"])}), [("Bomber", "CabIR")])
+        self.assertEqual(replaced_effects("g3", None), [])
+        i18n.define("en")
+        self.assertEqual(replaced_effects("g5", {11: ("nam_full", []), 2: ("cabir", []), 9: ("vazio", None)}),
+                         [("Bomber", "Empty"), ("Z-Organ", "CabIR"), ("MonoSynth", "NAM")])

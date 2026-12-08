@@ -266,6 +266,8 @@ class SettingsPage(QWidget):
         v.addWidget(box)
 
         v.addWidget(self._check(t("Guardar cada imagem gravada", "Keep each flashed image"), "keep_images"))
+        v.addWidget(self._check(t("Antes de gravar, avisar quais efeitos da pedaleira a imagem substitui",
+                                  "Before flashing, tell which pedal effects the image replaces"), "warn_replaced"))
         r = QHBoxLayout()
         r.setContentsMargins(28, 0, 0, 0)
         self.output = label("", "path")
