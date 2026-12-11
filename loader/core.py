@@ -43,7 +43,6 @@ DEFAULT_MODEL = pedals.G3.model
 DEFAULT_KNOBS = ROOT / "g3" / "cabir" / "f14_knobs.json"         # G3 knob records (the G5 builder makes its own)
 TAPS = (256, 512, 768, 1024)
 CHANNELS = ("left", "right", "average")
-CHANNEL_TEXT = {"left": "esquerdo", "right": "direito", "average": "media"}   # UI text key (i18n) per channel
 FS = 44100
 ESTIMATED_ART = 396                    # size of the art generated from G3 2.10 (checked when generating)
 LINE_MAX = 9                          # characters per name line on the display (bank maximum)
