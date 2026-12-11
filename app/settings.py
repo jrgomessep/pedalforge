@@ -33,6 +33,7 @@ DEFAULTS = {
     "slot9_irs_g5": None,
     "hosts_g5": None,                    # G5 with NAM and/or CabIR in chosen effects: {"9": [kind, irs], "2": [...]}
     "rig": {},                           # what PedalForge flashed on each pedal, for the tone assistant (settings.rig)
+    "rig_manual": {},                    # what is on each pedal, told by hand (flashed on another PC): settings.rig_manual
     "last_flash": {},                    # the last image flashed on each pedal, as a reference (settings.last_flash)
     "language": "",                      # "" = Windows' language, "pt" or "en" (the tour and new screens so far)
     "tour_done": False,                  # first-run tour: shown at every start until "Não mostrar mais"
@@ -128,6 +129,51 @@ def set_rig(cfg, pedal, r):
     if not isinstance(cfg.get("rig"), dict):
         cfg["rig"] = {}
     cfg["rig"][pedal] = r
+
+
+def rig_manual(cfg, pedal):
+    """What the player says is on that pedal (Configurações > Assistente de IA), for a pedal flashed on another
+    PC: {"nam": the capture's name, "irs": [IR names, in the IR knob's order]}; {} when not given."""
+    r = (cfg.get("rig_manual") or {}).get(pedal)
+    if not isinstance(r, dict):
+        return {}
+    nam = str(r.get("nam") or "").strip()
+    irs = [str(x).strip() for x in (r.get("irs") or []) if str(x).strip()]
+    return {k: v for k, v in (("nam", nam), ("irs", irs)) if v}
+
+
+def set_rig_manual(cfg, pedal, nam, irs):
+    """nam "" and irs [] forget it (a flash from this PC tells what is on the pedal again)."""
+    if not isinstance(cfg.get("rig_manual"), dict):
+        cfg["rig_manual"] = {}
+    nam = str(nam or "").strip()
+    irs = [str(x).strip() for x in (irs or []) if str(x).strip()]
+    if nam or irs:
+        cfg["rig_manual"][pedal] = {"nam": nam, "irs": irs}
+    else:
+        cfg["rig_manual"].pop(pedal, None)
+
+
+def ai_rig(cfg, pedal):
+    """(hosts, rig) for the tone assistant: hosts() and rig() with what was told by hand on top. The capture's
+    name replaces the recorded one (and its art name and metadata, which were another capture's); the IRs go
+    to the CabIR, or to the NAM when there is no CabIR, as the IR knob's names and files."""
+    h = dict(hosts(cfg, pedal))
+    r = dict(rig(cfg, pedal))
+    m = rig_manual(cfg, pedal)
+    if m.get("nam") and any(k.startswith("nam") for k, _ in h.values()):
+        r["nam"] = m["nam"]
+        r.pop("label", None)
+        r.pop("meta", None)
+    if m.get("irs"):
+        to = ([i for i, (k, _) in sorted(h.items()) if k == "cabir"]
+              or [i for i, (k, _) in sorted(h.items()) if k.startswith("nam")])
+        if to:
+            files = dict(r.get("ir_files") or {})
+            files[str(to[0])] = list(m["irs"])
+            r["ir_files"] = files
+            h[to[0]] = (h[to[0]][0], [Path(x).stem for x in m["irs"]])
+    return h, r
 
 
 def last_flash(cfg, pedal):

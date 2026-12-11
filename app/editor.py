@@ -1273,14 +1273,14 @@ class EditorPage(QWidget):
 
     def ai_context(self):
         from . import ai_tone
-        rig = settings.rig(self.win.cfg, self.spec.pedal)
+        hosts, rig = settings.ai_rig(self.win.cfg, self.spec.pedal)     # with what was told by hand in Configurações
         files = {}
         for k, v in (rig.get("ir_files") or {}).items():
             try:
                 files[int(k)] = [str(x) for x in v]
             except (TypeError, ValueError):
                 continue
-        return ai_tone.Context(self.spec, self.catalogue, self.dsp_limit, settings.hosts(self.win.cfg, self.spec.pedal),
+        return ai_tone.Context(self.spec, self.catalogue, self.dsp_limit, hosts,
                                nam_name=str(rig.get("nam") or ""), ir_files=files, nam_label=str(rig.get("label") or ""),
                                nam_meta=dict(rig.get("meta") or {}), downloads=self.ai_downloads(rig, files))
 
