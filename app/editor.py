@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropS
 from .i18n import num, t
 from . import effects, patch, settings, theme
 from .ai_panel import AiPanel
-from .board import Board, OutputBox, final_order, plan_drop
+from .board import Board, ChainLevel, final_order, plan_drop
 from .widgets import Toggle
 from .patch import MAX_SLOTS, NAME_LEN
 
@@ -490,9 +490,8 @@ class ChainStrip(QFrame):
             self.wires.append(w)
         row.addWidget(self._wire(), 1)
         self.all_items = list(self.items)
-        end = QLabel(t("SAÍDA", "OUTPUT"))
-        end.setObjectName("chainEnd")
-        row.addWidget(end)
+        self.level = ChainLevel(patch.LEVEL_MAX)     # SAÍDA with the patch level knob
+        row.addWidget(self.level)
 
     def set_count(self, n):
         """Shows only the first n slots (the strip is built with the most any pedal has)."""
@@ -879,16 +878,12 @@ class EditorPage(QWidget):
         self.board_scroll.setFrameShape(QFrame.NoFrame)
         self.board_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.board_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
-        row.addWidget(self.board_scroll, 1)
-        self.output = OutputBox(patch.LEVEL_MAX)     # outside the scroll area: always in sight (the G5 scrolls)
-        self.output.turned.connect(self._turn_level)
-        self.output.level_set.connect(self._set_level)
-        row.addWidget(self.output)
-        v.addLayout(row)
+        v.addWidget(self.board_scroll)
         v.addWidget(self._chain())
+        self.levels = (self.board.output, self.chain.level)   # "Saída" pedal (scrolls) and the chain's SAÍDA (always seen)
+        for k in self.levels:
+            k.turned.connect(self._turn_level)
+            k.level_set.connect(self._set_level)
         return wrap
 
     def _chain(self):
@@ -1330,7 +1325,8 @@ class EditorPage(QWidget):
         self.patch_no.setText(t(f"Patch {self.lb(n)} · carregando...", f"Patch {self.lb(n)} · loading..."))
 
     def _show_level(self):
-        self.output.set_level(self.patch.level if self.patch is not None else None)
+        for k in self.levels:
+            k.set_level(self.patch.level if self.patch is not None else None)
 
     def _turn_level(self, direction):
         if self.patch is not None:

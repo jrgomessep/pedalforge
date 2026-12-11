@@ -1,5 +1,6 @@
-"""Patch level (app/board.py OutputBox, app/editor.py, app/patch.py), offscreen and with no pedal: the "Saída" knob
-sends 31 <slot after the effects> 02 (6 on the G3, 9 on the G5) and the level turned on the pedal shows up in it."""
+"""Patch level (app/board.py OutputPedal and ChainLevel, app/editor.py, app/patch.py), offscreen and with no pedal:
+the knobs of the "Saída" pedal and of the chain's SAÍDA send 31 <slot after the effects> 02 (6 on the G3, 9 on the
+G5), both show the same level, and the level turned on the pedal shows up in them."""
 import os
 import sys
 import unittest
@@ -8,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app import ai_tone, editor, i18n, live, patch, settings, start  # noqa: E402
@@ -62,13 +64,13 @@ class EditorLevelTest(unittest.TestCase):
     def test_knob_sends_the_level(self):
         for spec in (patch.G3, patch.G5):
             self.load(spec)
-            out = self.ed.output
+            out = self.ed.board.output
             self.assertEqual(out.value, 100)
-            self.assertTrue(out.enabled_)
+            self.assertEqual(self.ed.chain.level.value, 100)
             out.turned.emit(-1)                                  # mouse wheel, one notch down
             self.assertEqual(self.ed.patch.level, 99)
             out.level_set.emit(90)                               # dragged
-            self.assertEqual((self.ed.patch.level, out.value), (90, 90))
+            self.assertEqual((self.ed.patch.level, out.value, self.ed.chain.level.value), (90, 90, 90))
             out.level_set.emit(500)                              # clamped to 120
             self.assertEqual(self.ed.patch.level, 120)
             self.assertEqual(self.sent, [(spec.slots, 2, 99), (spec.slots, 2, 90), (spec.slots, 2, 120)])
@@ -77,7 +79,7 @@ class EditorLevelTest(unittest.TestCase):
         self.load(patch.G3)
         self.win.cfg["wheel_invert"] = True
         try:
-            self.ed.output.turned.emit(1)
+            self.ed.chain.level.turned.emit(1)
             self.assertEqual(self.ed.patch.level, 99)
         finally:
             self.win.cfg["wheel_invert"] = False
@@ -87,21 +89,35 @@ class EditorLevelTest(unittest.TestCase):
             self.load(spec)
             self.ed._pedal_param(spec.slots, 2, 64)
             self.assertEqual(self.ed.patch.level, 64)
-            self.assertEqual(self.ed.output.value, 64)
+            self.assertEqual((self.ed.board.output.value, self.ed.chain.level.value), (64, 64))
             self.assertEqual(self.sent, [])                    # shown, not sent back to the pedal
 
     def test_held_when_not_playing(self):
         self.load(patch.G3)
         self.win.cfg["live_edit"] = False
-        self.ed.output.level_set.emit(70)
+        self.ed.chain.level.level_set.emit(70)
         self.assertEqual(self.sent, [])
         self.assertTrue(self.ed.held)
         self.assertEqual(self.ed.patch.level, 70)
 
-    def test_box_stays_out_of_the_scroll(self):
-        self.load(patch.G5)
-        self.assertIsNot(self.ed.output.parent(), self.ed.board)
-        self.assertNotIn(self.ed.output, self.ed.board.slots)
+    def test_output_pedal_is_not_a_slot(self):
+        from app.board import plan_drop
+        for spec in (patch.G3, patch.G5):
+            self.load(spec)
+            self.win.show()
+            QTest.qWait(50)
+            b = self.ed.board
+            self.assertNotIn(b.output, b.slots)
+            last = b.slots[-1]
+            self.assertGreater(b.output.x(), last.x())             # after the last slot shown
+            spans = {k: (s.x(), s.x() + s.width()) for k, s in enumerate(b.slots)}
+            x = b.output.x() + b.output.width() // 2
+            self.assertIsNone(plan_drop(x, list(range(len(b.slots))), 0, spans, b.fixed))   # dropped on it: nothing
+
+    def test_double_click_default(self):
+        self.load(patch.G3, level=40)
+        self.ed.board.output.level_set.emit(self.ed.board.output.DEFAULT)
+        self.assertEqual(self.ed.patch.level, 100)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from .i18n import num, t
 from . import effects, theme
 
 # ------------------------------------------------------------------ looks (app/looks.py, copied from the mockup)
-from .looks import draw_knob, font, lin, look_for, paint_amp, paint_pedal, size_of  # noqa: E402
+from .looks import draw_knob, drop_shadow, font, lin, look_for, paint_amp, paint_pedal, size_of  # noqa: E402
 
 COL_MIN, GAP, STRIP_H, CABLE_TOP = 144, 22, 50, 46
 
@@ -305,6 +305,8 @@ class Board(QWidget):
         row.setSpacing(GAP)
         for s in self.slots:
             row.addWidget(s, 0, Qt.AlignTop)
+        self.output = OutputPedal()                 # "Saída": after the slots, never dragged
+        row.addWidget(self.output, 0, Qt.AlignTop)
         row.addStretch(1)
         self.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
 
@@ -318,7 +320,7 @@ class Board(QWidget):
 
     def relayout(self):
         stage = max(s.scaled_height() for s in self.slots) + 8
-        for s in self.slots:
+        for s in self.slots + [self.output]:
             s.stage_h = stage
             s.setFixedSize(s.sizeHint())
         self.setFixedHeight(int(stage + STRIP_H + 12 + CABLE_TOP + 10))
@@ -510,8 +512,9 @@ class Board(QWidget):
                 path = QPainterPath(QPointF(0, top + 6))
                 path.cubicTo(QPointF(ain - 30, top + 6), QPointF(ain, top), QPointF(ain, y - 2))
                 p.drawPath(path)
-            nxt = jack_pts[i + 1][0] if i + 1 < len(jack_pts) else r.width()
-            ny = jack_pts[i + 1][2] if i + 1 < len(jack_pts) else top + 6
+            out = self.output                       # the last cable ends in the "Saída" pedal
+            nxt = jack_pts[i + 1][0] if i + 1 < len(jack_pts) else out.x() + out.jack_x()
+            ny = jack_pts[i + 1][2] if i + 1 < len(jack_pts) else out.y() + 8
             path = QPainterPath(QPointF(aout, y - 2))
             path.cubicTo(QPointF(aout, top - 4), QPointF(nxt, top - 4), QPointF(nxt, ny - 2))
             p.drawPath(path)
@@ -522,97 +525,47 @@ class Board(QWidget):
                 p.drawRoundedRect(QRectF(x - 5, y - 14, 10, 16), 2, 2)
 
 
-class OutputBox(QWidget):
-    """"Saída" at the right of the board, outside its scroll area so it is always in sight (the G5's 9 pedals
-    scroll): the last cable ends in it and its knob is the patch level. Mouse wheel turns it (turned: +1/-1,
-    the editor applies the wheel settings), dragging up/down sets it and a double click puts it back at 100
-    (level_set). It never takes part in dragging the pedals."""
+class LevelKnob(QWidget):
+    """Patch level knob behaviour shared by the board's "Saída" pedal and the chain strip's SAÍDA: mouse wheel
+    turns it (turned: +1/-1, the editor applies the wheel settings), dragging up/down sets it (if drag is on)
+    and a double click puts it back at 100 (level_set). value None: no patch, greyed out."""
     turned = Signal(int)
     level_set = Signal(int)
-    W, KNOB, DEFAULT = 112, 46, 100
+    DEFAULT = 100
 
-    def __init__(self, mx=120):
+    def __init__(self, mx=120, drag=True):
         super().__init__()
-        self.mx, self.value, self.enabled_ = mx, None, False
+        self.mx, self.value, self.drag = mx, None, drag
         self.press = None                           # (y, value) while dragging the knob
-        self.setFixedWidth(self.W)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         self.setMouseTracking(True)
 
+    def knob_centre(self):
+        raise NotImplementedError
+
+    def knob_size(self):
+        raise NotImplementedError
+
     def set_level(self, value):
-        """The level shown (None: no patch, the knob is greyed out and does not turn)."""
         self.value = value
-        self.enabled_ = value is not None
-        self.setCursor(Qt.SizeVerCursor if self.enabled_ else Qt.ArrowCursor)
-        self.setToolTip(t(f"Nível do patch: {value} (de {self.mx}) · roda do mouse ou arraste para cima/baixo · "
-                          "duplo clique volta a 100 · fica gravado com Salvar no pedal",
-                          f"Patch level: {value} (of {self.mx}) · mouse wheel or drag up/down · "
-                          "double click goes back to 100 · kept with Save to pedal") if self.enabled_ else
+        self.setToolTip(t(f"Nível do patch: {value} (de {self.mx}) · roda do mouse"
+                          + (" ou arraste para cima/baixo" if self.drag else "") + " · duplo clique volta a 100 · "
+                          "fica gravado com Salvar no pedal",
+                          f"Patch level: {value} (of {self.mx}) · mouse wheel" + (" or drag up/down" if self.drag else "")
+                          + " · double click goes back to 100 · kept with Save to pedal") if value is not None else
                         t("Nível do patch (sem patch aberto)", "Patch level (no patch open)"))
         self.update()
 
-    def plate(self):
-        return QRectF(14, CABLE_TOP + 4, self.W - 24, 150)
-
-    def knob_centre(self):
-        r = self.plate()
-        return QPointF(r.center().x(), r.top() + 62)
-
-    def jack(self):
-        """Where the board's last cable plugs in (the board draws it to its right edge at this height)."""
-        return QPointF(self.plate().left() + 14, CABLE_TOP - 28)
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect())
-        p.fillRect(r, QColor("#5a3a23"))
-        p.setPen(QPen(QColor(0, 0, 0, 56), 2))
-        for y in range(52, int(r.height()), 52):
-            p.drawLine(0, y, int(r.width()), y)
-        edge = QLinearGradient(0, 0, 10, 0)                 # the pedals scroll under it: a soft shadow on its edge
-        edge.setColorAt(0, QColor(0, 0, 0, 90))
-        edge.setColorAt(1, QColor(0, 0, 0, 0))
-        p.fillRect(QRectF(0, 0, 10, r.height()), QBrush(edge))
-        jx, jy = self.jack().x(), self.jack().y()
-        cord = QPen(QColor("#0f0f10"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        p.setPen(cord)
-        p.setBrush(Qt.NoBrush)
-        path = QPainterPath(QPointF(0, jy))
-        path.cubicTo(QPointF(jx - 10, jy), QPointF(jx, jy), QPointF(jx, self.plate().top() - 2))
-        p.drawPath(path)
-        pl = self.plate()
-        p.setPen(QPen(QColor(0, 0, 0, 150), 1))
-        p.setBrush(lin(pl.left(), pl.top(), pl.left(), pl.bottom(), [(0, "#3a3d44"), (1, "#202227")]))
-        p.drawRoundedRect(pl, 8, 8)
-        p.setPen(QPen(QColor(0, 0, 0, 140), 1))
-        p.setBrush(lin(jx - 5, 0, jx + 5, 0, [(0, "#7c8087"), (0.45, "#e3e5e8"), (1, "#7c8087")]))
-        p.drawRoundedRect(QRectF(jx - 5, pl.top() - 12, 10, 14), 2, 2)
-        ink = QColor("#f0e4d2" if self.enabled_ else "#7d7468")
-        p.setPen(ink)
-        p.setFont(font(self.font(), 11, QFont.Bold, 1.2))
-        p.drawText(QRectF(pl.left(), pl.top() + 10, pl.width(), 16), Qt.AlignHCenter, t("SAÍDA", "OUTPUT"))
-        c = self.knob_centre()
-        draw_knob(p, c.x(), c.y(), self.KNOB, self.value or 0, self.mx, "black" if self.enabled_ else "brown",
-                  self.press is not None)
-        p.setPen(ink)
-        p.setFont(font(self.font(), 9, QFont.Bold, 0.4))
-        p.drawText(QRectF(pl.left(), c.y() + self.KNOB / 2 + 6, pl.width(), 14), Qt.AlignHCenter, t("NÍVEL", "LEVEL"))
-        p.setFont(QFont("Consolas", 12, QFont.Bold))
-        p.drawText(QRectF(pl.left(), c.y() + self.KNOB / 2 + 22, pl.width(), 20), Qt.AlignHCenter,
-                   "—" if self.value is None else str(self.value))
-
     def _on_knob(self, pos):
         c = self.knob_centre()
-        return math.hypot(pos.x() - c.x(), pos.y() - c.y()) <= self.KNOB / 2 + 8
+        return math.hypot(pos.x() - c.x(), pos.y() - c.y()) <= self.knob_size() / 2 + 8
 
     def wheelEvent(self, e):
-        if self.enabled_ and e.angleDelta().y():
+        if self.value is not None and e.angleDelta().y():
             self.turned.emit(1 if e.angleDelta().y() > 0 else -1)
         e.accept()
 
     def mousePressEvent(self, e):
-        if self.enabled_ and e.button() == Qt.LeftButton and self._on_knob(e.position()):
+        if self.drag and self.value is not None and e.button() == Qt.LeftButton and self._on_knob(e.position()):
             self.press = (e.position().y(), self.value)
             self.update()
 
@@ -622,6 +575,9 @@ class OutputBox(QWidget):
             value = max(0, min(self.mx, int(round(v0 + (y0 - e.position().y()) / 2))))   # 2 px per step
             if value != self.value:
                 self.level_set.emit(value)
+            return
+        on = self.value is not None and self._on_knob(e.position())
+        self.setCursor((Qt.SizeVerCursor if self.drag else Qt.PointingHandCursor) if on else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, e):
         if self.press is not None:
@@ -629,5 +585,118 @@ class OutputBox(QWidget):
             self.update()
 
     def mouseDoubleClickEvent(self, e):
-        if self.enabled_ and self._on_knob(e.position()):
+        if self.value is not None and self._on_knob(e.position()):
             self.level_set.emit(self.DEFAULT)
+
+
+class OutputPedal(LevelKnob):
+    """"Saída": the board's last piece, after the slots (it scrolls with them; the chain strip's SAÍDA has the same
+    knob always in sight). A graphite pedal with the patch level knob, no footswitch; the last cable ends in its
+    jack. It never takes part in dragging the pedals."""
+    COL, BW, BH, KNOB = 132, 104, 168, 50
+
+    def __init__(self, mx=120):
+        super().__init__(mx, drag=True)
+        self.stage_h = 0                            # set by Board.relayout, like the slots
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def sizeHint(self):
+        return QSize(self.COL, int(self.stage_h + STRIP_H + 12))
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def body(self):
+        return QRectF((self.COL - self.BW) / 2, 6, self.BW, self.BH)
+
+    def jack_x(self):
+        return self.body().left() + 21
+
+    def knob_centre(self):
+        return QPointF(self.body().center().x(), self.body().top() + 52)
+
+    def knob_size(self):
+        return self.KNOB
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        on = self.value is not None
+        r = self.body()
+        path = QPainterPath()
+        path.addRoundedRect(r, 9, 9)
+        drop_shadow(p, path, 6, 10, 0.5)
+        p.setPen(QPen(QColor(0, 0, 0, 160), 1))
+        p.setBrush(lin(r.left(), r.top(), r.right(), r.bottom(), [(0, "#4a4e57"), (1, "#22242a")]))
+        p.drawPath(path)
+        p.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        p.drawLine(QPointF(r.left() + 8, r.top() + 1.5), QPointF(r.right() - 8, r.top() + 1.5))
+        c = self.knob_centre()
+        draw_knob(p, c.x(), c.y(), self.KNOB, self.value or 0, self.mx, "silver", self.press is not None)
+        p.setFont(font(self.font(), 10, QFont.Bold, 0.6))
+        p.setPen(QColor("#d9dbe0"))
+        p.drawText(QRectF(r.left(), c.y() + 29, r.width(), 14), Qt.AlignHCenter, t("NÍVEL", "LEVEL"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ff4d3a" if on else "#4a2a26"))
+        p.drawEllipse(QPointF(r.center().x(), r.top() + 108), 3.5, 3.5)
+        p.setFont(font(self.font(), 17, QFont.Black, 1.5))
+        p.setPen(QColor("#ffffff"))
+        p.drawText(QRectF(r.left(), r.top() + 120, r.width(), 22), Qt.AlignHCenter, t("SAÍDA", "OUTPUT"))
+        p.setFont(font(self.font(), 8, QFont.Bold, 2))
+        p.setPen(QColor("#9ea3ad"))
+        p.drawText(QRectF(r.left(), r.top() + 143, r.width(), 12), Qt.AlignHCenter, "PATCH LEVEL")
+        x = self.jack_x()
+        p.setPen(QPen(QColor(0, 0, 0, 140), 1))
+        p.setBrush(lin(x - 5, 0, x + 5, 0, [(0, "#7c8087"), (0.45, "#e3e5e8"), (1, "#7c8087")]))
+        p.drawRoundedRect(QRectF(x - 5, r.top() - 10, 10, 16), 2, 2)
+        s = QRectF(1, self.stage_h + 12, self.COL - 2, STRIP_H - 6)
+        p.setPen(QPen(QColor("#2a2b30"), 1))
+        p.setBrush(QColor(12, 12, 14, 220))
+        p.drawRoundedRect(s, 6, 6)
+        f = QFont(self.font())
+        f.setPixelSize(13)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#f3f4f6"))
+        p.drawText(s.adjusted(10, 5, -8, 0), Qt.AlignLeft | Qt.AlignTop, t("Saída", "Output"))
+        f.setPixelSize(11)
+        f.setBold(False)
+        p.setFont(f)
+        p.setPen(QColor("#b4b7bf"))
+        p.drawText(s.adjusted(10, 0, -8, -5), Qt.AlignLeft | Qt.AlignBottom,
+                   t("Nível do patch", "Patch level") + (f" · {self.value}" if on else ""))
+
+
+class ChainLevel(LevelKnob):
+    """SAÍDA at the end of the chain strip: the word, a small knob and the number (wheel and double click)."""
+    KNOB = 22
+
+    def __init__(self, mx=120):
+        super().__init__(mx, drag=False)
+        self.setFixedWidth(118)
+
+    def sizeHint(self):
+        return QSize(118, 34)
+
+    def knob_centre(self):
+        return QPointF(72, self.height() / 2)
+
+    def knob_size(self):
+        return self.KNOB
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont(self.font())
+        f.setPointSizeF(8)
+        f.setBold(True)
+        f.setLetterSpacing(QFont.AbsoluteSpacing, 1)
+        p.setFont(f)
+        p.setPen(QColor("#b4b7bf"))
+        p.drawText(QRectF(8, 0, 52, self.height()), Qt.AlignVCenter | Qt.AlignLeft, t("SAÍDA", "OUTPUT"))
+        c = self.knob_centre()
+        draw_knob(p, c.x(), c.y(), self.KNOB, self.value or 0, self.mx, "black", False)
+        p.setFont(QFont("Consolas", 10, QFont.Bold))
+        p.setPen(QColor("#f3f4f6" if self.value is not None else "#6b6e76"))
+        p.drawText(QRectF(86, 0, 32, self.height()), Qt.AlignVCenter | Qt.AlignLeft,
+                   "—" if self.value is None else str(self.value))
