@@ -1,5 +1,5 @@
-"""Patch level (app/editor.py, app/patch.py), offscreen and with no pedal: the slider sends 31 <slot after the
-effects> 02 (6 on the G3, 9 on the G5) and the level turned on the pedal shows up in the app."""
+"""Patch level (app/board.py OutputBox, app/editor.py, app/patch.py), offscreen and with no pedal: the "Saída" knob
+sends 31 <slot after the effects> 02 (6 on the G3, 9 on the G5) and the level turned on the pedal shows up in it."""
 import os
 import sys
 import unittest
@@ -59,32 +59,49 @@ class EditorLevelTest(unittest.TestCase):
         self.ed._refresh_all()
         type(self).sent = []
 
-    def test_slider_sends_the_level(self):
+    def test_knob_sends_the_level(self):
         for spec in (patch.G3, patch.G5):
             self.load(spec)
-            self.assertEqual(self.ed.level_slider.value(), 100)
-            self.assertTrue(self.ed.level_slider.isEnabled())
-            self.ed.level_slider.setValue(90)
-            self.assertEqual(self.ed.patch.level, 90)
-            self.assertEqual(self.ed.patch_level.text(), "90")
-            self.assertEqual(self.sent, [(spec.slots, 2, 90)])
+            out = self.ed.output
+            self.assertEqual(out.value, 100)
+            self.assertTrue(out.enabled_)
+            out.turned.emit(-1)                                  # mouse wheel, one notch down
+            self.assertEqual(self.ed.patch.level, 99)
+            out.level_set.emit(90)                               # dragged
+            self.assertEqual((self.ed.patch.level, out.value), (90, 90))
+            out.level_set.emit(500)                              # clamped to 120
+            self.assertEqual(self.ed.patch.level, 120)
+            self.assertEqual(self.sent, [(spec.slots, 2, 99), (spec.slots, 2, 90), (spec.slots, 2, 120)])
+
+    def test_wheel_invert(self):
+        self.load(patch.G3)
+        self.win.cfg["wheel_invert"] = True
+        try:
+            self.ed.output.turned.emit(1)
+            self.assertEqual(self.ed.patch.level, 99)
+        finally:
+            self.win.cfg["wheel_invert"] = False
 
     def test_pedal_level_shows_up(self):
         for spec in (patch.G3, patch.G5):
             self.load(spec)
             self.ed._pedal_param(spec.slots, 2, 64)
             self.assertEqual(self.ed.patch.level, 64)
-            self.assertEqual(self.ed.level_slider.value(), 64)
-            self.assertEqual(self.ed.patch_level.text(), "64")
+            self.assertEqual(self.ed.output.value, 64)
             self.assertEqual(self.sent, [])                    # shown, not sent back to the pedal
 
     def test_held_when_not_playing(self):
         self.load(patch.G3)
         self.win.cfg["live_edit"] = False
-        self.ed.level_slider.setValue(70)
+        self.ed.output.level_set.emit(70)
         self.assertEqual(self.sent, [])
         self.assertTrue(self.ed.held)
         self.assertEqual(self.ed.patch.level, 70)
+
+    def test_box_stays_out_of_the_scroll(self):
+        self.load(patch.G5)
+        self.assertIsNot(self.ed.output.parent(), self.ed.board)
+        self.assertNotIn(self.ed.output, self.ed.board.slots)
 
 
 if __name__ == "__main__":

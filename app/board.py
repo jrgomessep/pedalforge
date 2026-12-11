@@ -12,7 +12,7 @@ from .i18n import num, t
 from . import effects, theme
 
 # ------------------------------------------------------------------ looks (app/looks.py, copied from the mockup)
-from .looks import lin, look_for, paint_amp, paint_pedal, size_of  # noqa: E402
+from .looks import draw_knob, font, lin, look_for, paint_amp, paint_pedal, size_of  # noqa: E402
 
 COL_MIN, GAP, STRIP_H, CABLE_TOP = 144, 22, 50, 46
 
@@ -520,3 +520,114 @@ class Board(QWidget):
                 p.setPen(QPen(QColor(0, 0, 0, 140), 1))
                 p.setBrush(lin(x - 5, 0, x + 5, 0, [(0, "#7c8087"), (0.45, "#e3e5e8"), (1, "#7c8087")]))
                 p.drawRoundedRect(QRectF(x - 5, y - 14, 10, 16), 2, 2)
+
+
+class OutputBox(QWidget):
+    """"Saída" at the right of the board, outside its scroll area so it is always in sight (the G5's 9 pedals
+    scroll): the last cable ends in it and its knob is the patch level. Mouse wheel turns it (turned: +1/-1,
+    the editor applies the wheel settings), dragging up/down sets it and a double click puts it back at 100
+    (level_set). It never takes part in dragging the pedals."""
+    turned = Signal(int)
+    level_set = Signal(int)
+    W, KNOB, DEFAULT = 112, 46, 100
+
+    def __init__(self, mx=120):
+        super().__init__()
+        self.mx, self.value, self.enabled_ = mx, None, False
+        self.press = None                           # (y, value) while dragging the knob
+        self.setFixedWidth(self.W)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self.setMouseTracking(True)
+
+    def set_level(self, value):
+        """The level shown (None: no patch, the knob is greyed out and does not turn)."""
+        self.value = value
+        self.enabled_ = value is not None
+        self.setCursor(Qt.SizeVerCursor if self.enabled_ else Qt.ArrowCursor)
+        self.setToolTip(t(f"Nível do patch: {value} (de {self.mx}) · roda do mouse ou arraste para cima/baixo · "
+                          "duplo clique volta a 100 · fica gravado com Salvar no pedal",
+                          f"Patch level: {value} (of {self.mx}) · mouse wheel or drag up/down · "
+                          "double click goes back to 100 · kept with Save to pedal") if self.enabled_ else
+                        t("Nível do patch (sem patch aberto)", "Patch level (no patch open)"))
+        self.update()
+
+    def plate(self):
+        return QRectF(14, CABLE_TOP + 4, self.W - 24, 150)
+
+    def knob_centre(self):
+        r = self.plate()
+        return QPointF(r.center().x(), r.top() + 62)
+
+    def jack(self):
+        """Where the board's last cable plugs in (the board draws it to its right edge at this height)."""
+        return QPointF(self.plate().left() + 14, CABLE_TOP - 28)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        p.fillRect(r, QColor("#5a3a23"))
+        p.setPen(QPen(QColor(0, 0, 0, 56), 2))
+        for y in range(52, int(r.height()), 52):
+            p.drawLine(0, y, int(r.width()), y)
+        edge = QLinearGradient(0, 0, 10, 0)                 # the pedals scroll under it: a soft shadow on its edge
+        edge.setColorAt(0, QColor(0, 0, 0, 90))
+        edge.setColorAt(1, QColor(0, 0, 0, 0))
+        p.fillRect(QRectF(0, 0, 10, r.height()), QBrush(edge))
+        jx, jy = self.jack().x(), self.jack().y()
+        cord = QPen(QColor("#0f0f10"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        p.setPen(cord)
+        p.setBrush(Qt.NoBrush)
+        path = QPainterPath(QPointF(0, jy))
+        path.cubicTo(QPointF(jx - 10, jy), QPointF(jx, jy), QPointF(jx, self.plate().top() - 2))
+        p.drawPath(path)
+        pl = self.plate()
+        p.setPen(QPen(QColor(0, 0, 0, 150), 1))
+        p.setBrush(lin(pl.left(), pl.top(), pl.left(), pl.bottom(), [(0, "#3a3d44"), (1, "#202227")]))
+        p.drawRoundedRect(pl, 8, 8)
+        p.setPen(QPen(QColor(0, 0, 0, 140), 1))
+        p.setBrush(lin(jx - 5, 0, jx + 5, 0, [(0, "#7c8087"), (0.45, "#e3e5e8"), (1, "#7c8087")]))
+        p.drawRoundedRect(QRectF(jx - 5, pl.top() - 12, 10, 14), 2, 2)
+        ink = QColor("#f0e4d2" if self.enabled_ else "#7d7468")
+        p.setPen(ink)
+        p.setFont(font(self.font(), 11, QFont.Bold, 1.2))
+        p.drawText(QRectF(pl.left(), pl.top() + 10, pl.width(), 16), Qt.AlignHCenter, t("SAÍDA", "OUTPUT"))
+        c = self.knob_centre()
+        draw_knob(p, c.x(), c.y(), self.KNOB, self.value or 0, self.mx, "black" if self.enabled_ else "brown",
+                  self.press is not None)
+        p.setPen(ink)
+        p.setFont(font(self.font(), 9, QFont.Bold, 0.4))
+        p.drawText(QRectF(pl.left(), c.y() + self.KNOB / 2 + 6, pl.width(), 14), Qt.AlignHCenter, t("NÍVEL", "LEVEL"))
+        p.setFont(QFont("Consolas", 12, QFont.Bold))
+        p.drawText(QRectF(pl.left(), c.y() + self.KNOB / 2 + 22, pl.width(), 20), Qt.AlignHCenter,
+                   "—" if self.value is None else str(self.value))
+
+    def _on_knob(self, pos):
+        c = self.knob_centre()
+        return math.hypot(pos.x() - c.x(), pos.y() - c.y()) <= self.KNOB / 2 + 8
+
+    def wheelEvent(self, e):
+        if self.enabled_ and e.angleDelta().y():
+            self.turned.emit(1 if e.angleDelta().y() > 0 else -1)
+        e.accept()
+
+    def mousePressEvent(self, e):
+        if self.enabled_ and e.button() == Qt.LeftButton and self._on_knob(e.position()):
+            self.press = (e.position().y(), self.value)
+            self.update()
+
+    def mouseMoveEvent(self, e):
+        if self.press is not None:
+            y0, v0 = self.press
+            value = max(0, min(self.mx, int(round(v0 + (y0 - e.position().y()) / 2))))   # 2 px per step
+            if value != self.value:
+                self.level_set.emit(value)
+
+    def mouseReleaseEvent(self, e):
+        if self.press is not None:
+            self.press = None
+            self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        if self.enabled_ and self._on_knob(e.position()):
+            self.level_set.emit(self.DEFAULT)
