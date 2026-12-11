@@ -1219,6 +1219,11 @@ class EditorPage(QWidget):
 
     # ------------------------------------------------------------ tone assistant
     def _ai_open(self, on):
+        if not on and not self.ai.isHidden() and not self.ai.ask_close():    # an unused tone: Cancelar keeps it open
+            self.btn_ai.blockSignals(True)
+            self.btn_ai.setChecked(True)
+            self.btn_ai.blockSignals(False)
+            return
         if not on:
             self.ai.release()                           # a request running is dropped, a preview undone
         self.ai.setVisible(on)

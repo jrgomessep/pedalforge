@@ -52,8 +52,10 @@ class AiPanel(QFrame):
         top.addWidget(_label(t("Assistente de timbres", "Tone assistant"), "h2", wrap=False))
         top.addStretch(1)
         x = QPushButton(t("Fechar", "Close"))
-        x.setToolTip(t("Volta para a biblioteca de efeitos (uma prévia não usada é descartada)",
-                       "Back to the effect library (a preview not used is discarded)"))
+        x.setToolTip(t("Volta para a biblioteca de efeitos (se houver um timbre gerado ainda não usado, pergunta "
+                       "se fica no patch ou se volta o original)",
+                       "Back to the effect library (a generated tone not used yet: asks whether it stays in the "
+                       "patch or the original comes back)"))
         x.clicked.connect(self.close_panel)
         top.addWidget(x)
         v.addLayout(top)
@@ -477,9 +479,34 @@ class AiPanel(QFrame):
         if self.original is not None:
             self._drop()
 
+    def ask_close(self):
+        """Before the panel closes: a generated tone not used yet asks Manter (as Usar este timbre), Descartar
+        (the original patch comes back) or Cancelar (the panel stays). True = it may close."""
+        if self.original is None:
+            return True
+        box = QMessageBox(QMessageBox.Question, "PedalForge",
+                          "<b>" + t("Manter o timbre gerado?", "Keep the generated tone?") + "</b>", parent=self)
+        box.setInformativeText(t("O timbre do assistente está tocando, mas ainda não foi usado. Manter deixa ele "
+                                 "como o patch editado; Descartar volta o patch como estava.",
+                                 "The assistant's tone is playing but was not used yet. Keep leaves it as the "
+                                 "edited patch; Discard brings the patch back as it was."))
+        keep = box.addButton(t("Manter", "Keep"), QMessageBox.AcceptRole)
+        drop = box.addButton(t("Descartar", "Discard"), QMessageBox.DestructiveRole)
+        cancel = box.addButton(t("Cancelar", "Cancel"), QMessageBox.RejectRole)
+        box.setDefaultButton(keep)
+        box.setEscapeButton(cancel)
+        clicked = self.run_alert(box)
+        if clicked is keep:
+            self._use()
+        elif clicked is drop:
+            self._drop()
+        else:
+            return False
+        return True
+
     def close_panel(self):
-        self.release()
-        self.closed.emit()
+        if self.ask_close():
+            self.closed.emit()
 
     def _show_sent(self):
         from PySide6.QtWidgets import QDialog, QDialogButtonBox
