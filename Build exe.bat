@@ -1,13 +1,13 @@
 @echo off
 rem Builds the release .exe on this PC: dist\Loader Zoom\PedalForge.exe and
 rem dist\PedalForge-<version>-win64.zip (+ .sha256), the files that go into a GitHub release.
-rem Uses the project's .venv (created by "Loader Zoom.bat") and installs requirements-build.txt in it.
+rem Uses the project's .venv (created by "PedalForge.bat") and installs requirements-build.txt in it.
 setlocal
 set "ROOT=%~dp0."
 set "PY=%ROOT%\.venv\Scripts\python.exe"
 cd /d "%ROOT%" || goto error
 if not exist "%PY%" (
-  echo Rode "Loader Zoom.bat" uma vez antes / run "Loader Zoom.bat" once first.
+  echo Rode "PedalForge.bat" uma vez antes / run "PedalForge.bat" once first.
   goto error
 )
 "%PY%" -m pip install --disable-pip-version-check -q -r requirements-build.txt || goto error

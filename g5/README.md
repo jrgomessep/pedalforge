@@ -8,9 +8,9 @@
 
 The G5 is very close to the G3: the same updater program, the same firmware format (an AIS stream in the updater's "BIN" resource, 1,088,128 B) and the same DSP memory map. The code was recompiled, so the addresses change.
 
-### Loader (window)
+### PedalForge program
 
-The project's loader (`Loader Zoom.bat`, see [`../loader/README.md`](../loader/README.md)) recognizes the G5 from its official updater and builds CabIR (up to 14 IRs of 1024 points) and CAB swaps for it, calling `g5_image.py`. Built from the window, the phase 4 image comes out byte for byte the same as the one flashed and tested.
+The PedalForge program (**Firmware** page; engine in [`../loader/README.md`](../loader/README.md)) recognizes the G5 from its official updater and builds CabIR (up to 14 IRs of 1024 points) and CAB swaps for it, calling `g5_image.py`. Built from the program, the phase 4 image comes out byte for byte the same as the one flashed and tested.
 
 ### What is known (firmware 1.20)
 
@@ -112,9 +112,9 @@ The `.dis` listings are the output of TI's `dis6x` for the firmware sections. Ho
 
 A G5 é muito parecida com a G3: o mesmo programa de atualização, o mesmo formato de firmware (stream AIS no recurso "BIN" do updater, 1.088.128 B) e o mesmo mapa de memória do DSP. O código foi recompilado, então os endereços mudam.
 
-### Loader (janela)
+### Programa PedalForge
 
-O loader do projeto (`Loader Zoom.bat`, ver [`../loader/README.pt-BR.md`](../loader/README.pt-BR.md)) reconhece a G5 pelo updater oficial e monta para ela o CabIR (até 14 IRs de 1024 pontos) e as trocas de CAB, chamando o `g5_image.py`. Gerada pela janela, a imagem da fase 4 sai idêntica, byte a byte, à que foi gravada e testada.
+O programa PedalForge (página **Firmware**; motor em [`../loader/README.pt-BR.md`](../loader/README.pt-BR.md)) reconhece a G5 pelo updater oficial e monta para ela o CabIR (até 14 IRs de 1024 pontos) e as trocas de CAB, chamando o `g5_image.py`. Gerada pelo programa, a imagem da fase 4 sai idêntica, byte a byte, à que foi gravada e testada.
 
 ### O que já se sabe (firmware 1.20)
 
@@ -160,7 +160,7 @@ O `g5_check_dump.py <dump> <bin_resource_mod.bin> [<backup>]` confere um dump ti
 
 O `cabir_g5.py` compila o código do CabIR da G3 (`g3/cabir/cabir_f14.c`, cujos endereços são macros `FW_*`) com os endereços da G5 e grava o `cabir_model_g5.json`, no mesmo formato do modelo da G3. O código de áudio (1.792 B) cabe na área do Bomber com 416 B de folga, e o autoteste passa. Comparado com a compilação da G3, as únicas diferenças são as constantes de endereço (conferidas no disassembly). A seção nova tem 30.068 B: cabem **14 IRs de 1024 pontos** (na G3 cabem 5).
 
-O `g5_image.py --cabir projeto.json` coloca o CabIR no lugar do Bomber com os IRs de um projeto do loader da G3: o código de áudio na área do Bomber, a entrada do Bomber configurada como a do Z-Organ (OnOff, descritor, os 4 knobs IR/HPF/LPF/Level) e os 3 desvios de interface, como na G3; a arte do display vai por cima da do Bomber (`--no-art` mantém o desenho do Bomber). A imagem cresce (seção AIS nova em `0xC0190000`) e termina na flash em `0x136000` (o `--flash-end` muda isso).
+O `g5_image.py --cabir projeto.json` coloca o CabIR no lugar do Bomber com os IRs de um projeto do PedalForge da G3: o código de áudio na área do Bomber, a entrada do Bomber configurada como a do Z-Organ (OnOff, descritor, os 4 knobs IR/HPF/LPF/Level) e os 3 desvios de interface, como na G3; a arte do display vai por cima da do Bomber (`--no-art` mantém o desenho do Bomber). A imagem cresce (seção AIS nova em `0xC0190000`) e termina na flash em `0x136000` (o `--flash-end` muda isso).
 
 O `g5_image.py --zero-section` monta o teste de crescimento: a mesma seção nova, só com zeros, sem CabIR. Ele prova que uma imagem maior grava na G5 antes de rodar qualquer código novo.
 

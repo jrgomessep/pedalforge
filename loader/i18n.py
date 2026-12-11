@@ -457,7 +457,7 @@ def verify(files):
 if __name__ == "__main__":
     from pathlib import Path
     here = Path(__file__).resolve().parent
-    errors, leftover = verify([here / f for f in ("loader.py", "core.py", "update.py", "pedals.py", "zoom_usb.py")])
+    errors, leftover = verify([here / f for f in ("core.py", "update.py", "pedals.py", "zoom_usb.py")])
     print("\n".join(errors) or "ok: every text has a translation")
     if leftover:
         print("unused entries:", leftover)

@@ -1,6 +1,6 @@
 @echo off
 rem PedalForge app (PySide6, in development): patch editor + firmware in one window.
-rem Uses the project's Python environment (.venv) created by "Loader Zoom.bat".
+rem Uses the project's Python environment (.venv) created by "PedalForge.bat".
 setlocal
 set "ROOT=%~dp0."
 set "PY=%ROOT%\.venv\Scripts\python.exe"

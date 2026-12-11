@@ -15,11 +15,11 @@
   - UI, filters, IR bank, names and art in a **new AIS section** at `0xC0108000` (10,576 of 10,952 B).
 - The IR bank has a magic number and a checksum. If the check fails, the effect passes the dry signal through.
 
-## Loader (window): the easiest way
+## PedalForge program: the easiest way
 
-`Loader Zoom.bat`, in the project root, builds CabIR with **your** IRs, with no compiler and no command line. The same loader serves the G3 and the G5: it recognizes the pedal from the official updater. See [`../loader/README.md`](../loader/README.md).
+The **Firmware** page of the PedalForge program (`PedalForge.bat` / `PedalForge.exe`, in the project root) builds CabIR with **your** IRs, with no compiler and no command line. The same program serves the G3 and the G5: it recognizes the pedal from the official updater. See the [main README](../README.md#usage) and the engine in [`../loader/README.md`](../loader/README.md).
 
-On the G3 the new section has 10,952 B (four IRs of 1024 taps and one of 512, plus CabIR's display art). The loader uses the precompiled CabIR in `cabir/cabir_model.json` (up to 10 IRs, samples at the end of the section), which **has been flashed and tested on a real pedal** (2026-11-29), and so has the **IR in place of a CAB** tab. Even so, back up the flash before your first flash.
+On the G3 the new section has 10,952 B (four IRs of 1024 taps and one of 512, plus CabIR's display art). The program uses the precompiled CabIR in `cabir/cabir_model.json` (up to 10 IRs, samples at the end of the section), which **has been flashed and tested on a real pedal** (2026-11-29), and so has the **IR in place of a CAB** tab. Even so, back up the flash before your first flash.
 
 For people changing the C code: `python cabir/compile_model.py` recompiles the model (needs TI's CGT). It runs a self-test that checks that the section assembled in Python is identical to the compiled one.
 
@@ -95,7 +95,7 @@ The hook goes in its own AIS section at `0xC0100000` when the flash has 300 B le
 
 | Script | Purpose |
 |---|---|
-| [`../loader/`](../loader/README.md) | The loader window (G3 and G5), its core and `update.py`. |
+| [`../loader/`](../loader/README.md) | The engine behind the program (G3 and G5): `core.py`, `update.py`, `zoom_usb.py`. |
 | `cabir/compile_model.py` | Compiles CabIR once and writes `cabir/cabir_model.json` (only for people changing the C code). |
 | `g3_extract.py` | Extracts the firmware sections and the effect catalog from the updater. |
 | `g3_map_effects.py` | Effect map (descriptors, parameters, code); the `Mem` class used by the other scripts. |

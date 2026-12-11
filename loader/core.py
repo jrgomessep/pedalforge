@@ -2,7 +2,7 @@
 """
 core.py - headless core of the Zoom G3/G5 IR loader.
 
-Used by the window (loader.py) and usable from the command line:
+Used by the app (app/firmware.py) and usable from the command line:
   - reads the official updater the user downloaded and recognizes the pedal by its
     SHA-256 (pedals.py): G3 2.10 or G5 1.20;
   - processes each IR (.wav from any folder): channel, sound onset, number of
