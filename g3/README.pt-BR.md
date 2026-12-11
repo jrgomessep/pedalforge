@@ -15,11 +15,11 @@
   - interface, filtros, banco de IRs, nomes e arte numa **seção AIS nova** em `0xC0108000` (10.576 de 10.952 B).
 - O banco de IRs tem número mágico e soma de verificação. Se a conferência falhar, o efeito deixa passar o sinal limpo.
 
-## Loader (janela): o jeito mais fácil
+## Programa PedalForge: o jeito mais fácil
 
-O `Loader Zoom.bat`, na raiz do projeto, monta o CabIR com os **seus** IRs, sem compilador e sem linha de comando. O mesmo loader serve para a G3 e para a G5: ele reconhece a pedaleira pelo updater oficial. Ver [`../loader/README.pt-BR.md`](../loader/README.pt-BR.md).
+A página **Firmware** do programa PedalForge (`PedalForge.bat` / `PedalForge.exe`, na raiz do projeto) monta o CabIR com os **seus** IRs, sem compilador e sem linha de comando. O mesmo programa serve para a G3 e para a G5: ele reconhece a pedaleira pelo updater oficial. Ver o [README principal](../README.md#português) e o motor em [`../loader/README.pt-BR.md`](../loader/README.pt-BR.md).
 
-Na G3 a seção nova tem 10.952 B (quatro IRs de 1024 pontos e um de 512, mais a arte do CabIR no display). O loader usa o CabIR pré-compilado em `cabir/cabir_model.json` (até 10 IRs, amostras no fim da seção), que **foi gravado e testado num pedal real** (29/11/2026), assim como a aba **IR no lugar de um CAB**. Mesmo assim, faça o backup da flash antes da primeira gravação.
+Na G3 a seção nova tem 10.952 B (quatro IRs de 1024 pontos e um de 512, mais a arte do CabIR no display). O programa usa o CabIR pré-compilado em `cabir/cabir_model.json` (até 10 IRs, amostras no fim da seção), que **foi gravado e testado num pedal real** (29/11/2026), assim como a aba **IR no lugar de um CAB**. Mesmo assim, faça o backup da flash antes da primeira gravação.
 
 Para quem mexe no código C: `python cabir/compile_model.py` recompila o modelo (precisa do CGT da TI). Ele roda um autoteste que confere que a seção montada em Python é idêntica à compilada.
 
@@ -95,7 +95,7 @@ O gancho vai numa seção AIS própria em `0xC0100000` quando sobram 300 B na fl
 
 | Script | Função |
 |---|---|
-| [`../loader/`](../loader/README.pt-BR.md) | A janela do loader (G3 e G5), o núcleo e o `update.py`. |
+| [`../loader/`](../loader/README.pt-BR.md) | O motor por trás do programa (G3 e G5): `core.py`, `update.py`, `zoom_usb.py`. |
 | `cabir/compile_model.py` | Compila o CabIR uma vez e grava `cabir/cabir_model.json` (só para quem altera o C). |
 | `g3_extract.py` | Extrai do updater as seções do firmware e o catálogo de efeitos. |
 | `g3_map_effects.py` | Mapa dos efeitos (descritores, parâmetros, código); classe `Mem` usada pelos outros scripts. |

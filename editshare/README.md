@@ -24,11 +24,11 @@ Edit&Share does not read the IR names from the pedal: they are fixed in the `.zr
 
 ### Using it
 
-- **From the loader:** **Build .bin** also writes `Edit&Share\` in the output folder. After flashing that `.bin`, click **Install in Edit&Share...** (Windows asks for administrator rights), then close and reopen Edit&Share.
+- **From the program:** **Gerar imagem** also writes `Edit&Share\` in the output folder. After flashing that `.bin`, click **Instalar no Edit&Share...** (Windows asks for administrator rights), then close and reopen Edit&Share.
 - **From the command line** (PowerShell opened as administrator, in the project folder):
 
   ```
-  .\.venv\Scripts\python.exe editshare\make_cabir_zrc.py --pedal g3|g5 --project <loader project.json> --out <folder> --install
+  .\.venv\Scripts\python.exe editshare\make_cabir_zrc.py --pedal g3|g5 --project <PedalForge project.json> --out <folder> --install
   ```
 
 The original `Module.xml` is kept as `Module.xml.orig`, and Bomber's `.zrc` is never changed. **To undo:** delete `G3X_CabIR.zrc` (G5: `G5\G5_CabIR.zrc`) and rename `Module.xml.orig` back to `Module.xml`.
@@ -62,11 +62,11 @@ O Edit&Share não lê os nomes dos IRs do pedal: eles ficam fixos no `.zrc`. **S
 
 ### Como usar
 
-- **Pelo loader:** **Gerar .bin** também cria `Edit&Share\` na pasta de saída. Depois de gravar esse `.bin`, clique em **Instalar no Edit&Share...** (o Windows pede permissão de administrador), e feche e abra o Edit&Share.
+- **Pelo programa:** **Gerar imagem** também cria `Edit&Share\` na pasta de saída. Depois de gravar esse `.bin`, clique em **Instalar no Edit&Share...** (o Windows pede permissão de administrador), e feche e abra o Edit&Share.
 - **Pela linha de comando** (PowerShell aberto como administrador, na pasta do projeto):
 
   ```
-  .\.venv\Scripts\python.exe editshare\make_cabir_zrc.py --pedal g3|g5 --project <projeto do loader.json> --out <pasta> --install
+  .\.venv\Scripts\python.exe editshare\make_cabir_zrc.py --pedal g3|g5 --project <projeto do PedalForge.json> --out <pasta> --install
   ```
 
 O `Module.xml` original fica guardado como `Module.xml.orig`, e o `.zrc` do Bomber nunca é alterado. **Para desfazer:** apague o `G3X_CabIR.zrc` (G5: `G5\G5_CabIR.zrc`) e renomeie o `Module.xml.orig` de volta para `Module.xml`.

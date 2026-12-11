@@ -24,12 +24,12 @@ KEEP_DOCS = {"g3/docs/g3_effects_map_2.10.md", "g5/docs/g5_effects_map_1.20.md"}
 tracked = subprocess.run(["git", "ls-files", "--", *APP_DIRS], cwd=ROOT, capture_output=True, text=True,
                          check=True).stdout.splitlines()
 files = [f for f in tracked if f in KEEP_DOCS or (f and "/docs/" not in f and not f.endswith(".md"))]
-if not any(f.endswith("loader/loader.py") for f in files):
+if not any(f.endswith("loader/core.py") for f in files):
     raise SystemExit("git ls-files did not list the loader: run this from the git repository")
 
 datas = [(str(ROOT / f), str(Path("app") / Path(f).parent)) for f in files]
 def module(f):
-    """app/editor.py -> app.editor (a package); loader/loader.py -> loader (run from its folder)."""
+    """app/editor.py -> app.editor (a package); loader/core.py -> core (run from its folder)."""
     f = Path(f)
     if f.parts[0] == "app":
         return "app" if f.stem == "__init__" else "app." + f.stem
