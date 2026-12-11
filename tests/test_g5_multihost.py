@@ -113,6 +113,13 @@ class G5HostsAppTest(unittest.TestCase):
         m = core.NamProject.from_json(n.to_json())
         self.assertEqual((m.host, m.label, m.with_cabir, m.cabir_host), (11, "JCM800", True, 9))
         self.assertEqual(core.NamProject.from_json(dict(format=core.NAM_FORMAT, host=5)).host, 9)
+        # CabIR is kept in the Bomber; saved settings with it elsewhere swap places with the NAM
+        old = core.NamProject.from_json(dict(format=core.NAM_FORMAT, host=9, with_cabir=True, cabir_host=11))
+        self.assertEqual((old.host, old.cabir_host), (11, 9))
+        old = core.NamProject.from_json(dict(format=core.NAM_FORMAT, host=11, with_cabir=True, cabir_host=2))
+        self.assertEqual((old.host, old.cabir_host), (11, 9))
+        alone = core.NamProject.from_json(dict(format=core.NAM_FORMAT, host=9))   # the NAM alone may take the Bomber
+        self.assertEqual((alone.host, alone.with_cabir), (9, False))
         self.assertEqual(core.clean_label("jcm 800 ação!!"), "JCM 800 AO")
         self.assertEqual(core.suggested_label("x/90sDualRec-FullRig.nam"), "90SDUALREC")
 

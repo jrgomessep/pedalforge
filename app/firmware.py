@@ -16,7 +16,7 @@ import numpy as np
 from PySide6.QtCore import QPoint, QRect, QRectF, QRegularExpression, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+                               QLabel, QLayout, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QRadioButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import device, fitpool, settings, theme, tone3000  # noqa: F401  (device puts loader/ on sys.path)
@@ -782,15 +782,16 @@ class FirmwarePage(QWidget):
 
     # ------------------------------------------------------------ on the pedal now
     def _on_pedal_card(self):
-        """What PedalForge put on the pedal (NAM, CabIR) and a button to take it off (the original firmware).
-        One card on each page; _fill_on_pedal keeps them current."""
+        """What PedalForge put on the pedal (NAM, CabIR, CAB swaps), what the next flash will put there, and a
+        button that takes a part off the NEXT image (nothing is flashed until the flash button). One card on
+        each page; _fill_on_pedal keeps them current."""
         card, cv = frame("card", (16, 12, 16, 12), 10, horizontal=True)
         text = label("", "muted", wrap=True)
         cv.addWidget(text, 1)
-        b = QPushButton(t("Remover da pedaleira", "Remove from the pedal"))
-        b.setToolTip(t("Grava o firmware original: tira o NAM, o CabIR e as trocas de CAB. Os patches não são apagados.",
-                       "Flashes the original firmware: removes NAM, CabIR and the CAB swaps. Patches are not deleted."))
-        b.clicked.connect(self._flash_original)
+        b = QPushButton(t("Remover...", "Remove..."))
+        b.setToolTip(t("Escolha o que tirar: a próxima gravação sai sem isso. Nada é gravado até você clicar em Gravar.",
+                       "Choose what to take off: the next flash goes without it. Nothing is flashed until you click Flash."))
+        b.setMenu(QMenu(b))
         cv.addWidget(b, 0, Qt.AlignVCenter)
         if not hasattr(self, "on_pedal"):
             self.on_pedal = []
@@ -813,6 +814,10 @@ class FirmwarePage(QWidget):
                 parts.append(f"<b>NAM</b>{cap} ({opt}{nir}) {where}")
             elif kind == "cabir":
                 parts.append(f"<b>CabIR</b> ({n} IRs) {where}" if n else f"<b>CabIR</b> {where}")
+        on = self._pedal_parts()
+        if "cabs" in on:
+            k = len(self._flashed_project(p).cabs)
+            parts.append(t(f"<b>{k} CAB(s) trocado(s)</b>", f"<b>{k} swapped CAB(s)</b>"))
         if parts:
             text = t(f"Na sua {p.name} agora: ", f"On your {p.name} now: ") + "; ".join(parts) + "."
         else:
@@ -824,11 +829,105 @@ class FirmwarePage(QWidget):
         else:
             text = t(f"Na sua {p.name} agora: firmware original, sem NAM nem CabIR.",
                      f"On your {p.name} now: original firmware, no NAM or CabIR.") + when
+        nxt = self._next_text()
+        if nxt:
+            text += "<br>" + t("Próxima gravação: ", "Next flash: ") + nxt
         for card, lab, b in getattr(self, "on_pedal", []):
             lab.setTextFormat(Qt.RichText)
             lab.setText(text)
-            b.setVisible(bool(parts))
+            b.setVisible(bool(on) or self._original_pending())
             b.setEnabled(not self.flashing)
+            self._fill_remove_menu(b.menu(), on)
+
+    def _pedal_parts(self):
+        """What PedalForge put on the pedal, from the last flash: a subset of ("nam", "cabir", "cabs")."""
+        p = self.pedal
+        kinds = [k for k, _ in settings.hosts(self.win.cfg, p.id).values()]
+        out = [x for x, has in (("nam", any(k.startswith("nam") for k in kinds)), ("cabir", "cabir" in kinds)) if has]
+        rec = settings.last_flash(self.win.cfg, p.id)
+        pr = self._flashed_project(p)
+        if pr is not None and pr.cabs and rec.get("mode") != "nam":
+            out.append("cabs")
+        return out
+
+    def _next_text(self):
+        """What the next flash puts on the pedal, when it differs from what is there now (else "")."""
+        if self._original_pending():
+            return t("<b>firmware original</b> (tira tudo).", "<b>original firmware</b> (takes everything off).")
+        if not self.dirty or self.flashing:
+            return ""
+        if self.mode == "nam":
+            g5 = self.pedal.id == "g5"
+            return "<b>NAM</b>" + (" + <b>CabIR</b>" if g5 and self.nam.with_cabir else "") + "."
+        bits = ([f"<b>CabIR</b> ({len(self.project.irs)} IRs)"] if self.project.irs else []) + \
+               ([t(f"<b>{len(self.project.cabs)} CAB(s) trocado(s)</b>", f"<b>{len(self.project.cabs)} swapped CAB(s)</b>")]
+                if self.project.cabs else [])
+        return " + ".join(bits) + "." if bits else ""
+
+    def _fill_remove_menu(self, menu, on):
+        names = {"nam": "NAM", "cabir": "CabIR", "cabs": t("as trocas de CAB", "the CAB swaps")}
+        menu.clear()
+        if self._original_pending():
+            menu.addAction(t("Não gravar o original (manter como está)", "Don't flash the original (keep as is)"),
+                           self._undo_original)
+            return
+        if len(on) > 1:
+            for key in on:
+                rest = ", ".join(names[k] for k in on if k != key)
+                menu.addAction(t(f"Tirar {names[key]} (fica: {rest})", f"Take off {names[key]} (stays: {rest})"),
+                               lambda key=key: self._remove_part(key))
+            menu.addSeparator()
+        menu.addAction(t("Tirar tudo (firmware original)", "Take everything off (original firmware)"),
+                       self._flash_original)
+
+    def _remove_part(self, key):
+        """Takes one part off the next image: the page gets what is on the pedal (the last flash) without it.
+        Nothing is flashed here; the flash button builds and flashes as usual."""
+        if self.flashing:
+            return
+        p = self.pedal
+        rest = [k for k in self._pedal_parts() if k != key]
+        if not rest:
+            self._flash_original()
+            return
+        rec = settings.last_flash(self.win.cfg, p.id)
+        self.flash_original = False
+        if "nam" in rest:                                   # CabIR taken off a G5 NAM + CabIR image
+            try:
+                nam = core.NamProject.from_json(rec["nam"])
+            except (KeyError, TypeError, ValueError):
+                nam = self.nam
+            nam.with_cabir = False
+            self.nam = nam
+            self.win.cfg["nam"] = {k: v for k, v in nam.to_json().items() if k != "format"}
+            settings.save(self.win.cfg)
+            mode = "nam"
+        else:
+            pr = self._flashed_project(p) or core.Project(irs=list(self.project.irs), cabs=dict(self.project.cabs))
+            if "cabir" not in rest:
+                pr.irs = []
+            if "cabs" not in rest:
+                pr.cabs = {}
+            self.project = pr
+            self.graph = None
+            mode = "cabir" if pr.irs else "cab"
+        self._set_mode(mode)
+        self._changed()
+        self._fill_cards()
+        self._fill_cabs()
+        self._fill_nam()
+        self._update_all()
+        self.log_write(t(f"próxima gravação sem {key}: gere a imagem e grave", f"next flash without {key}: build and flash"))
+
+    def _original_pending(self):
+        """The original firmware is prepared for the next flash (not flashing now, not just flashed)."""
+        return self.flash_original and not self.flashing and self.phase != "done"
+
+    def _undo_original(self):
+        if self._original_pending():
+            self.flash_original = False
+            self.phase = "idle"
+            self._update_all()
 
     # ------------------------------------------------------------ layout: CabIR
     def _cabir_page(self):
@@ -1008,13 +1107,14 @@ class FirmwarePage(QWidget):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(8)
         self.nam_host = QComboBox()
-        self.cabir_host = QComboBox()
-        for box in (self.nam_host, self.cabir_host):
-            for eid, name in HOST_NAMES:
-                box.addItem(t(f"no lugar do {name}", f"in place of the {name}"), eid)
-            box.setFixedWidth(240)
+        for eid, name in HOST_NAMES:
+            self.nam_host.addItem(t(f"no lugar do {name}", f"in place of the {name}"), eid)
+        self.nam_host.setFixedWidth(240)
         self.nam_host.currentIndexChanged.connect(lambda i: self._nam_g5_set("host", self.nam_host.itemData(i)))
-        self.cabir_host.currentIndexChanged.connect(lambda i: self._nam_g5_set("cabir_host", self.cabir_host.itemData(i)))
+        self.cabir_host = label(t("no lugar do Bomber", "in place of the Bomber"), "muted")
+        self.cabir_host.setToolTip(t("O código de áudio do CabIR fica no espaço do Bomber: em outro efeito, o Bomber "
+                                     "também viraria \"Vazio\".", "CabIR's audio code lives in the Bomber's space: in "
+                                     "another effect the Bomber would turn \"Empty\" too."))
         grid.addWidget(label("NAM", "mono"), 0, 0)
         grid.addWidget(self.nam_host, 0, 1)
         grid.addWidget(label(t("Nome na capa", "Name on the art"), "mono"), 1, 0)
@@ -1051,15 +1151,17 @@ class FirmwarePage(QWidget):
         if value is None or getattr(self.nam, key) == value:
             return
         setattr(self.nam, key, value)
+        if key == "with_cabir" and value and self.nam.host == 9:   # the Bomber is CabIR's: the NAM moves out
+            self.nam.host = 2
         self._nam_save()
 
     def _nam_g5_problem(self):
         """Why this G5 NAM image cannot be built, or None."""
         n = self.nam
         if n.with_cabir:
-            if n.cabir_host == n.host:
-                return t("O NAM e o CabIR precisam ficar no lugar de efeitos diferentes.",
-                         "NAM and CabIR must take the place of different effects.")
+            if n.host == 9:
+                return t("Com o CabIR (no lugar do Bomber), o NAM vai no lugar do Z-Organ ou do MonoSynth.",
+                         "With CabIR (in place of the Bomber), the NAM goes in place of the Z-Organ or the MonoSynth.")
             if not self.project.irs:
                 return t("O CabIR junto com o NAM usa os IRs da página CabIR: adicione de 1 a {n} lá.",
                          "CabIR beside the NAM uses the CabIR page's IRs: add 1 to {n} there.").format(n=core.CABIR_WITH_NAM)
@@ -1086,12 +1188,13 @@ class FirmwarePage(QWidget):
         if not g5:
             return
         n = self.nam
-        for box, value in ((self.nam_host, n.host), (self.cabir_host, n.cabir_host)):
-            box.blockSignals(True)
-            box.setCurrentIndex(max(0, box.findData(value)))
-            box.setEnabled(not self.flashing)
-            box.blockSignals(False)
-        self.cabir_host.setEnabled(n.with_cabir and not self.flashing)
+        box = self.nam_host
+        box.blockSignals(True)
+        box.model().item(box.findData(9)).setEnabled(not n.with_cabir)    # the Bomber is CabIR's
+        box.setCurrentIndex(max(0, box.findData(n.host)))
+        box.setEnabled(not self.flashing)
+        box.blockSignals(False)
+        self.cabir_host.setEnabled(n.with_cabir)
         self.nam_with_cabir.blockSignals(True)
         self.nam_with_cabir.setChecked(n.with_cabir)
         self.nam_with_cabir.setEnabled(not self.flashing)
@@ -1106,9 +1209,6 @@ class FirmwarePage(QWidget):
                           "do próprio NAM.", "CabIR uses the CabIR page's IRs (up to {n}: both share the free memory). "
                           "In a patch with the NAM on, CabIR passes the dry signal and shows \"NAM ON\" (both together "
                           "crackle): use the NAM's own IRs.").format(n=core.CABIR_WITH_NAM))
-            if 9 not in (n.host, n.cabir_host):
-                note.append(t("O Bomber vira \"Vazio\" (sem efeito): o código de áudio do CabIR fica no espaço dele.",
-                              "The Bomber becomes \"Empty\" (no effect): CabIR's audio code lives in its space."))
         else:
             note.append(t("Sem o CabIR, a imagem só tem o NAM. Nome na capa: até {n} caracteres (A–Z, 0–9).",
                           "Without CabIR the image has only the NAM. Name on the art: up to {n} characters (A-Z, 0-9).")
@@ -1888,6 +1988,7 @@ class FirmwarePage(QWidget):
             fitpool.warm()                   # start the fit's processes now, so the first IR doesn't wait for them
         if self.phase in ("done", "stopped", "error") and not self.flashing:
             self.phase = "idle"
+            self.flash_original = False
         self._update_all()
 
     # ------------------------------------------------------------ IR cards
@@ -1997,6 +2098,7 @@ class FirmwarePage(QWidget):
         self.last_bin = None
         if self.phase in ("built", "done", "stopped", "error") and not self.flashing:
             self.phase = "idle"
+            self.flash_original = False                  # an edit drops a prepared original flash
 
     # ------------------------------------------------------------ curves (core.process in the background)
     @staticmethod
@@ -2579,14 +2681,11 @@ class FirmwarePage(QWidget):
             QMessageBox.information(self, "PedalForge", t("Indique o updater oficial em Configurações: o firmware "
                                     "original sai dele.", "Point to the official updater in Settings: the original firmware comes from it."))
             return
-        if QMessageBox.question(self, "PedalForge", t(f"Gravar de novo o firmware {self.pedal.firmware} original da "
-                                f"{self.pedal.name}?\n\nTira o NAM, o CabIR e as trocas de CAB, e os efeitos que eles "
-                                "substituíram voltam. Os patches não são apagados; os que usavam o NAM ou o CabIR "
-                                "voltam a tocar o efeito original nesse slot.\n\nA pedaleira precisa estar no modo de "
-                                "atualização, como numa gravação normal.", f"Flash the original {self.pedal.firmware} firmware of the {self.pedal.name} again?\n\nIt removes NAM, CabIR and the CAB swaps, and the effects they replaced come back. Patches are not deleted; the ones that used NAM or CabIR play the original effect in that slot again.\n\nThe pedal must be in update mode, as for a normal flash.")) != QMessageBox.Yes:
-            return
+        # only prepared: the flash button flashes it, any other change to the image drops it (_changed)
         self.flash_original = True
-        self._flash()
+        self.phase = "built"
+        self.log_write(t("próxima gravação: firmware original", "next flash: original firmware"))
+        self._update_all()
 
     def _confirm_replaced(self, pedal):
         """Before flashing a PedalForge image: which pedal effects it replaces or empties, with
@@ -2643,7 +2742,11 @@ class FirmwarePage(QWidget):
         if not original and not self._confirm_replaced(pedal):
             return
         self.flashed_image = image
-        warn = "" if original or self.model().tested else (t("\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num "
+        warn = t("\n\nFirmware original: tira o NAM, o CabIR e as trocas de CAB, e os efeitos que eles substituíram "
+                 "voltam. Os patches não são apagados; os que usavam o NAM ou o CabIR voltam a tocar o efeito original "
+                 "nesse slot.", "\n\nOriginal firmware: it removes NAM, CabIR and the CAB swaps, and the effects they "
+                 "replaced come back. Patches are not deleted; the ones that used NAM or CabIR play the original effect "
+                 "in that slot again.") if original else "" if self.model().tested else (t("\n\nATENÇÃO: esta versão do CabIR ainda não foi testada num "
                                                            "pedal real. Tenha o backup da flash antes de continuar.", "\n\nWARNING: this CabIR version has not been tested on a real pedal yet. Have the flash backup before going on."))
         box = QMessageBox(QMessageBox.Question, t(f"Gravar na {pedal.name}", f"Flash to the {pedal.name}"),
                           t(f"A pedaleira está no modo de atualização (passo 2)?\n{pedal.update_mode_steps()}\n\n"
@@ -2654,9 +2757,7 @@ class FirmwarePage(QWidget):
         box.addButton(t("Cancelar", "Cancel"), QMessageBox.RejectRole)
         box.exec()
         if box.clickedButton() is not go:
-            if original:
-                self.flash_original = False
-            return
+            return                             # an original flash stays prepared ("Remover..." undoes it)
         self.win.live.disconnect()             # the editor holds the MIDI port: free it for the write
         self.flashing = True
         self.cancel_flag = False
@@ -2787,7 +2888,7 @@ class FirmwarePage(QWidget):
             self.log_write(f"ERRO: {error}")
             self.phase = "stopped" if cancelled else ("built" if nothing and self.last_bin else "error")
             if nothing and self.flash_original:
-                self.phase = "idle"
+                self.phase = "built"                     # nothing changed on the pedal: still prepared
             self.flash_note.setText(str(error) if nothing else (t(f"✗ {error}\nA pedaleira continua no modo de "
                                                                 "atualização: grave de novo antes de desligar.", f"✗ {error}\nThe pedal is still in update mode: flash again before turning it off.")))
             self._update_all()

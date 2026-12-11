@@ -49,6 +49,7 @@ class PanelTest(unittest.TestCase):
         self.win.cfg["ai_tip_alert"] = False                     # the NAM/IR alert has its own test
 
     def tearDown(self):
+        self.ai._drop()                                          # no preview left: closing asks nothing
         self.ed.btn_ai.setChecked(False)
 
     def clip(self):
@@ -162,6 +163,47 @@ class PanelTest(unittest.TestCase):
         self.ed.program = 7                                           # another patch opened on the pedal
         self.ai.patch_left()
         self.assertIsNone(self.ai.original)
+
+    def close_with(self, label, via_button=False):
+        """A preview playing, then Fechar (or the AI button unchecked) answered with the button named label."""
+        self.answer_with(("paste", json.dumps(ans("V1", ["Comp"]))))
+        self.ai._go()
+        self.assertEqual(self.ed.patch.name, "V1")
+        asked = []
+
+        def click(box):
+            asked.append(sorted(b.text() for b in box.buttons()))
+            return next(b for b in box.buttons() if b.text() == label)
+        self.ai.run_alert = click
+        if via_button:
+            self.ed.btn_ai.setChecked(False)
+        else:
+            self.ai.close_panel()
+        self.assertEqual(asked, [["Cancelar", "Descartar", "Manter"]])
+        return self.ai.isHidden()
+
+    def test_close_keep(self):
+        self.assertTrue(self.close_with("Manter"))
+        self.assertEqual(self.ed.patch.name, "V1")
+        self.assertIsNone(self.ai.original)
+
+    def test_close_discard(self):
+        self.assertTrue(self.close_with("Descartar", via_button=True))
+        self.assertEqual(self.ed.patch.name, "ORIGINAL")
+        self.assertFalse(self.ed.btn_ai.isChecked())
+
+    def test_close_cancel(self):
+        for via in (False, True):
+            self.assertFalse(self.close_with("Cancelar", via_button=via))
+            self.assertEqual(self.ed.patch.name, "V1")
+            self.assertTrue(self.ed.btn_ai.isChecked())
+            self.assertIsNotNone(self.ai.original)
+            self.ai._drop()
+
+    def test_close_without_preview_asks_nothing(self):
+        self.ai.run_alert = lambda box: self.fail("asked")
+        self.ai.close_panel()
+        self.assertTrue(self.ai.isHidden())
 
 
 class DialogTest(unittest.TestCase):

@@ -638,11 +638,13 @@ class NamProject:
     irs: list = field(default_factory=list)                     # [path of a .wav]
     names: list = field(default_factory=list)                   # [[3 display lines]], one per IR
     # G5 only: the effect the NAM replaces, the capture's name on its art, and CabIR (the CabIR page's
-    # IRs, up to CABIR_WITH_NAM) in another effect of the same image
+    # IRs, up to CABIR_WITH_NAM) in another effect of the same image. The app keeps CabIR in the Bomber (its
+    # audio code lives there; elsewhere the Bomber would turn "Vazio" too) and, with CabIR, the NAM in Z-Organ
+    # or MonoSynth; generate_nam still takes any of the three
     host: int = 9
     label: str = ""
     with_cabir: bool = False
-    cabir_host: int = 2
+    cabir_host: int = 9
 
     def __post_init__(self):
         self.sync_names()
@@ -663,12 +665,13 @@ class NamProject:
     def from_json(cls, d):
         if d.get("format") != NAM_FORMAT:
             raise ValueError(t("arquivo de projeto desconhecido"))
-        hosts = (9, 2, 11)
-        host = d.get("host", 9) if d.get("host", 9) in hosts else 9
-        cabir_host = d.get("cabir_host", 2) if d.get("cabir_host", 2) in hosts else 2
+        host = d.get("host", 9) if d.get("host", 9) in (9, 2, 11) else 9
+        with_cabir = bool(d.get("with_cabir", False))
+        if with_cabir and host == 9:             # saved before CabIR was kept in the Bomber (2.8)
+            host = d.get("cabir_host") if d.get("cabir_host") in (2, 11) else 2
         return cls(capture=d.get("capture", ""), option=d.get("option", "full"), irs=list(d.get("irs", [])),
                    names=list(d.get("names", [])), host=host, label=clean_label(d.get("label", "")),
-                   with_cabir=bool(d.get("with_cabir", False)), cabir_host=cabir_host)
+                   with_cabir=with_cabir, cabir_host=9)
 
     def save(self, path):
         Path(path).write_text(json.dumps(self.to_json(), indent=1, ensure_ascii=False), encoding="utf-8")

@@ -12,7 +12,7 @@ from .i18n import num, t
 from . import effects, theme
 
 # ------------------------------------------------------------------ looks (app/looks.py, copied from the mockup)
-from .looks import lin, look_for, paint_amp, paint_pedal, size_of  # noqa: E402
+from .looks import draw_knob, drop_shadow, font, lin, look_for, paint_amp, paint_pedal, size_of  # noqa: E402
 
 COL_MIN, GAP, STRIP_H, CABLE_TOP = 144, 22, 50, 46
 
@@ -245,17 +245,56 @@ class SlotWidget(QWidget):
             super().keyPressEvent(e)
 
 
+def plan_drop(x, order, a, spans, fixed=(), pad=GAP / 2):
+    """Where slot a, being dragged, lands if let go at x. order: the slots in the order shown (a's own
+    place is the gap left open for it); spans[k]: (left, right) where slot k is shown now.
+    Over the middle of another slot: ("swap", b). Near its left or right edge: ("order", new order),
+    a goes before or after it and the slots between shift one place. Over the gap: ("order", order).
+    None: nowhere (keep what was planned). Slots in fixed (the G5's slot 9) never move."""
+    for k in order:
+        left, right = spans[k]
+        if not left - pad <= x <= right + pad:
+            continue
+        if k == a:
+            return ("order", list(order))
+        rel = (x - left) / max(1, right - left)
+        if k in fixed or a in fixed or 0.3 <= rel <= 0.7:
+            return ("swap", k)
+        rest = [s for s in order if s != a]
+        rest.insert(rest.index(k) + (rel > 0.7), a)
+        if any(rest[f] != f for f in fixed if f < len(rest)):
+            return None
+        return ("order", rest)
+    return None
+
+
+def final_order(n, a, drop):
+    """The slots' order after the drop: a swapped with b, or the order planned (None: as it was)."""
+    order = list(range(n))
+    if drop and drop[0] == "swap":
+        order[a], order[drop[1]] = drop[1], a
+    elif drop:
+        order = list(drop[1])
+    return order
+
+
 class Board(QWidget):
-    """Wood board with the slots in a row and the cables between them. A pedal dragged onto
-    another slot swaps places with it (animated); swapped(a, b) is sent when the animation ends."""
+    """Wood board with the slots in a row and the cables between them. While a pedal is dragged the
+    others slide to show the new order: dropped between two pedals it moves there and the ones
+    between shift one place (moved(a, to)); dropped on the middle of a pedal the two swap places
+    (swapped(a, b)). The signals are sent when the animation ends."""
     swapped = Signal(int, int)
+    moved = Signal(int, int)                        # slot, the place it gets
 
     def __init__(self, n=6):
         super().__init__()
         self.slots = [SlotWidget(k) for k in range(n)]
         self.floating = None                        # (slot, QLabel, offset) while dragging
-        self.target = None
+        self.order = None                           # the slots in the order shown while dragging
+        self.drop = None                            # plan_drop()'s answer for where the pedal is now
+        self.fixed = ()                             # slots that never move (the G5's slot 9)
         self.anim = None
+        self.slide = None
         for s in self.slots:
             s.drag_started.connect(self._drag_start)
             s.drag_moved.connect(self._drag_move)
@@ -266,6 +305,8 @@ class Board(QWidget):
         row.setSpacing(GAP)
         for s in self.slots:
             row.addWidget(s, 0, Qt.AlignTop)
+        self.output = OutputPedal()                 # "Saída": after the slots, never dragged
+        row.addWidget(self.output, 0, Qt.AlignTop)
         row.addStretch(1)
         self.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
 
@@ -279,13 +320,13 @@ class Board(QWidget):
 
     def relayout(self):
         stage = max(s.scaled_height() for s in self.slots) + 8
-        for s in self.slots:
+        for s in self.slots + [self.output]:
             s.stage_h = stage
             s.setFixedSize(s.sizeHint())
         self.setFixedHeight(int(stage + STRIP_H + 12 + CABLE_TOP + 10))
         self.update()
 
-    # ------------------------------------------------------------ drag and swap
+    # ------------------------------------------------------------ drag, swap and move
     def _lift(self, slot):
         """A floating copy of the slot's pedal, above everything, with a shadow."""
         s = self.slots[slot]
@@ -312,96 +353,130 @@ class Board(QWidget):
         s.update()
         return lab
 
+    def _xs(self, order):
+        """x of each slot when shown in this order (the columns keep their widths)."""
+        xs, x = {}, self.layout().contentsMargins().left()
+        for k in order:
+            xs[k] = x
+            x += self.slots[k].width() + GAP
+        return xs
+
+    def _moves(self, order):
+        xs = self._xs(order)
+        return [(self.slots[k], QPoint(xs[k], self.slots[k].y())) for k in order]
+
     def _drag_start(self, slot, pos):
-        if self.anim is not None or self.slots[slot].effect is None:
+        if self.anim is not None or self.floating is not None or self.slots[slot].effect is None:
             return
         lab = self._lift(slot)
         self.floating = (slot, lab, pos - self.slots[slot].pos() + QPoint(0, 8))   # lifted a little
+        self.order = list(range(len(self.slots)))
+        self.drop = None
         self.update()
 
-    def _slot_at(self, x):
+    def _mark(self, target):
         for s in self.slots:
-            if s.x() - GAP / 2 <= x <= s.x() + s.width() + GAP / 2:
-                return s.slot
-        return None
+            if s.drop_target != (s.slot == target):
+                s.drop_target = s.slot == target
+                s.update()
 
     def _drag_move(self, pos):
         if not self.floating:
             return
         slot, lab, off = self.floating
         lab.move(pos - off)
-        t = self._slot_at(pos.x())
-        t = None if t == slot else t
-        if t != self.target:
-            if self.target is not None:
-                self.slots[self.target].drop_target = False
-                self.slots[self.target].update()
-            self.target = t
-            if t is not None:
-                self.slots[t].drop_target = True
-                self.slots[t].update()
+        xs = self._xs(self.order)
+        spans = {k: (xs[k], xs[k] + self.slots[k].width()) for k in self.order}
+        drop = plan_drop(pos.x(), self.order, slot, spans, self.fixed)
+        if drop is None or drop == self.drop:
+            return
+        self.drop = drop
+        self._mark(drop[1] if drop[0] == "swap" else None)
+        if drop[0] == "order" and drop[1] != self.order:
+            self.order = drop[1]
+            self._slide(self._moves(self.order))
+
+    def _slide(self, moves):
+        """The pedals not dragged glide to their new places (the open gap goes with them)."""
+        if self.slide is not None:
+            self.slide.stop()
+        self.slide = self._group(moves, 170, QEasingCurve.OutCubic)
+        self.slide.start()
 
     def _drag_end(self, pos):
         if not self.floating:
             return
         slot, lab, _ = self.floating
         self.floating = None
-        target, self.target = self.target, None
-        if target is not None:
-            self.slots[target].drop_target = False
-            self._animate_swap(slot, target, lab)
-        else:                                       # dropped nowhere: back to its place
-            self._animate([(lab, self.slots[slot].pos())], 180, lambda: self._finish([slot], [lab]))
+        order = final_order(len(self.slots), slot, self.drop)
+        if self.drop and self.drop[0] == "swap":
+            self._settle(slot, lab, order, ("swap", slot, self.drop[1]))
+        elif order != list(range(len(self.slots))):
+            self._settle(slot, lab, order, ("move", slot, order.index(slot)))
+        else:                                       # dropped where it was or nowhere: back to its place
+            self._settle(slot, lab, order, None)
 
     def swap_animated(self, a, b):
         """Swap slots a and b with the same animation as a drag on the board (signal chain)."""
         if a != b and self.anim is None and self.floating is None:
-            self._animate_swap(a, b, self._lift(a))
+            self._settle(a, self._lift(a), final_order(len(self.slots), a, ("swap", b)), ("swap", a, b))
+
+    def move_animated(self, a, to):
+        """Slot a goes to place `to` and the ones between shift one place (signal chain)."""
+        if a != to and self.anim is None and self.floating is None:
+            order = [k for k in range(len(self.slots)) if k != a]
+            order.insert(to, a)
+            self._settle(a, self._lift(a), order, ("move", a, to))
 
     def _keyboard_move(self, a, b):
-        if 0 <= b < len(self.slots) and self.anim is None:
-            self._animate_swap(a, b, self._lift(a))
+        if 0 <= b < len(self.slots) and self.anim is None and self.floating is None:
+            self.swap_animated(a, b)
 
-    def _new_x(self, a, b):
-        """x of every slot after a and b swap places (the columns' widths swap too)."""
-        widths = [s.width() for s in self.slots]
-        widths[a], widths[b] = widths[b], widths[a]
-        xs, x = [], self.slots[0].x()
-        for w in widths:
-            xs.append(x)
-            x += w + GAP
-        return xs
-
-    def _animate_swap(self, a, b, lab_a):
-        lab_b = self._lift(b)
-        lab_a.raise_()
-        xs = self._new_x(a, b)
+    def _settle(self, a, lab, order, done):
+        """The dragged pedal lands in its new place and the others glide to theirs; then the
+        editor is told (done: ("swap", a, b) | ("move", a, to) | None)."""
+        if self.slide is not None:
+            self.slide.stop()
+            self.slide = None
+        moves = self._moves(order)
         y = self.slots[a].y()
-        self._animate([(lab_a, QPoint(xs[b], y)), (lab_b, QPoint(xs[a], y))], 300,
-                      lambda: self._finish([a, b], [lab_a, lab_b], swap=(a, b)))
+        if done and done[0] == "swap":
+            self.slots[done[2]].raise_()            # the other pedal passes over the ones between
+        lab.raise_()
+        moves.append((lab, QPoint(self._xs(order)[a], y)))
+        ease = QEasingCurve.InOutCubic if done else QEasingCurve.OutBack
+        self.anim = self._group(moves, 300 if done else 200, ease)
+        self.anim.finished.connect(lambda: self._finish(lab, done))
+        self.anim.start()
 
-    def _animate(self, moves, ms, done):
+    def _group(self, moves, ms, ease):
         group = QParallelAnimationGroup(self)
-        for lab, end in moves:
-            an = QPropertyAnimation(lab, b"pos", group)
+        for w, end in moves:
+            an = QPropertyAnimation(w, b"pos", group)
             an.setDuration(ms)
             an.setEndValue(end)
-            an.setEasingCurve(QEasingCurve.OutBack if len(moves) == 1 else QEasingCurve.InOutCubic)
+            an.setEasingCurve(ease)
+            an.valueChanged.connect(lambda _v: self.update())    # the cables follow the pedals
             group.addAnimation(an)
-        group.finished.connect(done)
-        self.anim = group
-        group.start()
+        return group
 
-    def _finish(self, slots, labels, swap=None):
+    def _finish(self, lab, done):
         self.anim = None
-        if swap:
-            self.swapped.emit(*swap)                # the editor updates the slots (and relayouts) first
-        for k in slots:
-            self.slots[k].lifted = False
-            self.slots[k].update()
-        for lab in labels:
-            lab.hide()
-            lab.deleteLater()
+        self.order = self.drop = None
+        self._mark(None)
+        if done and done[0] == "swap":
+            self.swapped.emit(done[1], done[2])     # the editor updates the slots (and relayouts) first
+        elif done:
+            self.moved.emit(done[1], done[2])
+        for s in self.slots:
+            if s.lifted:
+                s.lifted = False
+                s.update()
+        lab.hide()
+        lab.deleteLater()
+        lay = self.layout()                         # every slot back where the layout puts it
+        lay.invalidate()
+        lay.activate()
         self.update()
 
     def paintEvent(self, e):
@@ -421,7 +496,7 @@ class Board(QWidget):
         # cables over the top: from each output jack to the next input jack
         cord = QPen(QColor("#0f0f10"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         jack_pts = []
-        for s in self.slots:
+        for s in sorted(self.slots, key=lambda s: s.x()):     # in the order shown (they slide while dragging)
             if s.effect is None:
                 continue
             a, b = s.jacks()
@@ -437,8 +512,9 @@ class Board(QWidget):
                 path = QPainterPath(QPointF(0, top + 6))
                 path.cubicTo(QPointF(ain - 30, top + 6), QPointF(ain, top), QPointF(ain, y - 2))
                 p.drawPath(path)
-            nxt = jack_pts[i + 1][0] if i + 1 < len(jack_pts) else r.width()
-            ny = jack_pts[i + 1][2] if i + 1 < len(jack_pts) else top + 6
+            out = self.output                       # the last cable ends in the "Saída" pedal
+            nxt = jack_pts[i + 1][0] if i + 1 < len(jack_pts) else out.x() + out.jack_x()
+            ny = jack_pts[i + 1][2] if i + 1 < len(jack_pts) else out.y() + 8
             path = QPainterPath(QPointF(aout, y - 2))
             path.cubicTo(QPointF(aout, top - 4), QPointF(nxt, top - 4), QPointF(nxt, ny - 2))
             p.drawPath(path)
@@ -447,3 +523,180 @@ class Board(QWidget):
                 p.setPen(QPen(QColor(0, 0, 0, 140), 1))
                 p.setBrush(lin(x - 5, 0, x + 5, 0, [(0, "#7c8087"), (0.45, "#e3e5e8"), (1, "#7c8087")]))
                 p.drawRoundedRect(QRectF(x - 5, y - 14, 10, 16), 2, 2)
+
+
+class LevelKnob(QWidget):
+    """Patch level knob behaviour shared by the board's "Saída" pedal and the chain strip's SAÍDA: mouse wheel
+    turns it (turned: +1/-1, the editor applies the wheel settings), dragging up/down sets it (if drag is on)
+    and a double click puts it back at 100 (level_set). value None: no patch, greyed out."""
+    turned = Signal(int)
+    level_set = Signal(int)
+    DEFAULT = 100
+
+    def __init__(self, mx=120, drag=True):
+        super().__init__()
+        self.mx, self.value, self.drag = mx, None, drag
+        self.press = None                           # (y, value) while dragging the knob
+        self.setMouseTracking(True)
+
+    def knob_centre(self):
+        raise NotImplementedError
+
+    def knob_size(self):
+        raise NotImplementedError
+
+    def set_level(self, value):
+        self.value = value
+        self.setToolTip(t(f"Nível do patch: {value} (de {self.mx}) · roda do mouse"
+                          + (" ou arraste para cima/baixo" if self.drag else "") + " · duplo clique volta a 100 · "
+                          "fica gravado com Salvar no pedal",
+                          f"Patch level: {value} (of {self.mx}) · mouse wheel" + (" or drag up/down" if self.drag else "")
+                          + " · double click goes back to 100 · kept with Save to pedal") if value is not None else
+                        t("Nível do patch (sem patch aberto)", "Patch level (no patch open)"))
+        self.update()
+
+    def _on_knob(self, pos):
+        c = self.knob_centre()
+        return math.hypot(pos.x() - c.x(), pos.y() - c.y()) <= self.knob_size() / 2 + 8
+
+    def wheelEvent(self, e):
+        if self.value is not None and e.angleDelta().y():
+            self.turned.emit(1 if e.angleDelta().y() > 0 else -1)
+        e.accept()
+
+    def mousePressEvent(self, e):
+        if self.drag and self.value is not None and e.button() == Qt.LeftButton and self._on_knob(e.position()):
+            self.press = (e.position().y(), self.value)
+            self.update()
+
+    def mouseMoveEvent(self, e):
+        if self.press is not None:
+            y0, v0 = self.press
+            value = max(0, min(self.mx, int(round(v0 + (y0 - e.position().y()) / 2))))   # 2 px per step
+            if value != self.value:
+                self.level_set.emit(value)
+            return
+        on = self.value is not None and self._on_knob(e.position())
+        self.setCursor((Qt.SizeVerCursor if self.drag else Qt.PointingHandCursor) if on else Qt.ArrowCursor)
+
+    def mouseReleaseEvent(self, e):
+        if self.press is not None:
+            self.press = None
+            self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        if self.value is not None and self._on_knob(e.position()):
+            self.level_set.emit(self.DEFAULT)
+
+
+class OutputPedal(LevelKnob):
+    """"Saída": the board's last piece, after the slots (it scrolls with them; the chain strip's SAÍDA has the same
+    knob always in sight). A graphite pedal with the patch level knob, no footswitch; the last cable ends in its
+    jack. It never takes part in dragging the pedals."""
+    COL, BW, BH, KNOB = 132, 104, 168, 50
+
+    def __init__(self, mx=120):
+        super().__init__(mx, drag=True)
+        self.stage_h = 0                            # set by Board.relayout, like the slots
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def sizeHint(self):
+        return QSize(self.COL, int(self.stage_h + STRIP_H + 12))
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def body(self):
+        return QRectF((self.COL - self.BW) / 2, 6, self.BW, self.BH)
+
+    def jack_x(self):
+        return self.body().left() + 21
+
+    def knob_centre(self):
+        return QPointF(self.body().center().x(), self.body().top() + 52)
+
+    def knob_size(self):
+        return self.KNOB
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        on = self.value is not None
+        r = self.body()
+        path = QPainterPath()
+        path.addRoundedRect(r, 9, 9)
+        drop_shadow(p, path, 6, 10, 0.5)
+        p.setPen(QPen(QColor(0, 0, 0, 160), 1))
+        p.setBrush(lin(r.left(), r.top(), r.right(), r.bottom(), [(0, "#4a4e57"), (1, "#22242a")]))
+        p.drawPath(path)
+        p.setPen(QPen(QColor(255, 255, 255, 30), 1))
+        p.drawLine(QPointF(r.left() + 8, r.top() + 1.5), QPointF(r.right() - 8, r.top() + 1.5))
+        c = self.knob_centre()
+        draw_knob(p, c.x(), c.y(), self.KNOB, self.value or 0, self.mx, "silver", self.press is not None)
+        p.setFont(font(self.font(), 10, QFont.Bold, 0.6))
+        p.setPen(QColor("#d9dbe0"))
+        p.drawText(QRectF(r.left(), c.y() + 29, r.width(), 14), Qt.AlignHCenter, t("NÍVEL", "LEVEL"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ff4d3a" if on else "#4a2a26"))
+        p.drawEllipse(QPointF(r.center().x(), r.top() + 108), 3.5, 3.5)
+        p.setFont(font(self.font(), 17, QFont.Black, 1.5))
+        p.setPen(QColor("#ffffff"))
+        p.drawText(QRectF(r.left(), r.top() + 120, r.width(), 22), Qt.AlignHCenter, t("SAÍDA", "OUTPUT"))
+        p.setFont(font(self.font(), 8, QFont.Bold, 2))
+        p.setPen(QColor("#9ea3ad"))
+        p.drawText(QRectF(r.left(), r.top() + 143, r.width(), 12), Qt.AlignHCenter, "PATCH LEVEL")
+        x = self.jack_x()
+        p.setPen(QPen(QColor(0, 0, 0, 140), 1))
+        p.setBrush(lin(x - 5, 0, x + 5, 0, [(0, "#7c8087"), (0.45, "#e3e5e8"), (1, "#7c8087")]))
+        p.drawRoundedRect(QRectF(x - 5, r.top() - 10, 10, 16), 2, 2)
+        s = QRectF(1, self.stage_h + 12, self.COL - 2, STRIP_H - 6)
+        p.setPen(QPen(QColor("#2a2b30"), 1))
+        p.setBrush(QColor(12, 12, 14, 220))
+        p.drawRoundedRect(s, 6, 6)
+        f = QFont(self.font())
+        f.setPixelSize(13)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("#f3f4f6"))
+        p.drawText(s.adjusted(10, 5, -8, 0), Qt.AlignLeft | Qt.AlignTop, t("Saída", "Output"))
+        f.setPixelSize(11)
+        f.setBold(False)
+        p.setFont(f)
+        p.setPen(QColor("#b4b7bf"))
+        p.drawText(s.adjusted(10, 0, -8, -5), Qt.AlignLeft | Qt.AlignBottom,
+                   t("Nível do patch", "Patch level") + (f" · {self.value}" if on else ""))
+
+
+class ChainLevel(LevelKnob):
+    """SAÍDA at the end of the chain strip: the word, a small knob and the number (wheel and double click)."""
+    KNOB = 22
+
+    def __init__(self, mx=120):
+        super().__init__(mx, drag=False)
+        self.setFixedWidth(118)
+
+    def sizeHint(self):
+        return QSize(118, 34)
+
+    def knob_centre(self):
+        return QPointF(72, self.height() / 2)
+
+    def knob_size(self):
+        return self.KNOB
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont(self.font())
+        f.setPointSizeF(8)
+        f.setBold(True)
+        f.setLetterSpacing(QFont.AbsoluteSpacing, 1)
+        p.setFont(f)
+        p.setPen(QColor("#b4b7bf"))
+        p.drawText(QRectF(8, 0, 52, self.height()), Qt.AlignVCenter | Qt.AlignLeft, t("SAÍDA", "OUTPUT"))
+        c = self.knob_centre()
+        draw_knob(p, c.x(), c.y(), self.KNOB, self.value or 0, self.mx, "black", False)
+        p.setFont(QFont("Consolas", 10, QFont.Bold))
+        p.setPen(QColor("#f3f4f6" if self.value is not None else "#6b6e76"))
+        p.drawText(QRectF(86, 0, 32, self.height()), Qt.AlignVCenter | Qt.AlignLeft,
+                   "—" if self.value is None else str(self.value))

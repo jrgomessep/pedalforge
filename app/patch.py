@@ -53,6 +53,13 @@ def pack7(data):
 
 
 NAME_LEN = 10
+LEVEL_MAX = 120                   # patch level 0..120 (G3 firmware table, PROTOCOL.md 2.11; taken as the same on the G5)
+LEVEL_PARAM = 2                   # 31 <slot> 02: the patch level, in the slot after the effects
+
+
+def level_slot(spec):
+    """The 31 message's slot for the patch settings: 6 on the G3, 9 on the G5 (right after the effects)."""
+    return spec.slots
 
 
 def label(n, pedal="g3"):

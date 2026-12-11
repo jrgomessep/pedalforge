@@ -201,6 +201,11 @@ is clamped to them. An empty entry ignores the message.
 | 9 | SIGNAL PATH (global) | 0..1 |
 | 10 | (none) | |
 
+**Checked on a G3 (2026-12-11), listening in editor mode:** changing the patch level on the pedal sends
+`31 06 02 <lo> <hi>` at every step (98..105 seen), so the editor follows it. The global master level (on
+the pedal's global settings screen) sends nothing, and it is not in the table above either: it cannot be
+read or set over MIDI.
+
 **Auto save cannot be set over MIDI.** The pedal *reports* a change of its global AUTO SAVE
 setting made on the pedal as `31 06 0A <0|1> 00` (the same notifier sends `31 06 08` for the
 tempo and `31 06 09` for the signal path), but entry 10 of the table is empty, so sending it
