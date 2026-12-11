@@ -42,7 +42,7 @@ class LastFlash(unittest.TestCase):
         return p
 
     def test_flash_is_recorded_and_restored(self):
-        pg = self.page({"pedal": "g3", "keep_images": False})
+        pg = self.page({"pedal": "g3", "keep_images": False, "rig_manual": {"g3": {"nam": "Old", "irs": ["X"]}}})
         self.assertEqual(pg.project.irs, [])
         image = Path(self.tmp.name) / "img.bin"
         image.write_bytes(b"abc")
@@ -57,6 +57,7 @@ class LastFlash(unittest.TestCase):
         rec = settings.last_flash(pg.win.cfg, "g3")
         self.assertEqual(rec["sha256"], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         self.assertFalse(rec["original"])
+        self.assertEqual(settings.rig_manual(pg.win.cfg, "g3"), {})   # flashed here: what was told by hand goes
         self.assertTrue(self.saved)
         again = self.page(dict(pg.win.cfg))                 # PedalForge opened again
         self.assertEqual([i.file_name() for i in again.project.irs], ["Marshall.wav", "Orange.wav"])

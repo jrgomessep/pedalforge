@@ -2870,6 +2870,8 @@ class FirmwarePage(QWidget):
                 settings.set_hosts(self.win.cfg, pedal.id, {k: (v[0], list(v[1]) if v[1] is not None else None)
                                                              for k, v in self.built_hosts.items()})
                 settings.set_rig(self.win.cfg, pedal.id, self.built_rig or {})
+            if self.flash_original or self.built_hosts:      # flashed here: what was told by hand no longer holds
+                settings.set_rig_manual(self.win.cfg, pedal.id, "", [])
             settings.save(self.win.cfg)
             from .settings_page import apply
             apply(self.win.cfg)                              # the editor's G3 limit follows what was flashed

@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6 import __version__ as PYSIDE_VERSION
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
-                               QHBoxLayout, QLabel, QMessageBox, QPushButton, QRadioButton, QScrollArea, QVBoxLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QScrollArea, QVBoxLayout,
                                QWidget)
 
 from .i18n import num, t
@@ -321,6 +321,24 @@ class SettingsPage(QWidget):
                             "effect catalogue, your gear and the sound you want)."))
         v.addWidget(self._check(t("Avisar quando faltar uma captura NAM ou IR para o timbre",
                                   "Alert when a NAM capture or IR is missing for the tone"), "ai_tip_alert"))
+        self.rig_title = label(t("O que tem na sua pedaleira", "What is on your pedal"), "h3")
+        v.addWidget(self.rig_title)
+        v.addWidget(label(t("Só se a pedaleira foi gravada em outro computador (ou antes de reinstalar): o assistente "
+                            "passa a saber qual captura NAM e quais IRs estão nela. O tipo do efeito (CabIR ou NAM) se "
+                            "escolhe em Editor de patches. Ao gravar por este computador, isto é apagado.",
+                            "Only if the pedal was flashed on another computer (or before reinstalling): the assistant "
+                            "then knows which NAM capture and which IRs are on it. The effect's kind (CabIR or NAM) is "
+                            "chosen in Patch editor. Flashing from this computer clears it."), "faint", wrap=True))
+        self.rig_nam = QLineEdit()
+        self.rig_irs = QLineEdit()
+        for w, text in ((self.rig_nam, t("Captura NAM", "NAM capture")),
+                        (self.rig_irs, t("IRs, na ordem do knob IR (separados por vírgula)",
+                                         "IRs, in the IR knob's order (comma separated)"))):
+            v.addWidget(label(text, "muted"))
+            w.setMaximumWidth(520)
+            w.setClearButtonEnabled(True)
+            w.editingFinished.connect(self._rig_changed)
+            v.addWidget(w)
         return f
 
     def _editor(self):
@@ -607,6 +625,28 @@ class SettingsPage(QWidget):
         """The pedal the ID 9 choice is for: the one connected, else the one chosen at the start."""
         return self.win.editor_page.spec.pedal
 
+    def _rig_changed(self):
+        if self.filling:
+            return
+        irs = [x for x in self.rig_irs.text().split(",") if x.strip()]
+        pedal = self._slot9_pedal()
+        if settings.rig_manual(self.cfg, pedal) == settings.rig_manual(
+                {"rig_manual": {pedal: {"nam": self.rig_nam.text(), "irs": irs}}}, pedal):
+            return
+        settings.set_rig_manual(self.cfg, pedal, self.rig_nam.text(), irs)
+        settings.save(self.cfg)
+
+    def _refresh_rig(self, pedal):
+        """The hand-told fields of this pedal; their placeholders show what this PC flashed on it, if known."""
+        self.rig_title.setText(t(f"O que tem na sua pedaleira · {pedal.upper()}", f"What is on your pedal · {pedal.upper()}"))
+        m = settings.rig_manual(self.cfg, pedal)
+        r = settings.rig(self.cfg, pedal)
+        known = [x for v in (r.get("ir_files") or {}).values() for x in v]
+        self.rig_nam.setText(m.get("nam", ""))
+        self.rig_irs.setText(", ".join(m.get("irs", [])))
+        self.rig_nam.setPlaceholderText(str(r.get("nam") or "") or t("ex.: JCM800 Crunch", "e.g. JCM800 Crunch"))
+        self.rig_irs.setPlaceholderText(", ".join(known) or t("ex.: Marshall 4x12, Fender 2x12", "e.g. Marshall 4x12, Fender 2x12"))
+
     def _boost_changed(self):
         ed = self.win.editor_page
         if ed.patch is not None:
@@ -633,6 +673,7 @@ class SettingsPage(QWidget):
             self.slot9.model().item(i).setEnabled(pedal != "g5" or self.slot9.itemData(i) != "nam_eco")
         self.slot9_title.setText(t(f"Efeito no lugar do Bomber (ID 9) · {pedal.upper()}", f"Effect in place of the Bomber (ID 9) · {pedal.upper()}"))
         self.slot9.setCurrentIndex(max(0, self.slot9.findData(settings.slot9(c, pedal)[0])))
+        self._refresh_rig(pedal)
         self.pedal.setText(pedal_name(c["pedal"]))
         self.lang.setCurrentIndex(max(0, self.lang.findData(c["language"])))
         for ch in self.checks:
