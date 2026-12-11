@@ -799,9 +799,21 @@ class EditorPage(QWidget):
         row.addLayout(col)
         col = QVBoxLayout()
         col.setSpacing(2)
-        col.addWidget(label(t("Nível do patch", "Patch level"), "muted"))
+        top = QHBoxLayout()
+        top.addWidget(label(t("Nível do patch", "Patch level"), "muted"))
+        top.addStretch(1)
         self.patch_level = label("—", "mono")
-        col.addWidget(self.patch_level)
+        top.addWidget(self.patch_level)
+        col.addLayout(top)
+        self.level_slider = WheelSlider()
+        self.level_slider.setRange(0, patch.LEVEL_MAX)
+        self.level_slider.setFixedWidth(160)
+        self.level_slider.setEnabled(False)
+        self.level_slider.setToolTip(t("Volume geral do patch (0 a 120). Muda na hora na pedaleira; fica gravado com "
+                                       "Salvar no pedal.", "The patch's overall volume (0 to 120). Changes right away "
+                                       "on the pedal; it is kept with Save to pedal."))
+        self.level_slider.valueChanged.connect(self._set_level)
+        col.addWidget(self.level_slider)
         row.addLayout(col)
         row.addStretch(1)
         self.btn_ai = QPushButton(t("✨ Criar timbre com IA", "✨ Make a tone with AI"))
@@ -1327,7 +1339,27 @@ class EditorPage(QWidget):
             self.win.statusBar().showMessage(t(f"Mudanças do patch {self.lb(old)} {what}.", f"Changes to patch {self.lb(old)} {what}."), 6000)
         self.patch_no.setText(t(f"Patch {self.lb(n)} · carregando...", f"Patch {self.lb(n)} · loading..."))
 
+    def _show_level(self):
+        level = self.patch.level if self.patch is not None else None
+        self.patch_level.setText("—" if level is None else str(level))
+        self.level_slider.blockSignals(True)
+        self.level_slider.setValue(level or 0)
+        self.level_slider.blockSignals(False)
+        self.level_slider.setEnabled(level is not None)
+
+    def _set_level(self, value):
+        """Patch level moved in the app: 31 <slot after the effects> 02 (6 on the G3, 9 on the G5)."""
+        if self.patch is None or value == self.patch.level:
+            return
+        self.patch.level = value
+        self.patch_level.setText(str(value))
+        self._param(patch.level_slot(self.spec), patch.LEVEL_PARAM, value)
+
     def _pedal_param(self, slot, prm, value):
+        if self.patch is not None and slot == patch.level_slot(self.spec) and prm == patch.LEVEL_PARAM:
+            self.patch.level = value                            # patch level turned on the pedal
+            self._show_level()
+            return
         if self.patch is None or not 0 <= slot < len(self.patch.slots):
             return
         s = self.patch.slots[slot]
@@ -1900,7 +1932,7 @@ class EditorPage(QWidget):
         self.patch_no.setText(f"Patch {self.lb(self.program)}" if self.program >= 0 else t("Patch (número desconhecido)", "Patch (unknown number)"))
         if not self.patch_name.hasFocus():
             self.patch_name.setText(p.name)
-        self.patch_level.setText(str(p.level))
+        self._show_level()
         self.btn_store.setEnabled(self.live.is_connected and self.program >= 0)
         self.btn_store.setToolTip("" if self.program >= 0 else t("Escolha o patch na lista para saber o número dele", "Choose the patch in the list to know its number"))
         self._refresh_board()
