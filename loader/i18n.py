@@ -455,7 +455,9 @@ def verify(files):
 
 
 if __name__ == "__main__":
+    import sys
     from pathlib import Path
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")   # CI's console is cp1252 (no ✓/✗)
     here = Path(__file__).resolve().parent
     errors, leftover = verify([here / f for f in ("core.py", "update.py", "pedals.py", "zoom_usb.py")])
     print("\n".join(errors) or "ok: every text has a translation")
