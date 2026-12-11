@@ -12,7 +12,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QMessageBox, QGridLayout, QHBoxLayout,
                                QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
-from . import ai_tone, settings
+from . import ai_tone, extensions, settings
 from .i18n import lang, num, t
 from .widgets import Toggle  # noqa: F401  (same look as the editor's toggles)
 
@@ -227,10 +227,14 @@ class AiPanel(QFrame):
 
     def refresh_mode(self):
         """The button's text and tip (also after Configurações changes the assistant's settings)."""
-        self.btn_go.setText(t("Gerar timbre", "Make tone"))
-        self.btn_go.setToolTip(t("Copia o pedido para você colar no chat da sua IA (Claude, ChatGPT, Gemini...) e "
-                                 "traz o timbre da resposta.", "Copies the request to paste into your AI chat (Claude, "
-                                 "ChatGPT, Gemini...) and brings the tone from the answer."))
+        text, tip = self.sender().button()
+        self.btn_go.setText(text)
+        self.btn_go.setToolTip(tip)
+
+    def sender(self):
+        """How the messages reach the AI: an add-on's sender when it is available, copy and paste otherwise."""
+        s = extensions.tone_sender
+        return s if s is not None and s.available(self) else PASTE
 
     def run_dialog(self, dlg):
         """Shows the modal; tests replace this to answer it."""
@@ -248,7 +252,9 @@ class AiPanel(QFrame):
         self.tip_shown = False       # the NAM/IR tip pops up once per tone, not at every adjustment
         self._fill_versions()
 
-    def _first_text(self):
+    def first_text(self):
+        """The first request of a tone, for a sender that keeps the system prompt apart (the chat's own text
+        is paste_request)."""
         ctx = self.ed.ai_context()
         cur = self.ed.patch if self.from_current.isChecked() else None
         if self.original is not None and cur is not None:       # the open patch, not a preview
@@ -262,7 +268,6 @@ class AiPanel(QFrame):
         return ai_tone.copy_paste_prompt(ctx, self.setup(), self.request.toPlainText(), lang(), cur)
 
     def _go(self):
-        from .ai_dialog import SendDialog
         if not self.request.toPlainText().strip():
             self.status.setText(t("Descreva o som que você quer.", "Describe the sound you want."))
             return
@@ -271,11 +276,7 @@ class AiPanel(QFrame):
             return
         self._save_setup()
         self._new_tone()
-        text = self.paste_request()
-        QApplication.clipboard().setText(text)
-        dlg = SendDialog(self, clip=text)
-        if self.run_dialog(dlg):
-            self._handle_paste(dlg.answer)
+        self.sender().first(self)
 
     def alert(self, title, text, details=(), ok=None, cancel=None):
         """A clear alert for something that went wrong (the panel's status line is easy to miss).
@@ -294,16 +295,9 @@ class AiPanel(QFrame):
         box.exec()
         return box.clickedButton()
 
-    # ------------------------------------------------------------ copy and paste
-    def _paste_round(self, text, intro):
-        """Copies text (an adjustment or a correction) and asks for the AI's new answer in the modal."""
-        from .ai_dialog import SendDialog
-        QApplication.clipboard().setText(text)
-        dlg = SendDialog(self, clip=text, intro=intro, first=False)
-        if self.run_dialog(dlg):
-            self._handle_paste(dlg.answer)
-
-    def _handle_paste(self, txt):
+    # ------------------------------------------------------------ answers
+    def handle_answer(self, txt):
+        """An answer from the AI (pasted, or brought by a sender): a new version, or a correction request."""
         try:
             answer = ai_tone.parse_answer(txt)
         except ai_tone.AnswerError:
@@ -325,18 +319,7 @@ class AiPanel(QFrame):
         self._add_version(checked)
 
     def _correct(self, title, why, errors):
-        """A pasted answer that cannot be used: says so in an alert, copies the correction request and opens
-        the paste step again."""
-        msg = ai_tone.repair_message(errors)
-        QApplication.clipboard().setText(msg)
-        if not self.alert(title, why + "<br><br>" + t("<b>Um pedido de correção foi copiado.</b> Cole na <b>mesma "
-                                                      "conversa</b> da IA, envie e traga a nova resposta.",
-                                                      "<b>A correction request was copied.</b> Paste it into the "
-                                                      "<b>same chat</b>, send it and bring the new answer back."),
-                          errors, ok=t("Colar a nova resposta", "Paste the new answer"), cancel=t("Cancelar", "Cancel")):
-            return
-        self._paste_round(msg, t("<b>Pedido de correção copiado</b> para a área de transferência.",
-                                 "<b>Correction request copied</b> to the clipboard."))
+        self.sender().correct(self, title, why, errors)
 
     # ------------------------------------------------------------ versions and preview
     def _add_version(self, checked):
@@ -452,8 +435,8 @@ class AiPanel(QFrame):
             msg = (f"Start from version {self.current + 1} instead of the last one: "
                    + json.dumps(d, ensure_ascii=False) + "\n" + msg)
         self.adjust.clear()
-        self._paste_round(msg, t("<b>Ajuste copiado</b> para a área de transferência.",
-                                 "<b>Adjustment copied</b> to the clipboard."))
+        self.sender().follow_up(self, msg, t("<b>Ajuste copiado</b> para a área de transferência.",
+                                             "<b>Adjustment copied</b> to the clipboard."))
 
     def _use(self):
         """The preview stays as the edited patch: the assistant lets go of the original."""
@@ -511,7 +494,7 @@ class AiPanel(QFrame):
     def _show_sent(self):
         from PySide6.QtWidgets import QDialog, QDialogButtonBox
         ctx = self.ed.ai_context()
-        text = (ai_tone.system_prompt(ctx) + "\n----\n" + self._first_text()) if self.ed.patch is not None else \
+        text = (ai_tone.system_prompt(ctx) + "\n----\n" + self.first_text()) if self.ed.patch is not None else \
             ai_tone.system_prompt(ctx)
         d = QDialog(self)
         d.setWindowTitle(t("O que é copiado para a IA", "What is copied for the AI"))
@@ -526,6 +509,56 @@ class AiPanel(QFrame):
         bb.rejected.connect(d.reject)
         lv.addWidget(bb)
         d.exec()
+
+
+class PasteSender:
+    """The assistant's own way to reach an AI: each message goes to the clipboard and the answer is pasted
+    back in the modal (ai_dialog.py). An add-on's sender (extensions.set_tone_sender) has the same methods and
+    hands each answer to panel.handle_answer(text)."""
+
+    def available(self, panel):
+        return True
+
+    def button(self):
+        """The text and tip of the panel's main button."""
+        return (t("Gerar timbre", "Make tone"),
+                t("Copia o pedido para você colar no chat da sua IA (Claude, ChatGPT, Gemini...) e traz o timbre da "
+                  "resposta.", "Copies the request to paste into your AI chat (Claude, ChatGPT, Gemini...) and "
+                  "brings the tone from the answer."))
+
+    def first(self, panel):
+        """A new tone: the whole request, for a new chat."""
+        from .ai_dialog import SendDialog
+        text = panel.paste_request()
+        QApplication.clipboard().setText(text)
+        dlg = SendDialog(panel, clip=text)
+        if panel.run_dialog(dlg):
+            panel.handle_answer(dlg.answer)
+
+    def follow_up(self, panel, text, intro):
+        """An adjustment or a correction, in the same chat; intro: what the modal says was copied."""
+        from .ai_dialog import SendDialog
+        QApplication.clipboard().setText(text)
+        dlg = SendDialog(panel, clip=text, intro=intro, first=False)
+        if panel.run_dialog(dlg):
+            panel.handle_answer(dlg.answer)
+
+    def correct(self, panel, title, why, errors):
+        """An answer that cannot be used: says so in an alert, copies the correction request and opens the
+        paste step again."""
+        msg = ai_tone.repair_message(errors)
+        QApplication.clipboard().setText(msg)
+        if not panel.alert(title, why + "<br><br>" + t("<b>Um pedido de correção foi copiado.</b> Cole na <b>mesma "
+                                                       "conversa</b> da IA, envie e traga a nova resposta.",
+                                                       "<b>A correction request was copied.</b> Paste it into the "
+                                                       "<b>same chat</b>, send it and bring the new answer back."),
+                           errors, ok=t("Colar a nova resposta", "Paste the new answer"), cancel=t("Cancelar", "Cancel")):
+            return
+        self.follow_up(panel, msg, t("<b>Pedido de correção copiado</b> para a área de transferência.",
+                                     "<b>Correction request copied</b> to the clipboard."))
+
+
+PASTE = PasteSender()
 
 
 def _short(text, n=34):

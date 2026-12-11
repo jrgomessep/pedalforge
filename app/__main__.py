@@ -15,6 +15,8 @@ ICON = Path(__file__).resolve().parent.parent / "loader" / "icon.ico"   # loader
 def main():
     multiprocessing.freeze_support()      # the CAB fit runs in worker processes (app/fitpool.py), also in the .exe
     i18n.set_lang(settings.load()["language"])   # before the screens' modules are imported
+    from . import extensions
+    extensions.load()                     # optional add-ons, before the window is built
     from .window import MainWindow
     if sys.platform == "win32":           # its own taskbar entry and icon (not python.exe's, when run from source)
         import ctypes

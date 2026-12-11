@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
                                QWidget)
 
 from .i18n import num, t
-from . import device, effects, settings  # noqa: F401  (device puts loader/ on sys.path)
+from . import device, effects, extensions, settings  # noqa: F401  (device puts loader/ on sys.path)
 from .start import pedal_name
 from .widgets import Detector, Task
 
@@ -94,7 +94,8 @@ class SettingsPage(QWidget):
         sv.setSpacing(4)
         sv.addWidget(label(t("CONFIGURAÇÕES", "SETTINGS"), "sideTitle"))
         self.nav = QButtonGroup(self)
-        for i, (_, title) in enumerate(SECTIONS):
+        sections = SECTIONS[:-1] + [(None, title) for title, _ in extensions.settings_cards] + SECTIONS[-1:]
+        for i, (_, title) in enumerate(sections):
             b = QPushButton(title.replace("&", "&&"))
             b.setObjectName("sideItem")
             b.setCheckable(True)
@@ -118,7 +119,9 @@ class SettingsPage(QWidget):
         col.addWidget(label(t("Configurações", "Settings"), "h1"))
         col.addWidget(label(t("O que se ajusta uma vez. Tudo é salvo na hora, neste computador.", "What you set once. Everything is saved right away, on this computer."), "muted"))
         self.cards = [self._connection(), self._flashing(), self._editshare(), self._editor(), self._ai(), self._irs(),
-                      self._general(), self._local_data()]
+                      self._general()]
+        self.cards += [factory(self) for _, factory in extensions.settings_cards]   # add-ons, before Dados locais
+        self.cards.append(self._local_data())
         for c in self.cards:
             col.addWidget(c)
         col.addStretch(1)

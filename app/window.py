@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QLabel, QMainWindow, Q
                                QVBoxLayout, QWidget)
 
 from .i18n import t
-from . import i18n, settings
+from . import extensions, i18n, settings
 from .editor import EditorPage
 from .firmware import FirmwarePage
 from .live import Live
@@ -75,6 +75,11 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.firmware_page)
         self.settings_page = SettingsPage(self)
         self.pages.addWidget(self.settings_page)
+        self.extra_pages = []                    # add-ons' pages (app/extensions.py), after the app's own
+        for _title, factory in extensions.pages:
+            page = factory(self)
+            self.extra_pages.append(page)
+            self.pages.addWidget(page)
         mv.addWidget(self.pages, 1)
         self.root.addWidget(main)
 
@@ -102,7 +107,7 @@ class MainWindow(QMainWindow):
         self.nav = QButtonGroup(self)
         nav_row = QHBoxLayout()
         nav_row.setSpacing(4)
-        for i, name in enumerate(PAGES):
+        for i, name in enumerate(PAGES + [title for title, _ in extensions.pages]):
             b = QPushButton(name)
             b.setObjectName("nav")
             b.setCheckable(True)
@@ -165,7 +170,7 @@ class MainWindow(QMainWindow):
 
     def set_busy(self, busy):
         """While writing the firmware the other pages and the pedal choice are locked."""
-        for i in (0, 2):
+        for i in [k for k in range(len(self.nav.buttons())) if k != 1]:   # add-ons' pages too
             self.nav.button(i).setEnabled(not busy)
 
     def closeEvent(self, e):

@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox  # noqa: E402
 
-from app import ai_tone, editor, i18n, live, settings, start  # noqa: E402
+from app import ai_panel, ai_tone, editor, i18n, live, settings, start  # noqa: E402
 
 
 def ans(name, fx):
@@ -74,6 +74,49 @@ class PanelTest(unittest.TestCase):
             self.alerts.append(box.text())
             return [b for b in box.buttons() if box.buttonRole(b) == QMessageBox.AcceptRole][0]
         self.ai.run_alert = alert
+
+    def test_addon_sender(self):
+        """An add-on's sender (app/extensions.py) gets the first request, the adjustment and the correction in
+        place of copy and paste, and its answers go through the same checks."""
+        from app import extensions
+        calls = []
+
+        class Fake:
+            def available(self, panel):
+                return True
+
+            def button(self):
+                return "Pela API", "tip"
+
+            def first(self, panel):
+                calls.append(("first", panel.first_text()))
+                panel.handle_answer(json.dumps(ans("A1", ["Nope"])))
+
+            def follow_up(self, panel, text, intro):
+                calls.append(("follow_up", text))
+                panel.handle_answer(json.dumps(ans("A2", ["T Scream", "MS 1959"])))
+
+            def correct(self, panel, title, why, errors):
+                calls.append(("correct", errors))
+                panel.handle_answer(json.dumps(ans("A1", ["T Scream", "US BLUES"])))
+        try:
+            extensions.set_tone_sender(Fake())
+            self.ai.refresh_mode()
+            self.assertEqual(self.ai.btn_go.text(), "Pela API")
+            self.ai._go()
+            self.assertEqual([c[0] for c in calls], ["first", "correct"])
+            self.assertIn("blues", calls[0][1])
+            self.assertTrue(any("unknown effect" in e for e in calls[1][1]))
+            self.assertEqual(self.ed.patch.name, "A1")
+            self.ai.adjust.setText("menos grave")
+            self.ai._adjust()
+            self.assertIn("menos grave", calls[-1][1])
+            self.assertEqual((self.ed.patch.name, len(self.ai.versions)), ("A2", 2))
+            Fake.available = lambda self, panel: False                  # no license, say: copy and paste again
+            self.assertIs(self.ai.sender(), ai_panel.PASTE)
+        finally:
+            extensions.reset()
+            self.ai.refresh_mode()
 
     def test_paste_flow(self):
         self.answer_with(("paste", "Claro:\n```json\n" + json.dumps(ans("V1", ["Nope"])) + "\n```"),
