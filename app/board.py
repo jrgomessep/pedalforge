@@ -245,17 +245,56 @@ class SlotWidget(QWidget):
             super().keyPressEvent(e)
 
 
+def plan_drop(x, order, a, spans, fixed=(), pad=GAP / 2):
+    """Where slot a, being dragged, lands if let go at x. order: the slots in the order shown (a's own
+    place is the gap left open for it); spans[k]: (left, right) where slot k is shown now.
+    Over the middle of another slot: ("swap", b). Near its left or right edge: ("order", new order),
+    a goes before or after it and the slots between shift one place. Over the gap: ("order", order).
+    None: nowhere (keep what was planned). Slots in fixed (the G5's slot 9) never move."""
+    for k in order:
+        left, right = spans[k]
+        if not left - pad <= x <= right + pad:
+            continue
+        if k == a:
+            return ("order", list(order))
+        rel = (x - left) / max(1, right - left)
+        if k in fixed or a in fixed or 0.3 <= rel <= 0.7:
+            return ("swap", k)
+        rest = [s for s in order if s != a]
+        rest.insert(rest.index(k) + (rel > 0.7), a)
+        if any(rest[f] != f for f in fixed if f < len(rest)):
+            return None
+        return ("order", rest)
+    return None
+
+
+def final_order(n, a, drop):
+    """The slots' order after the drop: a swapped with b, or the order planned (None: as it was)."""
+    order = list(range(n))
+    if drop and drop[0] == "swap":
+        order[a], order[drop[1]] = drop[1], a
+    elif drop:
+        order = list(drop[1])
+    return order
+
+
 class Board(QWidget):
-    """Wood board with the slots in a row and the cables between them. A pedal dragged onto
-    another slot swaps places with it (animated); swapped(a, b) is sent when the animation ends."""
+    """Wood board with the slots in a row and the cables between them. While a pedal is dragged the
+    others slide to show the new order: dropped between two pedals it moves there and the ones
+    between shift one place (moved(a, to)); dropped on the middle of a pedal the two swap places
+    (swapped(a, b)). The signals are sent when the animation ends."""
     swapped = Signal(int, int)
+    moved = Signal(int, int)                        # slot, the place it gets
 
     def __init__(self, n=6):
         super().__init__()
         self.slots = [SlotWidget(k) for k in range(n)]
         self.floating = None                        # (slot, QLabel, offset) while dragging
-        self.target = None
+        self.order = None                           # the slots in the order shown while dragging
+        self.drop = None                            # plan_drop()'s answer for where the pedal is now
+        self.fixed = ()                             # slots that never move (the G5's slot 9)
         self.anim = None
+        self.slide = None
         for s in self.slots:
             s.drag_started.connect(self._drag_start)
             s.drag_moved.connect(self._drag_move)
@@ -285,7 +324,7 @@ class Board(QWidget):
         self.setFixedHeight(int(stage + STRIP_H + 12 + CABLE_TOP + 10))
         self.update()
 
-    # ------------------------------------------------------------ drag and swap
+    # ------------------------------------------------------------ drag, swap and move
     def _lift(self, slot):
         """A floating copy of the slot's pedal, above everything, with a shadow."""
         s = self.slots[slot]
@@ -312,96 +351,130 @@ class Board(QWidget):
         s.update()
         return lab
 
+    def _xs(self, order):
+        """x of each slot when shown in this order (the columns keep their widths)."""
+        xs, x = {}, self.layout().contentsMargins().left()
+        for k in order:
+            xs[k] = x
+            x += self.slots[k].width() + GAP
+        return xs
+
+    def _moves(self, order):
+        xs = self._xs(order)
+        return [(self.slots[k], QPoint(xs[k], self.slots[k].y())) for k in order]
+
     def _drag_start(self, slot, pos):
-        if self.anim is not None or self.slots[slot].effect is None:
+        if self.anim is not None or self.floating is not None or self.slots[slot].effect is None:
             return
         lab = self._lift(slot)
         self.floating = (slot, lab, pos - self.slots[slot].pos() + QPoint(0, 8))   # lifted a little
+        self.order = list(range(len(self.slots)))
+        self.drop = None
         self.update()
 
-    def _slot_at(self, x):
+    def _mark(self, target):
         for s in self.slots:
-            if s.x() - GAP / 2 <= x <= s.x() + s.width() + GAP / 2:
-                return s.slot
-        return None
+            if s.drop_target != (s.slot == target):
+                s.drop_target = s.slot == target
+                s.update()
 
     def _drag_move(self, pos):
         if not self.floating:
             return
         slot, lab, off = self.floating
         lab.move(pos - off)
-        t = self._slot_at(pos.x())
-        t = None if t == slot else t
-        if t != self.target:
-            if self.target is not None:
-                self.slots[self.target].drop_target = False
-                self.slots[self.target].update()
-            self.target = t
-            if t is not None:
-                self.slots[t].drop_target = True
-                self.slots[t].update()
+        xs = self._xs(self.order)
+        spans = {k: (xs[k], xs[k] + self.slots[k].width()) for k in self.order}
+        drop = plan_drop(pos.x(), self.order, slot, spans, self.fixed)
+        if drop is None or drop == self.drop:
+            return
+        self.drop = drop
+        self._mark(drop[1] if drop[0] == "swap" else None)
+        if drop[0] == "order" and drop[1] != self.order:
+            self.order = drop[1]
+            self._slide(self._moves(self.order))
+
+    def _slide(self, moves):
+        """The pedals not dragged glide to their new places (the open gap goes with them)."""
+        if self.slide is not None:
+            self.slide.stop()
+        self.slide = self._group(moves, 170, QEasingCurve.OutCubic)
+        self.slide.start()
 
     def _drag_end(self, pos):
         if not self.floating:
             return
         slot, lab, _ = self.floating
         self.floating = None
-        target, self.target = self.target, None
-        if target is not None:
-            self.slots[target].drop_target = False
-            self._animate_swap(slot, target, lab)
-        else:                                       # dropped nowhere: back to its place
-            self._animate([(lab, self.slots[slot].pos())], 180, lambda: self._finish([slot], [lab]))
+        order = final_order(len(self.slots), slot, self.drop)
+        if self.drop and self.drop[0] == "swap":
+            self._settle(slot, lab, order, ("swap", slot, self.drop[1]))
+        elif order != list(range(len(self.slots))):
+            self._settle(slot, lab, order, ("move", slot, order.index(slot)))
+        else:                                       # dropped where it was or nowhere: back to its place
+            self._settle(slot, lab, order, None)
 
     def swap_animated(self, a, b):
         """Swap slots a and b with the same animation as a drag on the board (signal chain)."""
         if a != b and self.anim is None and self.floating is None:
-            self._animate_swap(a, b, self._lift(a))
+            self._settle(a, self._lift(a), final_order(len(self.slots), a, ("swap", b)), ("swap", a, b))
+
+    def move_animated(self, a, to):
+        """Slot a goes to place `to` and the ones between shift one place (signal chain)."""
+        if a != to and self.anim is None and self.floating is None:
+            order = [k for k in range(len(self.slots)) if k != a]
+            order.insert(to, a)
+            self._settle(a, self._lift(a), order, ("move", a, to))
 
     def _keyboard_move(self, a, b):
-        if 0 <= b < len(self.slots) and self.anim is None:
-            self._animate_swap(a, b, self._lift(a))
+        if 0 <= b < len(self.slots) and self.anim is None and self.floating is None:
+            self.swap_animated(a, b)
 
-    def _new_x(self, a, b):
-        """x of every slot after a and b swap places (the columns' widths swap too)."""
-        widths = [s.width() for s in self.slots]
-        widths[a], widths[b] = widths[b], widths[a]
-        xs, x = [], self.slots[0].x()
-        for w in widths:
-            xs.append(x)
-            x += w + GAP
-        return xs
-
-    def _animate_swap(self, a, b, lab_a):
-        lab_b = self._lift(b)
-        lab_a.raise_()
-        xs = self._new_x(a, b)
+    def _settle(self, a, lab, order, done):
+        """The dragged pedal lands in its new place and the others glide to theirs; then the
+        editor is told (done: ("swap", a, b) | ("move", a, to) | None)."""
+        if self.slide is not None:
+            self.slide.stop()
+            self.slide = None
+        moves = self._moves(order)
         y = self.slots[a].y()
-        self._animate([(lab_a, QPoint(xs[b], y)), (lab_b, QPoint(xs[a], y))], 300,
-                      lambda: self._finish([a, b], [lab_a, lab_b], swap=(a, b)))
+        if done and done[0] == "swap":
+            self.slots[done[2]].raise_()            # the other pedal passes over the ones between
+        lab.raise_()
+        moves.append((lab, QPoint(self._xs(order)[a], y)))
+        ease = QEasingCurve.InOutCubic if done else QEasingCurve.OutBack
+        self.anim = self._group(moves, 300 if done else 200, ease)
+        self.anim.finished.connect(lambda: self._finish(lab, done))
+        self.anim.start()
 
-    def _animate(self, moves, ms, done):
+    def _group(self, moves, ms, ease):
         group = QParallelAnimationGroup(self)
-        for lab, end in moves:
-            an = QPropertyAnimation(lab, b"pos", group)
+        for w, end in moves:
+            an = QPropertyAnimation(w, b"pos", group)
             an.setDuration(ms)
             an.setEndValue(end)
-            an.setEasingCurve(QEasingCurve.OutBack if len(moves) == 1 else QEasingCurve.InOutCubic)
+            an.setEasingCurve(ease)
+            an.valueChanged.connect(lambda _v: self.update())    # the cables follow the pedals
             group.addAnimation(an)
-        group.finished.connect(done)
-        self.anim = group
-        group.start()
+        return group
 
-    def _finish(self, slots, labels, swap=None):
+    def _finish(self, lab, done):
         self.anim = None
-        if swap:
-            self.swapped.emit(*swap)                # the editor updates the slots (and relayouts) first
-        for k in slots:
-            self.slots[k].lifted = False
-            self.slots[k].update()
-        for lab in labels:
-            lab.hide()
-            lab.deleteLater()
+        self.order = self.drop = None
+        self._mark(None)
+        if done and done[0] == "swap":
+            self.swapped.emit(done[1], done[2])     # the editor updates the slots (and relayouts) first
+        elif done:
+            self.moved.emit(done[1], done[2])
+        for s in self.slots:
+            if s.lifted:
+                s.lifted = False
+                s.update()
+        lab.hide()
+        lab.deleteLater()
+        lay = self.layout()                         # every slot back where the layout puts it
+        lay.invalidate()
+        lay.activate()
         self.update()
 
     def paintEvent(self, e):
@@ -421,7 +494,7 @@ class Board(QWidget):
         # cables over the top: from each output jack to the next input jack
         cord = QPen(QColor("#0f0f10"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         jack_pts = []
-        for s in self.slots:
+        for s in sorted(self.slots, key=lambda s: s.x()):     # in the order shown (they slide while dragging)
             if s.effect is None:
                 continue
             a, b = s.jacks()

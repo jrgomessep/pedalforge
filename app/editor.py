@@ -6,7 +6,8 @@ import time
 import unicodedata
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QRegularExpression, QPoint, QPointF, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPropertyAnimation, QRegularExpression, QPoint, QPointF,
+                            QRectF, QSize, Qt, QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyledItemDelegate, QStyleOptionViewItem,
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropS
 from .i18n import num, t
 from . import effects, patch, settings, theme
 from .ai_panel import AiPanel
-from .board import Board
+from .board import Board, final_order, plan_drop
 from .widgets import Toggle
 from .patch import MAX_SLOTS, NAME_LEN
 
@@ -421,7 +422,7 @@ class DropDelegate(QStyledItemDelegate):
 
 
 class ChainItem(QPushButton):
-    """A slot in the signal chain under the board: click selects it, drag swaps it with another."""
+    """A slot in the signal chain under the board: click selects it, drag moves it (ChainStrip)."""
 
     def __init__(self, k, strip):
         super().__init__()
@@ -459,8 +460,10 @@ class ChainItem(QPushButton):
 
 
 class ChainStrip(QFrame):
-    """ENTRADA -> slots -> SAÍDA. swap_requested(a, b) when an item is dropped on another."""
+    """ENTRADA -> slots -> SAÍDA. While an item is dragged the others slide to show the new order:
+    dropped on the middle of another, swap_requested(a, b); between two, move_requested(a, to)."""
     swap_requested = Signal(int, int)
+    move_requested = Signal(int, int)               # slot, the place it gets
 
     def __init__(self, n, on_select):
         super().__init__()
@@ -468,6 +471,8 @@ class ChainStrip(QFrame):
         self.drag_enabled = False
         self.floating = None
         self.target = None
+        self.fixed = ()                             # items that never move (the G5's slot 9)
+        self.order = self.plan = self.slide = None
         row = QHBoxLayout(self)
         row.setContentsMargins(14, 8, 14, 8)
         row.setSpacing(0)
@@ -520,37 +525,72 @@ class ChainStrip(QFrame):
         item.setProperty("lifted", True)
         self._polish(item)
         self.floating = (item, lab, press.x())
+        self.centres = [b.x() + b.width() / 2 for b in self.items]     # the places, between the wires
+        self.order = list(range(len(self.items)))
+        self.plan = None
+
+    def _xs(self, order):
+        """x of each item when shown in this order: each one centred on its new place."""
+        return {k: int(self.centres[p] - self.items[k].width() / 2) for p, k in enumerate(order)}
 
     def move_to(self, pos):
         item, lab, dx = self.floating
         x = max(0, min(self.width() - lab.width(), pos.x() - dx))
         lab.move(x, item.y() - 3)
-        cx = x + lab.width() / 2
-        t = min(self.items, key=lambda b: abs(b.x() + b.width() / 2 - cx))
-        t = None if t is item or abs(t.x() + t.width() / 2 - cx) > t.width() / 2 + 14 else t
-        if t is not self.target:
-            if self.target is not None:
-                self.target.setProperty("drop", False)
-                self._polish(self.target)
-            self.target = t
-            if t is not None:
-                t.setProperty("drop", True)
-                self._polish(t)
+        xs = self._xs(self.order)
+        spans = {k: (xs[k], xs[k] + self.items[k].width()) for k in self.order}
+        plan = plan_drop(pos.x(), self.order, item.k, spans, self.fixed, pad=7)
+        if plan is None or plan == self.plan:
+            return
+        self.plan = plan
+        self._mark(self.items[plan[1]] if plan[0] == "swap" else None)
+        if plan[0] == "order" and plan[1] != self.order:
+            self.order = plan[1]
+            if self.slide is not None:
+                self.slide.stop()
+            self.slide = QParallelAnimationGroup(self)
+            for k, x in self._xs(self.order).items():
+                an = QPropertyAnimation(self.items[k], b"pos", self.slide)
+                an.setDuration(160)
+                an.setEndValue(QPoint(x, self.items[k].y()))
+                an.setEasingCurve(QEasingCurve.OutCubic)
+                self.slide.addAnimation(an)
+            self.slide.start()
+
+    def _mark(self, t):
+        if t is self.target:
+            return
+        if self.target is not None:
+            self.target.setProperty("drop", False)
+            self._polish(self.target)
+        self.target = t
+        if t is not None:
+            t.setProperty("drop", True)
+            self._polish(t)
 
     def drop(self):
         if not self.floating:
             return
         item, lab, _ = self.floating
         self.floating = None
+        if self.slide is not None:
+            self.slide.stop()
+            self.slide = None
         lab.hide()
         lab.deleteLater()
         item.setProperty("lifted", False)
         self._polish(item)
-        t, self.target = self.target, None
-        if t is not None:
-            t.setProperty("drop", False)
-            self._polish(t)
-            self.swap_requested.emit(item.k, t.k)
+        self._mark(None)
+        plan, self.plan = self.plan, None
+        order = final_order(len(self.items), item.k, plan)
+        self.order = None
+        lay = self.layout()                         # the items back where the layout puts them: the
+        lay.invalidate()                            # board shows the change and the strip follows it
+        lay.activate()
+        if plan and plan[0] == "swap":
+            self.swap_requested.emit(item.k, plan[1])
+        elif order != list(range(len(self.items))):
+            self.move_requested.emit(item.k, order.index(item.k))
 
     @staticmethod
     def _polish(w):
@@ -670,6 +710,7 @@ class EditorPage(QWidget):
         self._set_enabled(False)
         self.board.set_count(self.spec.slots)
         self.chain.set_count(self.spec.slots)
+        self._fix_slots()
         self._fill_patches()
 
     # ------------------------------------------------------------ layout
@@ -824,12 +865,13 @@ class EditorPage(QWidget):
         title = label(t("PEDALEIRA", "PEDALBOARD"), "boardTitle")
         head.addWidget(title)
         head.addStretch(1)
-        head.addWidget(label(t("Clique num pedal para editar · arraste para trocar de lugar · roda do mouse gira os "
-                             "knobs · footswitch liga/desliga", "Click a pedal to edit · drag to move it · mouse wheel turns the knobs · footswitch turns it on/off"),
+        head.addWidget(label(t("Clique num pedal para editar · arraste: entre dois, ele vai para lá; sobre outro, trocam de lugar · "
+                             "roda do mouse gira os knobs · footswitch liga/desliga", "Click a pedal to edit · drag it: between two, it goes there; onto another, they swap places · mouse wheel turns the knobs · footswitch turns it on/off"),
                              "boardHint"))
         v.addLayout(head)
         self.board = Board(MAX_SLOTS)
         self.board.swapped.connect(self._swap)
+        self.board.moved.connect(self._move_slot)
         for s in self.board.slots:
             s.selected.connect(self._select)
             s.toggled.connect(self._toggle)
@@ -848,12 +890,13 @@ class EditorPage(QWidget):
         return wrap
 
     def _chain(self):
-        """Signal chain under the board: a click selects the slot, dragging swaps like the board."""
+        """Signal chain under the board: a click selects the slot, dragging moves it like on the board."""
         outer = QWidget()
         ov = QVBoxLayout(outer)
         ov.setContentsMargins(16, 0, 16, 14)
         self.chain = ChainStrip(MAX_SLOTS, self._select)
         self.chain.swap_requested.connect(self.board.swap_animated)
+        self.chain.move_requested.connect(self.board.move_animated)
         ov.addWidget(self.chain)
         return outer
 
@@ -869,7 +912,7 @@ class EditorPage(QWidget):
             f.setStrikeOut(not s.on and not e.empty)
             b.setFont(f)
             b.setToolTip(f"Slot {k + 1}: {e.name}" + ("" if s.on else " (desligado)")
-                         + t(" · clique seleciona, arraste para trocar de lugar", " · click selects, drag to move it"))
+                         + t(" · clique seleciona · arraste: entre dois, vai para lá; sobre outro, trocam de lugar", " · click selects · drag it: between two, it goes there; onto another, they swap places"))
             b.style().unpolish(b)
             b.style().polish(b)
 
@@ -1733,23 +1776,55 @@ class EditorPage(QWidget):
         self.active = None
         self._refresh_all()
 
+    def _fix_slots(self):
+        """The G5's slot 9 (pedal Z) stays put when the others are dragged."""
+        fixed = tuple(k for k in range(self.spec.slots) if self._pedal_slot(k))
+        self.board.fixed = self.chain.fixed = fixed
+
     def _swap(self, a, b):
         """Pedal a and pedal b change places. The pedal has no move command: each slot gets the
-        other's effect, knobs and on/off. The slot that gets cheaper goes first, so the DSP
-        never goes past the patch's total in between (no "DSP Full!")."""
+        other's effect, knobs and on/off (_send_slots)."""
         if self.patch is None or a == b:
             return
         if self._pedal_slot(a) != self._pedal_slot(b):         # G5: slot 9 has its own kind of effects
             self.win.statusBar().showMessage(self._fit_why(b if self._pedal_slot(b) else a), 6000)
             self._refresh_all()
             return
-        sa, sb = self.patch.slots[a], self.patch.slots[b]
-        self.patch.slots[a], self.patch.slots[b] = sb, sa
+        old = list(self.patch.slots)
+        self.patch.slots[a], self.patch.slots[b] = old[b], old[a]
+        if self.sel in (a, b):
+            self.sel = b if self.sel == a else a
+        self._send_slots(old, [a, b])
+
+    def _move_slot(self, a, to):
+        """Pedal a goes to place `to` and the ones between shift one place toward where it was."""
+        if self.patch is None or a == to:
+            return
+        lo, hi = min(a, to), max(a, to)
+        pz = next((k for k in range(lo, hi + 1) if self._pedal_slot(k)), None)
+        if pz is not None:                                      # G5: slot 9 never moves
+            self.win.statusBar().showMessage(self._fit_why(pz), 6000)
+            self._refresh_all()
+            return
+        old = list(self.patch.slots)
+        self.patch.slots.insert(to, self.patch.slots.pop(a))
+        if self.sel == a:
+            self.sel = to
+        elif lo <= self.sel <= hi:
+            self.sel += -1 if a < to else 1
+        self._send_slots(old, range(lo, hi + 1))
+
+    def _send_slots(self, old, ks):
+        """Sends slots ks, whose effects changed from old[k]: effect, knobs and on/off of each one.
+        The slots that get cheaper go first, so the DSP never goes past the patch's total in
+        between (no "DSP Full!")."""
         cost = lambda s: 0 if effects.is_empty(s.effect) else self.catalogue[s.effect].budget  # noqa: E731
-        order = [(a, sb, cost(sb) - cost(sa)), (b, sa, cost(sa) - cost(sb))]
-        order.sort(key=lambda x: x[2])
+        order = sorted(ks, key=lambda k: cost(self.patch.slots[k]) - cost(old[k]))
         seq = []
-        for k, s, _ in order:
+        for k in order:
+            s = self.patch.slots[k]
+            if s is old[k]:
+                continue
             e = self.catalogue[s.effect]
             seq.append((k, 1, s.effect))
             seq += [(k, 2 + i, s.knobs[i]) for i in range(len(e.params))]
@@ -1759,8 +1834,6 @@ class EditorPage(QWidget):
             self.live.reload()                                  # read back what the pedal really has
         else:
             self.held = True
-        if self.sel in (a, b):
-            self.sel = b if self.sel == a else a
         self.active = None
         self._refresh_all()
 
@@ -1848,6 +1921,7 @@ class EditorPage(QWidget):
         if len(self.board.slots) != n:                      # G3 6 slots, G5 9
             self.board.set_count(n)
             self.chain.set_count(n)
+            self._fix_slots()
             self.sel = min(self.sel, n - 1)
         for k in range(n):
             self._refresh_slot(k)
