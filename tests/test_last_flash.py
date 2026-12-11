@@ -87,6 +87,48 @@ class LastFlash(unittest.TestCase):
         pg.refresh()
         self.assertEqual(len(pg.project.irs), 2)
 
+    def g5_nam_cabir(self):
+        """A G5 whose last flash was NAM (Z-Organ) + CabIR (Bomber)."""
+        nam = core.NamProject(capture="C:/caps/jcm.nam", host=2, with_cabir=True)
+        cfg = {"pedal": "g5", "last_flash": {"g5": {"date": "x", "original": False, "mode": "nam",
+                                                    "project": core.Project(irs=[ir("A"), ir("B")]).to_json(),
+                                                    "nam": nam.to_json()}}}
+        pg = self.page(cfg)
+        settings.set_hosts(pg.win.cfg, "g5", {2: ("nam_full", []), 9: ("cabir", ["A", "B"])})
+        return pg
+
+    def test_remove_one_part_only_prepares_the_next_image(self):
+        pg = self.g5_nam_cabir()
+        self.assertEqual(pg._pedal_parts(), ["nam", "cabir"])
+        pg._remove_part("cabir")                                  # the NAM stays, where it was
+        self.assertEqual((pg.mode, pg.nam.host, pg.nam.with_cabir), ("nam", 2, False))
+        self.assertFalse(pg.flash_original or pg.flashing)
+        self.assertEqual(pg.phase, "idle")
+        self.assertIn("NAM", pg._next_text())
+        self.assertNotIn("CabIR", pg._next_text())
+        pg = self.g5_nam_cabir()
+        pg._remove_part("nam")                                    # the CabIR stays
+        self.assertEqual(pg.mode, "cabir")
+        self.assertEqual([i.file_name() for i in pg.project.irs], ["A.wav", "B.wav"])
+
+    def test_original_is_prepared_not_flashed(self):
+        cfg = {"pedal": "g3", "last_flash": {"g3": {"date": "x", "original": False, "mode": "cabir",
+                                                    "project": core.Project(irs=[ir("A")]).to_json()}}}
+        pg = self.page(cfg)
+        settings.set_hosts(pg.win.cfg, "g3", {9: ("cabir", ["A"])})
+        pg.fw = NS()
+        pg._update_all = lambda: None
+        pg._flash = lambda: self.fail("nothing is flashed when removing")
+        pg._remove_part("cabir")                                  # the only part: the original firmware
+        self.assertTrue(pg._original_pending())
+        self.assertEqual(pg.phase, "built")
+        self.assertIn("original", pg._next_text())
+        pg._changed()                                             # any edit drops it
+        self.assertFalse(pg._original_pending())
+        pg._flash_original()
+        pg._undo_original()
+        self.assertEqual((pg.flash_original, pg.phase), (False, "idle"))
+
 
 if __name__ == "__main__":
     unittest.main()
