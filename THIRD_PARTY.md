@@ -53,3 +53,19 @@ SOFTWARE.
 
 - **TI C6000 Code Generation Tools 8.5.0.LTS** (`cl6x`, `dis6x`): compilador e disassembler da Texas Instruments. Cada pessoa baixa e instala por conta própria.
 - **Updater oficial da Zoom**: firmware e ferramenta de gravação são da Zoom Corporation. Não são distribuídos aqui; os scripts trabalham a partir do arquivo que cada pessoa baixa.
+
+## zoom-g6-control (Zoom G6)
+
+- Repositório: https://github.com/emapasq/zoom-g6-control
+- Licença: MIT, Copyright (c) 2026 emapasq (texto em `LICENSE` lá).
+
+| Arquivo | O que veio de lá |
+|---|---|
+| `g6/effects.json` | Tabela de efeitos da G6 2.00 (nome, carga, blocos e parâmetros), convertida de `patch_format.md`. Os IDs vêm do [zoom-zt2](https://github.com/mungewell/zoom-zt2) (MIT, Copyright (c) 2019 mungewell). |
+| `g6/ptcf.py`, `g6/g6_read.py` | Escritos para o PedalForge a partir da documentação do formato de patch e dos comandos de leitura (`patch_format.md`, `COMMANDS.md`). |
+
+## stomphacks (efeitos .ZD2)
+
+- Repositório: https://github.com/thammer/stomphacks
+- Licença: MIT (texto em `LICENSE` lá).
+- `g6/zd2.py`, `g6/build_effect.py` e `g6/effects/`: escritos para o PedalForge com base na documentação do formato e da interface de áudio (`docs/zd2-format.md`, `docs/zd2-abi.md`) e nas opções do linker; conferidos nos efeitos originais da G6. Nenhum código ou desenho da Zoom foi copiado.
