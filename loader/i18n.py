@@ -185,7 +185,10 @@ EN = {
     "secao nova: {n} de {size} B ({free} B livres)": "new section: {n} of {size} B ({free} B free)",
     "sem espaço para o processamento liberado ({n} B): use um IR a menos": "no room for the unlocked processing ({n} B): use one IR less",
     "processamento liberado: {mhz} MHz, limite de DSP {limit:g}": "unlocked processing: {mhz} MHz, DSP limit {limit:g}",
-    "sem espaço para o afinador melhorado ({n} B): use um IR a menos ou IRs mais curtos": "no room for the improved tuner ({n} B): use one IR less or shorter IRs",
+    "sem espaço para o afinador melhorado ({n} B): use um IR a menos ou IRs mais curtos, ou ligue 'Tirar a bateria do ritmo da G3' em Configurações":
+        "no room for the improved tuner ({n} B): use one IR less or shorter IRs, or turn on 'Remove the drums from the G3's rhythm' in Settings",
+    "o afinador melhorado ({n} B) não cabe junto com o NAM: em Configurações, desligue o afinador ou ligue 'Tirar a bateria do ritmo da G3'":
+        "the improved tuner ({n} B) does not fit together with the NAM: in Settings, turn the tuner off or turn on 'Remove the drums from the G3's rhythm'",
     "afinador melhorado: verde estável (1,7 / 3,5 cents) e relógio no visor":
         "improved tuner: steady green (1.7 / 3.5 cents) and a gauge on the display",
     "ritmo sem bateria: o metrônomo toca um clique ({n} B de flash liberados)":

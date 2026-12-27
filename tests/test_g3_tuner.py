@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 for p in ("g3/nam", "g3/cabir", "g3", "loader"):
     sys.path.insert(0, str(ROOT / p))
 
+import core  # noqa: E402
+import i18n  # noqa: E402  (loader/i18n.py: before test_defaults puts app/ first)
 import g3_tuner as tu  # noqa: E402
 import g3_clock372 as ck  # noqa: E402
 from g3_map_effects import Mem  # noqa: E402
@@ -48,6 +50,19 @@ class TunerUnitTest(unittest.TestCase):
             tu.changes(Fake(bytes(32)))
         with self.assertRaises(ValueError):
             tu.plan(Fake(tu.JUMP_BEFORE), tu.SECTION_COST - 1)
+
+    def test_no_room_message(self):
+        """A NAM image never has room for the tuner next to the drums, so its message must not ask for fewer IRs."""
+        class Fw:
+            mem = None
+        self.addCleanup(i18n.define, i18n.LANG)
+        for lang, fewer, drums in (("pt", "IR a menos", "Tirar a bateria"), ("en", "one IR less", "Remove the drums")):
+            i18n.define(lang)
+            for nam_alts in (None, []):
+                with self.assertRaises(ValueError) as e:
+                    core._g3_extra_args(Fw, tu.SECTION_COST - 1, None, print, tuner=True, nam_alts=nam_alts)
+                self.assertIn(drums, str(e.exception))
+                self.assertEqual(fewer in str(e.exception), nam_alts is None)
 
     def test_defaults(self):
         sys.path.insert(0, str(ROOT / "app"))
