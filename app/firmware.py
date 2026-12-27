@@ -11,6 +11,7 @@ import sys
 import time
 import webbrowser
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, QRectF, QRegularExpression, QSize, Qt
@@ -676,7 +677,10 @@ class FirmwarePage(QWidget):
         self.dirty = False
         self.flashing = False
         self.cancel_flag = False
-        self.mode = "cabir"
+        self.mode = "cabir"                  # the page shown; what goes in the image is _image()
+        self.g3_pick = "cabir"               # G3: NAM and CabIR take the same place; the last of the two pages shown
+        self.edits = 0                       # counts _changed(): part of _image_key()
+        self.built_key = None                # _image_key() of the image in last_bin
         self.graph = None                    # index of the IR whose graph is open
         self.cards = []
         self.fits = {}                       # n_cab -> core.fit_cab() result
@@ -846,7 +850,7 @@ class FirmwarePage(QWidget):
         out = [x for x, has in (("nam", any(k.startswith("nam") for k in kinds)), ("cabir", "cabir" in kinds)) if has]
         rec = settings.last_flash(self.win.cfg, p.id)
         pr = self._flashed_project(p)
-        if pr is not None and pr.cabs and rec.get("mode") != "nam":
+        if pr is not None and pr.cabs and rec.get("mode") != "nam":     # "nam": an image from before the NAM's had them
             out.append("cabs")
         return out
 
@@ -856,12 +860,11 @@ class FirmwarePage(QWidget):
             return t("<b>firmware original</b> (tira tudo).", "<b>original firmware</b> (takes everything off).")
         if not self.dirty or self.flashing:
             return ""
-        if self.mode == "nam":
-            g5 = self.pedal.id == "g5"
-            return "<b>NAM</b>" + (" + <b>CabIR</b>" if g5 and self.nam.with_cabir else "") + "."
-        bits = ([f"<b>CabIR</b> ({len(self.project.irs)} IRs)"] if self.project.irs else []) + \
+        img = self._image()
+        bits = (["<b>NAM</b>"] if img.nam else []) + \
+               ([f"<b>CabIR</b> ({len(self.project.irs)} IRs)"] if img.cabir else []) + \
                ([t(f"<b>{len(self.project.cabs)} CAB(s) trocado(s)</b>", f"<b>{len(self.project.cabs)} swapped CAB(s)</b>")]
-                if self.project.cabs else [])
+                if img.cabs else [])
         return " + ".join(bits) + "." if bits else ""
 
     def _fill_remove_menu(self, menu, on):
@@ -892,15 +895,15 @@ class FirmwarePage(QWidget):
             return
         rec = settings.last_flash(self.win.cfg, p.id)
         self.flash_original = False
-        if "nam" in rest:                                   # CabIR taken off a G5 NAM + CabIR image
+        if "nam" in rest:                                   # CabIR or the CAB swaps taken off an image with the NAM
             try:
                 nam = core.NamProject.from_json(rec["nam"])
             except (KeyError, TypeError, ValueError):
                 nam = self.nam
-            nam.with_cabir = False
+            nam.with_cabir = "cabir" in rest
             self.nam = nam
-            self.win.cfg["nam"] = {k: v for k, v in nam.to_json().items() if k != "format"}
-            settings.save(self.win.cfg)
+            if key == "cabs":
+                self.project.cabs = {}
             mode = "nam"
         else:
             pr = self._flashed_project(p) or core.Project(irs=list(self.project.irs), cabs=dict(self.project.cabs))
@@ -910,7 +913,12 @@ class FirmwarePage(QWidget):
                 pr.cabs = {}
             self.project = pr
             self.graph = None
+            if key == "nam":                                # a capture that stays loaded would go in the image again
+                self.nam.capture = self.nam.label = ""
+                self.nam_read = (None, None, None)
             mode = "cabir" if pr.irs else "cab"
+        self.win.cfg["nam"] = {k: v for k, v in self.nam.to_json().items() if k != "format"}
+        settings.save(self.win.cfg)
         self._set_mode(mode)
         self._changed()
         self._fill_cards()
@@ -952,6 +960,13 @@ class FirmwarePage(QWidget):
         self.btn_t3k_lib_irs.clicked.connect(lambda: self.t3k_library("cabir"))
         v.addWidget(powered_by_t3k(self.btn_t3k_irs, self.btn_t3k_lib_irs))
         v.addWidget(self._on_pedal_card())
+        self.cabir_warn, wv = frame("warnBox", (16, 14, 16, 14), 6)
+        self.cabir_warn_text = label("", "warnText", wrap=True)
+        wv.addWidget(self.cabir_warn_text)
+        self.btn_cabir_warn = QPushButton()
+        self.btn_cabir_warn.clicked.connect(self._cabir_warn_action)
+        wv.addWidget(self.btn_cabir_warn, 0, Qt.AlignLeft)
+        v.addWidget(self.cabir_warn)
         space, sv = frame("card", (16, 14, 16, 14), 8)
         row = QHBoxLayout()
         row.setSpacing(10)
@@ -1143,8 +1158,7 @@ class FirmwarePage(QWidget):
             setattr(self.nam, key, value)
             self.win.cfg["nam"] = {k: v for k, v in self.nam.to_json().items() if k != "format"}
             settings.save(self.win.cfg)
-            if self.mode == "nam":
-                self._changed()
+            self._changed()
             self._fill_nam_g5()
             self._update_all()
             return
@@ -1163,11 +1177,14 @@ class FirmwarePage(QWidget):
                 return t("Com o CabIR (no lugar do Bomber), o NAM vai no lugar do Z-Organ ou do MonoSynth.",
                          "With CabIR (in place of the Bomber), the NAM goes in place of the Z-Organ or the MonoSynth.")
             if not self.project.irs:
-                return t("O CabIR junto com o NAM usa os IRs da página CabIR: adicione de 1 a {n} lá.",
-                         "CabIR beside the NAM uses the CabIR page's IRs: add 1 to {n} there.").format(n=core.CABIR_WITH_NAM)
+                return t("O CabIR junto com o NAM usa os IRs da página CabIR: adicione de 1 a {n} lá, ou desmarque "
+                         "\"Incluir o CabIR\" na página NAM.", "CabIR beside the NAM uses the CabIR page's IRs: add 1 to "
+                         "{n} there, or untick \"Include CabIR\" on the NAM page.").format(n=core.CABIR_WITH_NAM)
             if len(self.project.irs) > core.CABIR_WITH_NAM:
-                return t("Junto com o NAM cabem {n} IRs no CabIR (a página CabIR tem {k}).",
-                         "Beside the NAM, CabIR takes {n} IRs (the CabIR page has {k}).").format(
+                return t("Junto com o NAM cabem {n} IRs no CabIR (a página CabIR tem {k}): tire alguns, ou, na página NAM, "
+                         "tire a captura ou desmarque \"Incluir o CabIR\".",
+                         "Beside the NAM, CabIR takes {n} IRs (the CabIR page has {k}): remove some or, on the NAM page, "
+                         "remove the capture or untick \"Include CabIR\".").format(
                              n=core.CABIR_WITH_NAM, k=len(self.project.irs))
         if self.fw is not None and n.label:
             try:
@@ -1369,13 +1386,15 @@ class FirmwarePage(QWidget):
     def _nam_save(self):
         self.win.cfg["nam"] = {k: v for k, v in self.nam.to_json().items() if k != "format"}
         settings.save(self.win.cfg)
-        if self.mode == "nam":
-            self._changed()
+        self._changed()
         self._fill_nam()
         self._update_all()
 
     def _nam_set_capture(self, path):
+        first = not self.nam.capture
         self.nam.capture = str(path)
+        if first:
+            self._include_cabir()
         self.nam_suggest = True
         self.nam_read = (None, None, None)
         self._nam_save()
@@ -1451,9 +1470,8 @@ class FirmwarePage(QWidget):
         lcd.set_lines(self.nam.names[k])
         self.win.cfg["nam"] = {key: v for key, v in self.nam.to_json().items() if key != "format"}
         settings.save(self.win.cfg)
-        if self.mode == "nam":
-            self._changed()
-            self._update_all()
+        self._changed()
+        self._update_all()
 
     def _nam_option(self, key):
         if self.nam.option != key:
@@ -1865,6 +1883,7 @@ class FirmwarePage(QWidget):
             self.updater_lbl.setText(t(f"✗ Nenhum updater. Indique o da {p.name} {p.firmware} em Configurações.", f"✗ No updater. Point to the {p.name} {p.firmware} one in Settings."))
             restyle(self.updater_lbl, "error")
         self._restore_flashed()
+        self._drop_stale()                   # Configurações may have changed what the image is built with
         self._fill_cabs()
         self._fill_nam()
         self._update_all()
@@ -1989,7 +2008,81 @@ class FirmwarePage(QWidget):
         if self.phase in ("done", "stopped", "error") and not self.flashing:
             self.phase = "idle"
             self.flash_original = False
+        if key != "cab":
+            self.g3_pick = key
+        self._drop_stale()
+        self._fill_nam()
         self._update_all()
+
+    # ------------------------------------------------------------ what goes in the image
+    def _image(self):
+        """What the next image has: nam, cabir and cabs (booleans). The one place that decides it: the summary,
+        the checks, the build and the "next flash" text all read it, so building from any page gives everything
+        that is set up. The page shown only matters on the G3 with a capture AND CabIR's IRs: both take the
+        Bomber's place, so the last of those two pages shown is the one that goes."""
+        nam, irs = bool(self.nam.capture) and self.pedal.id in ("g3", "g5"), bool(self.project.irs)
+        if self.pedal.id == "g5":
+            cabir = irs and (not nam or self.nam.with_cabir)
+        else:
+            if nam and irs:
+                nam = self.g3_pick == "nam"
+            cabir = irs and not nam
+        return SimpleNamespace(nam=nam, cabir=cabir, cabs=bool(self.project.cabs))
+
+    def _image_key(self):
+        """Changes whenever an image built now would differ from one built before."""
+        img = self._image()
+        g3 = tuple(bool(self.win.cfg.get(k)) for k in ("g3_boost", "g3_tuner", "g3_no_rhythm")) if self.pedal.id == "g3" else ()
+        return (self.pedal.id, img.nam, img.cabir, img.cabs, g3, self.edits)
+
+    def _drop_stale(self):
+        """A built image that is no longer what the page says goes in it is not offered for flashing."""
+        if self.phase == "built" and not self.flash_original and not self.flashing and self.built_key != self._image_key():
+            self._changed()
+
+    def _include_cabir(self):
+        """G5: a capture and CabIR's IRs are both set up now: both go in the image (unticking "Incluir o CabIR"
+        leaves CabIR out)."""
+        n = self.nam
+        if self.pedal.id != "g5" or not n.capture or not self.project.irs or n.with_cabir:
+            return
+        n.with_cabir = True
+        if n.host == 9:                      # the Bomber is CabIR's: the NAM moves out
+            n.host = 2
+        self.win.cfg["nam"] = {k: v for k, v in n.to_json().items() if k != "format"}
+        settings.save(self.win.cfg)
+
+    def _cabir_left_out(self):
+        """G5: the CabIR page has IRs, but "Incluir o CabIR" is off beside the NAM."""
+        img = self._image()
+        return self.pedal.id == "g5" and img.nam and bool(self.project.irs) and not img.cabir
+
+    def _fill_cabir_warn(self):
+        """The CabIR page says when the NAM and CabIR do not go together."""
+        name = Path(self.nam.capture).name if self.nam.capture else ""
+        out = self._cabir_left_out()
+        both = self.pedal.id == "g3" and bool(name) and bool(self.project.irs)
+        self.cabir_warn.setVisible(out or both)
+        self.btn_cabir_warn.setEnabled(not self.flashing)
+        if out:
+            self.cabir_warn_text.setText(t(
+                f"Há uma captura NAM carregada ({name}) e \"Incluir o CabIR\" está desmarcado: estes IRs não vão na imagem.",
+                f"A NAM capture is loaded ({name}) and \"Include CabIR\" is off: these IRs do not go in the image."))
+            self.btn_cabir_warn.setText(t("Incluir os dois", "Include both"))
+        elif both:
+            self.cabir_warn_text.setText(t(
+                f"A captura NAM carregada ({name}) não vai nesta imagem: na G3, o NAM e o CabIR ocupam o mesmo lugar (Bomber) e só "
+                "um deles vai. Para gravar o NAM, gere pela página NAM; os IRs dele são adicionados lá.",
+                f"The loaded NAM capture ({name}) does not go in this image: on the G3, NAM and CabIR take the same place "
+                "(Bomber) and only one of them goes. To flash the NAM, build from the NAM page; its IRs are added there."))
+            self.btn_cabir_warn.setText(t("Ir para o NAM", "Go to the NAM"))
+
+    def _cabir_warn_action(self):
+        if self._cabir_left_out():
+            self._include_cabir()
+            self._nam_save()
+        else:
+            self._set_mode("nam")
 
     # ------------------------------------------------------------ IR cards
     def _fill_cards(self):
@@ -2085,16 +2178,21 @@ class FirmwarePage(QWidget):
                                     f"CabIR. Só os primeiros {max(room, 0)} foram adicionados.", f"The {self.pedal.name} takes {self.model().nir_max} IRs in CabIR. Only the first {max(room, 0)} were added."))
             files = files[:max(room, 0)]
         c = self.win.cfg
+        first = not self.project.irs
         for path in files:
             self.project.irs.append(core.IR(path=path, lines=core.fit_lines(core.suggested_name(path)),
                                             taps=int(c["ir_taps"]), normalize=bool(c["ir_normalize"]),
                                             trim_start=bool(c["ir_trim"])))
+        if first:
+            self._include_cabir()
         self._changed()
         self._fill_cards()
+        self._fill_nam()
         self._update_all()
 
     def _changed(self):
         self.dirty = True
+        self.edits += 1
         self.last_bin = None
         if self.phase in ("built", "done", "stopped", "error") and not self.flashing:
             self.phase = "idle"
@@ -2182,21 +2280,23 @@ class FirmwarePage(QWidget):
                                   core.cabir_limit(self.pedal.id, bool(self.win.cfg.get("g3_no_rhythm"))))
 
     def _summary_text(self):
-        if self.mode == "nam":
+        img = self._image()
+        parts = []
+        if img.nam:
             n = len(self.nam.irs)
             option = self.nam.option if self.nam.option in core.nam_options(self.pedal.id) else "full"
             opt = t("Completa", "Full") if option == "full" else t("Econômica", "Economy")
-            return t("Vai na imagem: NAM {opt} (custo {cost:.0f})", "Goes in the image: NAM {opt} (cost {cost:.0f})").format(
+            parts.append(t("NAM {opt} (custo {cost:.0f})", "NAM {opt} (cost {cost:.0f})").format(
                 opt=opt, cost=core.nam_cost(option)) + (t(" com {n} IR(s)", " with {n} IR(s)").format(n=n) if n else "") + (
                 t(", no lugar do {name}", ", in place of the {name}").format(name=dict(HOST_NAMES)[self.nam.host])
-                + (t(" + CabIR com {k} IR(s) no lugar do {name}", " + CabIR with {k} IR(s) in place of the {name}").format(
-                    k=len(self.project.irs), name=dict(HOST_NAMES)[self.nam.cabir_host]) if self.nam.with_cabir else "")
-                if self.pedal.id == "g5" else "")
-        parts = []
-        if self.project.irs:
-            parts.append(t(f"CabIR com {len(self.project.irs)} IR(s)", f"CabIR with {len(self.project.irs)} IR(s)"))
-        if self.project.cabs:
-            parts.append("CAB " + ", ".join(str(n) for n in sorted(self.project.cabs)) + " trocado(s)")
+                if self.pedal.id == "g5" else ""))
+        if img.cabir:
+            parts.append(t(f"CabIR com {len(self.project.irs)} IR(s)", f"CabIR with {len(self.project.irs)} IR(s)") + (
+                t(" no lugar do {name}", " in place of the {name}").format(name=dict(HOST_NAMES)[self.nam.cabir_host])
+                if img.nam else ""))
+        if img.cabs:
+            nums = ", ".join(str(n) for n in sorted(self.project.cabs))
+            parts.append(t(f"CAB {nums} trocado(s)", f"CAB {nums} swapped"))
         return t("Vai na imagem: ", "Goes in the image: ") + (" + ".join(parts) if parts else t("nada ainda (adicione IRs ou troque um CAB)", "nothing yet (add IRs or swap a CAB)"))
 
     def _label_error(self):
@@ -2214,14 +2314,14 @@ class FirmwarePage(QWidget):
         """Why the image cannot be built now, or None."""
         if self.fw is None:
             return t("Indique o updater oficial em Configurações.", "Point to the official updater in Settings.")
-        if self.mode == "nam":
-            if self.pedal.id not in ("g3", "g5"):
-                return t("O NAM ainda não existe nesta pedaleira.", "NAM does not exist on this pedal yet.")
+        img = self._image()
+        if not (img.nam or img.cabir or img.cabs):
+            return (t("Escolha uma captura .nam.", "Choose a .nam capture.") if self.mode == "nam" else
+                    t("Adicione IRs ao CabIR ou troque um CAB.", "Add IRs to CabIR or swap a CAB."))
+        if img.nam:
             if len(self.nam.irs) > core.nam_max_irs(self.pedal.id):
                 return t("Cabem {n} IRs no NAM desta pedaleira: tire alguns.",
                          "This pedal's NAM takes {n} IRs: remove some.").format(n=core.nam_max_irs(self.pedal.id))
-            if not self.nam.capture:
-                return t("Escolha uma captura .nam.", "Choose a .nam capture.")
             if not Path(self.nam.capture).exists():
                 return t("A captura não foi encontrada.", "The capture was not found.")
             _, err = self._nam_check()
@@ -2230,13 +2330,19 @@ class FirmwarePage(QWidget):
             if self.pedal.id == "g5" and (err := self._nam_g5_problem()):
                 return err
             missing = [Path(p).name for p in self.nam.irs if not Path(p).exists()]
-            return t("IRs não encontrados: ", "IRs not found: ") + ", ".join(missing) if missing else None
-        if not self.project.irs and not self.project.cabs:
-            return t("Adicione IRs ao CabIR ou troque um CAB.", "Add IRs to CabIR or swap a CAB.")
-        if self._space()["free"] < 0:
-            return t("Os IRs não cabem: tire um IR ou use menos pontos.", "The IRs do not fit: remove an IR or use fewer taps.")
-        return next((f"{ir.file_name()}: {e}" for ir in self.project.irs if (e := core.validate_lines(ir.lines))),
-                    None) or self._label_error()
+            if missing:
+                return t("IRs não encontrados: ", "IRs not found: ") + ", ".join(missing)
+            if self._cabir_left_out() and self.mode != "nam":        # on the NAM page the tick box is in sight
+                return t("Os IRs do CabIR não vão na imagem: \"Incluir o CabIR\" está desmarcado na página NAM. Marque lá "
+                         "ou tire a captura.", "CabIR's IRs do not go in the image: \"Include CabIR\" is off on the NAM "
+                         "page. Tick it there or remove the capture.")
+        if img.cabir:
+            if self._space()["free"] < 0:
+                return t("Os IRs não cabem: tire um IR ou use menos pontos.", "The IRs do not fit: remove an IR or use fewer taps.")
+            err = next((f"{ir.file_name()}: {e}" for ir in self.project.irs if (e := core.validate_lines(ir.lines))), None)
+            if err:
+                return err
+        return self._label_error()
 
     def _update_all(self):
         self._fill_on_pedal()
@@ -2263,6 +2369,7 @@ class FirmwarePage(QWidget):
         for b in (self.btn_open, self.btn_save):
             b.setEnabled(not self.flashing)
         self.summary.setText(self._summary_text())
+        self._fill_cabir_warn()
         self._refresh_flash()
 
     def _refresh_flash(self):
@@ -2550,6 +2657,8 @@ class FirmwarePage(QWidget):
         self.graph = None
         self.win.cfg["project"] = path
         settings.save(self.win.cfg)
+        self._include_cabir()
+        self._fill_nam()
         self._changed()
         self._fill_cards()
         self._fill_cabs()
@@ -2615,8 +2724,9 @@ class FirmwarePage(QWidget):
             self.log_write(t("ritmo sem bateria ligado (Configurações): o metrônomo toca um clique",
                              "rhythm without drums on (Settings): the metronome plays a click"))
         task = Task(None, self)
-        mode, nam_json = self.mode, None
-        if self.mode == "nam":
+        img, key, nam_json = self._image(), self._image_key(), None
+        mode = ("nam_cabs" if img.cabs else "nam") if img.nam else "cabir"      # settings.last_flash
+        if img.nam:
             nam = core.NamProject.from_json(self.nam.to_json())
             if nam.option not in core.nam_options(self.pedal.id):
                 nam.option = "full"
@@ -2629,18 +2739,17 @@ class FirmwarePage(QWidget):
                    "meta": {k: str(meta[k]) for k in ("name", "gear_make", "gear_model", "gear_type", "tone_type")
                             if meta.get(k)},
                    "ir_files": {str(nam.host if g5 else 9): [Path(x).name for x in nam.irs]}}
-            cabir_irs = list(project.irs) if g5 and nam.with_cabir else None
+            nam.with_cabir = img.cabir
+            cabir_irs = list(project.irs) if img.cabir else None
             if cabir_irs:
                 hosts[nam.cabir_host] = ("cabir", [" ".join(x for x in ir.lines if x) for ir in cabir_irs])
                 rig["ir_files"][str(nam.cabir_host)] = [ir.file_name() for ir in cabir_irs]
                 if 9 not in hosts:
                     hosts[9] = ("vazio", None)
-            elif not g5 or nam.host != 9:
-                nam.with_cabir = False
             nam_json = nam.to_json()
             task.fn = lambda: core.generate_nam(fw, nam, out, pool=fitpool.get(), cache_dir=fitpool.CACHE_DIR,
                                                 log=task.message.emit, cabir_irs=cabir_irs, boost=boost,
-                                                tuner=tuner, rhythm=rhythm)[0]
+                                                tuner=tuner, rhythm=rhythm, cabs=project.cabs, fits=fits)[0]
         else:
             kind = "cabir" if project.irs else None
             irs = [" ".join(x for x in ir.lines if x) for ir in project.irs]
@@ -2652,6 +2761,13 @@ class FirmwarePage(QWidget):
 
         def ok(path):
             self._building = False
+            if key != self._image_key():                     # edited, or another page, while it was being built
+                self.log_write(t("o conteúdo da imagem mudou enquanto ela era gerada: gere de novo",
+                                 "what goes in the image changed while it was being built: build it again"))
+                self.phase = "idle"
+                self._update_all()
+                return
+            self.built_key = key
             self.built_kind = kind
             self.built_irs = irs
             self.built_hosts = hosts

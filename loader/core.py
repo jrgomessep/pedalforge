@@ -527,6 +527,29 @@ def _process_irs(project, model, art, log, limit=None):
     return proc, room
 
 
+def _cab_args(fw, cabs, fits, tmp, log):
+    """Builder arguments for the CAB swaps ({n_cab: CabSwap}), the same on every image: CabIR's, the NAM's or
+    one with nothing else. fits: {n_cab: fit_cab result} already computed."""
+    args = []
+    fits = dict(fits or {})
+    for n, swap in sorted((cabs or {}).items()):
+        adj = fits.get(n)
+        if not fit_still_valid(adj, swap):
+            log(t("CAB {n}: ajustando {filename} ...", n=n, filename=Path(swap.path).name))
+            adj = fit_cab(fw, swap, n)
+        (tmp / f"cab{n}.json").write_text(json.dumps(adj), encoding="utf-8")
+        args += ["--cab", f"{n}={tmp / f'cab{n}.json'}"]
+        log(t("CAB {n}: {filename}, erro RMS {rms} dB", n=n, filename=Path(swap.path).name, rms=adj["rms_error_db"]))
+        if swap.label:
+            error = validate_lines(swap.label, LABEL_LIMITS)
+            missing = [x for x in swap.label if not fw.text_exists(x)]
+            if error or missing:
+                raise ValueError(t("rotulo do CAB {n}: {error}", n=n, error=error or t(
+                    "textos que nao existem no firmware: {texts}", texts=", ".join(missing))))
+            args += ["--label", f"{n}={'/'.join(swap.label)}"]
+    return args
+
+
 def generate(fw, project, output, model=None, fits=None, log=print, editshare=None, cabir_host=9, boost=False,
              tuner=False, rhythm=False):
     """Generates <output>/bin_resource_mod.bin for fw.pedal. fits: {n_cab: fit_cab result} already
@@ -570,22 +593,7 @@ def generate(fw, project, output, model=None, fits=None, log=print, editshare=No
         args += ["--cabir", str(tmp / "cabir_irs.json"), "--cabir-host", str(cabir_host), "--empty-name", empty_names()[0]]
         log(t("secao nova: {n} de {size} B ({free} B livres)", n=room["total"], size=model.sec_tam,
               free=room["free"]))
-    fits = dict(fits or {})
-    for n, swap in sorted(project.cabs.items()):
-        adj = fits.get(n)
-        if not fit_still_valid(adj, swap):
-            log(t("CAB {n}: ajustando {filename} ...", n=n, filename=Path(swap.path).name))
-            adj = fit_cab(fw, swap, n)
-        (tmp / f"cab{n}.json").write_text(json.dumps(adj), encoding="utf-8")
-        args += ["--cab", f"{n}={tmp / f'cab{n}.json'}"]
-        log(t("CAB {n}: {filename}, erro RMS {rms} dB", n=n, filename=Path(swap.path).name, rms=adj["rms_error_db"]))
-        if swap.label:
-            error = validate_lines(swap.label, LABEL_LIMITS)
-            missing = [x for x in swap.label if not fw.text_exists(x)]
-            if error or missing:
-                raise ValueError(t("rotulo do CAB {n}: {error}", n=n, error=error or t(
-                    "textos que nao existem no firmware: {texts}", texts=", ".join(missing))))
-            args += ["--label", f"{n}={'/'.join(swap.label)}"]
+    args += _cab_args(fw, project.cabs, fits, tmp, log)
     if (boost or tuner or rhythm) and pedal.id == "g3":
         from build_cabir_section import SEC_SIZE
         args = _g3_extra_args(fw, SEC_SIZE - sec_len, tmp, log, boost=boost, tuner=tuner, rhythm=rhythm,
@@ -839,11 +847,12 @@ def nam_space(n_irs):
 
 
 def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_irs=None, boost=False, tuner=False,
-                 rhythm=False):
+                 rhythm=False, cabs=None, fits=None):
     """Generates <output>/bin_resource_mod.bin with the NAM capture in place of the Bomber (G3 2.10),
     from the shipped template: no compiler. On the G5 the NAM goes in nam.host and, with
     nam.with_cabir, CabIR (cabir_irs: [IR], up to CABIR_WITH_NAM) in nam.cabir_host.
-    boost: G3 with the unlocked processing (372 MHz). Returns (path of the .bin, info)."""
+    boost: G3 with the unlocked processing (372 MHz). cabs, fits: the CAB swaps, as in generate.
+    Returns (path of the .bin, info)."""
     import build_nam as bn
     if fw.pedal.id not in ("g3", "g5"):
         raise ValueError(t("o NAM ainda não existe na {pedal}", pedal=fw.pedal.name))
@@ -889,6 +898,7 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_ir
                 log(t("CabIR IR {k}: {filename}", k=k, filename=ir.file_name()))
             Project(irs=cab).save(tmp / "cabir_irs.json")
             args += ["--cabir", str(tmp / "cabir_irs.json"), "--cabir-host", str(nam.cabir_host)]
+        args += _cab_args(fw, cabs, fits, tmp, log)
         _run_builder(fw, output, args, log)
         nam.save(output / "nam_project.json")
         return output / "bin_resource_mod.bin", dict(info, cost=cost, option=nam.option,
@@ -903,6 +913,7 @@ def generate_nam(fw, nam, output, pool=None, cache_dir=None, log=print, cabir_ir
     if boost or tuner or rhythm:
         args = _g3_extra_args(fw, bn.SEC_SIZE - len(sec), tmp, log, boost=boost, tuner=tuner, nam_alts=alts,
                               rhythm=rhythm) + args
+    args += _cab_args(fw, cabs, fits, tmp, log)
     _run_builder(fw, output, args, log)
     nam.save(output / "nam_project.json")
     return output / "bin_resource_mod.bin", dict(info, cost=cost, option=nam.option, irs=[i["name"] for i in irs],

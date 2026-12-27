@@ -192,7 +192,7 @@ def ai_rig(cfg, pedal):
 
 
 def last_flash(cfg, pedal):
-    """The last image PedalForge flashed on that pedal: {"date", "original", "mode", "project" (the
+    """The last image PedalForge flashed on that pedal: {"date", "original", "mode" (cabir | nam | nam_cabs), "project" (the
     CabIR list and CAB swaps, core.Project json), "nam" (core.NamProject json or None), "image" (its kept
     copy or ""), "sha256", "boost"}; {} when not known."""
     r = (cfg.get("last_flash") or {}).get(pedal)
