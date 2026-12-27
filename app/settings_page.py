@@ -253,12 +253,12 @@ class SettingsPage(QWidget):
                             "acende com menos de 1,7 cent e só apaga acima de 3,5 cents, em vez de piscar perto da afinação "
                             "(principalmente nas cordas graves). No modo cromático, o visor do meio mostra um relógio de "
                             "-50 a +50 cents, com a nota, os cents e a frequência. Usa cerca de 3,9 KB da flash: com muitos IRs, use um "
-                            "IR a menos ou IRs mais curtos.",
+                            "IR a menos ou IRs mais curtos. Com o NAM, só cabe tirando a bateria do ritmo (abaixo).",
                             "The G3 images PedalForge builds change the tuner: the reading is smoothed and green comes on "
                             "below 1.7 cent and only goes off above 3.5 cents, instead of flickering near the pitch (mostly "
                             "on low strings). In chromatic mode the middle display shows a gauge from -50 to +50 cents, "
                             "with the note, the cents and the frequency. Uses about 3.9 KB of flash: with many IRs, use one IR less or "
-                            "shorter IRs."), "faint", wrap=True))
+                            "shorter IRs. With the NAM, it only fits without the rhythm's drums (below)."), "faint", wrap=True))
         v.addWidget(self._check(t("Tirar a bateria do ritmo da G3 (mantém o metrônomo, com clique)",
                                   "Remove the drums from the G3's rhythm (keeps the metronome, as a click)"),
                                 "g3_no_rhythm", None))

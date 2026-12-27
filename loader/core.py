@@ -625,15 +625,20 @@ def _boost_args(fw, flash_free, tmp, log, nam_alts=None):
     return args
 
 
-def _tuner_args(fw, flash_free, tmp, log):
+def _tuner_args(fw, flash_free, tmp, log, nam=False):
     """Builder arguments for the G3's steadier tuner (g3_tuner.py): the branch patch and its new
-    section. They go before the other new sections (the last one is padded to the end of the flash)."""
+    section. They go before the other new sections (the last one is padded to the end of the flash).
+    nam: a NAM image, whose section leaves no room for the tuner whatever its IRs: only the rhythm's
+    sounds can make way for it."""
     import g3_tuner as tu
     try:
         alts, secs = tu.plan(fw.mem, flash_free)
     except ValueError:
-        raise ValueError(t("sem espaço para o afinador melhorado ({n} B): use um IR a menos ou IRs mais curtos",
-                           n=tu.SECTION_COST)) from None
+        if nam:
+            raise ValueError(t("o afinador melhorado ({n} B) não cabe junto com o NAM: em Configurações, desligue o "
+                               "afinador ou ligue 'Tirar a bateria do ritmo da G3'", n=tu.SECTION_COST)) from None
+        raise ValueError(t("sem espaço para o afinador melhorado ({n} B): use um IR a menos ou IRs mais curtos, ou "
+                           "ligue 'Tirar a bateria do ritmo da G3' em Configurações", n=tu.SECTION_COST)) from None
     (tmp / "tuner.json").write_text(json.dumps(alts, indent=1), encoding="utf-8")
     args = ["--changes", str(tmp / "tuner.json")]
     for addr, data in secs:
@@ -673,7 +678,7 @@ def _g3_extra_args(fw, flash_free, tmp, log, boost=False, tuner=False, nam_alts=
             flash_free -= ck.SECTION_COST
         args += b
     if tuner:
-        args = _tuner_args(fw, flash_free, tmp, log) + args
+        args = _tuner_args(fw, flash_free, tmp, log, nam=nam_alts is not None) + args
     return args
 
 
