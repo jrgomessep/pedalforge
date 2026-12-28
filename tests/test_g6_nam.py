@@ -205,6 +205,7 @@ class ReaderTest(unittest.TestCase):
         r = subprocess.run([str(self.exe), str(self.work / "in.f32"), str(out), *map(str, (
             model, 50, 100, 100, cost, 165000, 705600, 0)), str(self.work / "m0"), *args], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.shown = r.stdout.splitlines()           # the Model knob's text, for 0 to 100
         return np.fromfile(out, "<f4")
 
     def assertPlays(self, y, capture, blocks=600):
@@ -246,6 +247,19 @@ class ReaderTest(unittest.TestCase):
             self.assertDry(self.play(file_memory(full), model=10))
         with self.subTest("0"):
             self.assertDry(self.play(file_memory(full), model=0))
+
+    def test_model_shows_the_name(self):
+        def named(name):
+            return self.one[:24] + name.ljust(16, b"\0") + self.one[40:]
+        names = {1: b"JCM800", 2: b"5150 Red", 3: b"Dual Rectifier", 4: b"Plexi 1 959", 5: b"Sixteen letters!", 41: b"\xff", 99: b"Z"}
+        captures = [(f"PNAM{n:02d}.ZD2", named(t)) for n, t in names.items()]
+        self.play(file_memory(self.files(*captures)))
+        self.assertEqual([self.shown[n] for n in names], ["JCM800", "5150 Red", "Dual Rec", "Plexi 1", "Sixteen", "41 ---", "Z"])
+        self.assertEqual([self.shown[n] for n in (0, 7, 10, 100)], ["NONE", "7 ---", "10 ---", "99 ---"])
+        for memory in (bytes(0x7000), b"\1\0\0\0" + b"\xff" * 0x7000, file_memory(self.files(*captures), ready=0),
+                       file_memory(self.files(*captures), used=1000), file_memory(self.files(("PNAM01.ZD2", self.one[:-4])))):
+            self.play(memory)
+            self.assertEqual(self.shown[:4], ["NONE", "1 ---", "2 ---", "3 ---"])
 
     def test_capture_that_arrives_later(self):
         empty, full = file_memory(self.files()), file_memory(self.files(("PNAM01.ZD2", self.one)))

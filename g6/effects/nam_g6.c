@@ -46,6 +46,7 @@ typedef unsigned int u32;
 #define Fx_PfNam_edit Fx_PfRead_edit
 #define Fx_PfNam_init Fx_PfRead_init
 #define Fx_PfNam_onoff Fx_PfRead_onoff
+#define Fx_PfNam_text Fx_PfRead_text
 #ifndef FILES
 #define FILES 0xC1200000u                         /* firmware 2.00 */
 #endif
@@ -55,6 +56,8 @@ typedef unsigned int u32;
 #define ROWS 16u                                  /* rows looked at per block */
 #define CHUNK 256u                                /* weights copied per block */
 #define RETRY 2048u                               /* blocks between two searches, ~0.75 s */
+#define CAP_NAME 24u
+#define SHOWN 8u                                  /* letters of the name on the screen */
 #define CAP_HEAD 40u
 #define CAP_SIZE (CAP_HEAD + 4u * NAM_NWEIGHTS)
 #endif
@@ -82,29 +85,80 @@ static void scale(float *restrict bus, float g)
 }
 
 #ifdef READER
+#define DIGITS(n) ((0x30u + (n) / 10u) | (0x30u + (n) % 10u) << 8)
+
+/* The file of row e, if it is the capture with these digits; else 0. */
+static const unsigned char *capture(const volatile u32 *e, u32 digits, u32 used)
+{
+    const unsigned char *p;
+    u32 at, size;
+
+    if (e[0] != 0x4D414E50u || e[1] != (0x5A2E0000u | digits) || (e[2] & 0xFFFFFFu) != 0x3244u)      /* PNAMnn.ZD2 */
+        return 0;
+    at = e[4];
+    size = e[5];
+    if ((e[6] & 1u) || size != CAP_SIZE || at > used || size > used - at)
+        return 0;
+    p = (const unsigned char *)FILES + FILE_DATA + at;
+    if (_mem4_const(p) != 0x4D414E50u || _mem4_const(p + 4) != CAP_SIZE - 8u || _mem4_const(p + 8) != 1u
+            || _mem4_const(p + 12) != NAM_NWEIGHTS)
+        return 0;
+    return p;
+}
+
+/* What the Model knob shows: the capture's name, cut to what stock effects show, "7 ---" for a number without one, and NONE
+ * for 0, which never has one. Called by the pedal, from where is not known: only reads, and from the end of the table, where files added later are. */
+void Fx_PfNam_text(u32 value, char *out)
+{
+    const volatile u32 *t = (const volatile u32 *)FILES;
+    const unsigned char *p = 0;
+    u32 n = t[1], used = t[2], i, len = 0;
+
+    if (value == 0u) {
+        out[0] = out[2] = 'N';
+        out[1] = 'O';
+        out[3] = 'E';
+        out[4] = 0;
+        return;
+    }
+    if (value <= 99u && t[0] == 1u && n <= MAX_FILES && used <= MAX_USED)
+        while (n && !p)
+            p = capture(t + 4u + 7u * --n, DIGITS(value), used);
+    if (p) {
+        for (i = 0; i < SHOWN; i++) {
+            u32 c = p[CAP_NAME + i];
+            if (c < 0x20u || c > 0x7Eu)
+                break;
+            out[i] = (char)c;
+            if (c != 0x20u)
+                len = i + 1u;                     /* no space at the end */
+        }
+    }
+    if (!len) {
+        if (value > 99u)
+            value = 99u;
+        if (value > 9u)
+            out[len++] = (char)(0x30u + value / 10u);
+        out[len++] = (char)(0x30u + value % 10u);
+        out[len++] = ' ';
+        for (i = 0; i < 3u; i++)
+            out[len++] = '-';
+    }
+    out[len] = 0;
+}
+
 /* The next rows of the table. Returns the next phase. */
 static u32 find(run_t *r)
 {
     const volatile u32 *t = (const volatile u32 *)FILES;
-    u32 n = t[1], used = t[2], i, stop, digits;
+    u32 n = t[1], used = t[2], i, stop, digits = DIGITS(r->model);
 
     if (t[0] != 1u || n > MAX_FILES || used > MAX_USED)
         return WAIT;                              /* being rebuilt, or another firmware */
-    digits = (0x30u + r->model / 10u) | (0x30u + r->model % 10u) << 8;
     stop = r->at + ROWS < n ? r->at + ROWS : n;
     for (i = r->at; i < stop; i++) {
-        const volatile u32 *e = t + 4u + 7u * i;
-        const unsigned char *p;
-        u32 at, size;
-        if (e[0] != 0x4D414E50u || e[1] != (0x5A2E0000u | digits) || (e[2] & 0xFFFFFFu) != 0x3244u)      /* PNAMnn.ZD2 */
-            continue;
-        at = e[4];
-        size = e[5];
-        if ((e[6] & 1u) || size != CAP_SIZE || at > used || size > used - at)
-            continue;
-        p = (const unsigned char *)FILES + FILE_DATA + at;
-        if (_mem4_const(p) != 0x4D414E50u || _mem4_const(p + 4) != CAP_SIZE - 8u || _mem4_const(p + 8) != 1u
-                || _mem4_const(p + 12) != NAM_NWEIGHTS)
+        const unsigned char *p = capture(t + 4u + 7u * i, digits, used);
+        if (!p)
             continue;
         r->file = p;
         r->good = _mem4_const(p + 16);            /* now: later another capture may have moved to this place */
@@ -363,7 +417,7 @@ const row_t PfNam[6] = {
     { "OnOff", 1, 0, 0, 0, Fx_PfNam_onoff, 0, 0, { 0, 0 }, 0, 0 },
     { LABEL, 0xFFFFFFFF, 0, 1, 0, Fx_PfNam_init, Fx_PfNam, 0, { 0, 0 }, 0, 0 },
 #ifdef READER
-    { "Model", 99, 1, 99, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+    { "Model", 99, 1, 99, 0, Fx_PfNam_edit, 0, Fx_PfNam_text, { 0, 0 }, KNOB, 0 },
 #endif
     { "Input", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
     { "Mix", 100, 100, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },

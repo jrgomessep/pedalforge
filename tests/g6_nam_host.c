@@ -93,6 +93,16 @@ int main(int argc, char **argv)
 #ifdef READER
     if (memcmp(files, before, sizeof files)) return 10;            /* only read */
 #endif
+#ifdef READER
+    for (i = 0; i <= 100; i++) {                   /* what the Model knob shows, for the table of the end */
+        char text[12];
+        memset(text, 0x7F, sizeof text);
+        dll.table[2].text(i, text);
+        if (text[9] != 0x7F || !memchr(text, 0, 9)) return 11;
+        printf("%s\n", text);
+    }
+    return 0;
+#endif
     printf("%u\n", (u32)NEED);
     return 0;
 }

@@ -38,7 +38,7 @@ NAM = be.Effect("pfnam", "PfNam", "PF NAM", 0x07001003, 150.0, "PedalForge: NAM 
     ("CPU?", "Meter: the volume halves while the DSP use in percent is at or above this value.")), "")
 READER = NAM._replace(symbol="PfRead", label="NAM LOADER", id=0x07001004, tag="LD",
                       text="PedalForge: plays the NAM A2 Lite captures stored on the pedal.",
-                      knobs=(("Model", "Number of the capture. A number without a capture leaves the sound dry."), *NAM.knobs[:3]))
+                      knobs=(("Model", "The capture to play. NONE, or a number without a capture, leaves the sound dry."), *NAM.knobs[:3]))
 RANGES = {"Model": (99, 1), "Input": (100, 50), "Mix": (100, 100), "Level": (150, 100), "CPU?": (100, 0)}      # max, default
 # The kernel without its weights. NAM LOADER runs captures it was not built with: all must want this same one.
 KERNEL = "2e9dc625250f6aa1b2c8051ccd7a5e0c3c5976ccf8e6897502295fe843a467ef"
@@ -164,6 +164,9 @@ def check_nam(data, listing, bits, fx=NAM):
     if (onoff[:3] != ("OnOff", 1, 0) or effect[:2] != (fx.label, 0xFFFFFFFF)
             or [k[:3] for k in knobs] != [(k, *RANGES[k]) for k, _ in fx.knobs]):
         raise zd2.Zd2Error(f"bad table: {onoff}, {effect}, {knobs}")
+    texts = [bool(e.word(first + zd2.ENTRY * k + 0x24)) for k in range(2 + len(fx.knobs))]
+    if texts != [False] * 2 + [k == "Model" for k, _ in fx.knobs]:
+        raise zd2.Zd2Error(f"only Model writes its own text: {texts}")
     flags = [e.word(first + zd2.ENTRY * k + 0x30) for k in range(2 + len(fx.knobs))]
     if [f & 6 for f in flags] != [0] * (len(flags) - 1) + [6]:
         raise zd2.Zd2Error(f"only the last row must carry the end marks: {flags}")

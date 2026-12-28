@@ -4,8 +4,8 @@ typedef struct {                                  /* 0x38 bytes */
     u32 max, def, pedal_max, r18;
     void (*handler)(u32 *inst, u32 *ctx);         /* row 0: on/off, row 1: init, then one per knob */
     void (*audio)(u32 *inst, u32 *ctx);           /* row 1 only */
-    void *text;
-    u32 r24[2], flags, r34;
+    void (*text)(u32 value, char *out);           /* writes what the knob shows, 0 = the number. Stock: up to 8 letters */
+    u32 r28[2], flags, r34;
 } row_t;
 /* flags. Every stock table has LAST_ROW on its last row and nearly all have LAST_KNOB on the last knob shown: without them
  * the G6 only showed our knob once it was turned, and it may read past the table. */
