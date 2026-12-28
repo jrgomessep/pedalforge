@@ -174,7 +174,12 @@ class WriterTest(unittest.TestCase):
             self.addCleanup(p.stop)
         # the fake answers at once: an empty queue is a lost answer
         real = g6_read.Reader.wait
-        p = mock.patch.object(g6_read.Reader, "wait", lambda s, accept, timeout=0: real(s, accept, 0.005))
+
+        def wait(s, accept, timeout=0):
+            while s.port.queue:                                      # a busy PC must not count as a lost answer
+                if (r := real(s, accept, 0.005)) is not None:
+                    return r
+        p = mock.patch.object(g6_read.Reader, "wait", wait)
         p.start()
         self.addCleanup(p.stop)
         g6_read.save_all(Pedal(), self.dir, log=lambda s: None)
