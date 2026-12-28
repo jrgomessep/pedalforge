@@ -11,7 +11,7 @@ typedef struct {                                  /* 0x38 bytes */
  * the G6 only showed our knob once it was turned, and it may read past the table. */
 #define KNOB 0x10
 #define LAST_KNOB 0x02
-#define LAST_ROW 0x04
+#define LAST_ROW 0x04                             /* with 1 on the extra row that ends the effects of two blocks */
 typedef struct { u32 w, h; const unsigned char *bits; } image_t;
 typedef struct { image_t total, category, browser; u32 rest[67]; } images_t;                  /* 0x130 bytes */
 typedef struct { unsigned char rows; const row_t *table; u32 r8; const images_t *images; } dll_t;

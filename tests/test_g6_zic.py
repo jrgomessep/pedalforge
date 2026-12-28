@@ -27,6 +27,9 @@ class ZicTest(unittest.TestCase):
             with self.assertRaises(zic.ZicError):
                 zic.nam_tile(bad)
 
+    def test_wide_tile(self):
+        self.assertEqual(zic.decode(zic.loader_tile())[:2], (102, 71))
+
     def test_damaged(self):
         good = zic.nam_tile("X")
         for bad in (b"", good[:-1], good[:-3], b"X" + good[1:]):

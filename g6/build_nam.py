@@ -4,6 +4,7 @@
     python g6/build_nam.py CAPTURE.nam [--name JCM800] [-o FILE.ZD2] [--listing FILE.txt]
     python g6/build_nam.py CAPTURE.nam --slot 7 [--name "5150 Red"] [-o FOLDER]     a file for NAM LOADER: PNAM07.ZD2
     python g6/build_nam.py CAPTURE.nam --reader [-o PFREAD.ZD2]                     NAM LOADER itself (any capture will do)
+    python g6/build_nam.py CAPTURE.nam --lite [-o PFLITE.ZD2]                       NAM LITE: one block of the chain, fewer knobs
 
 The first form makes one effect per capture, called NAM and the capture's name, up to 6 letters or digits (the pedal shows 10 in
 all). NAM LOADER plays the captures stored as separate files, picked by number with its Model knob: see nam_file.py.
@@ -13,6 +14,7 @@ The kernel generator comes from ZoomMultistompZDL (MIT, see THIRD_PARTY.md), thr
 import argparse
 import hashlib
 import importlib.util
+import math
 import os
 import re
 import subprocess
@@ -39,9 +41,16 @@ NAM = be.Effect("pfnam", "PfNam", "PF NAM", 0x07001003, 150.0, "PedalForge: NAM 
 # in the list of amps: the id's top byte is the category
 READER = NAM._replace(symbol="PfRead", label="NAM LOADER", id=0x04001004, tag="LD",
                       text="PedalForge: plays the NAM A2 Lite captures stored on the pedal.",
-                      knobs=(("Model", "The capture to play. NONE, or a number without a capture, leaves the sound dry."), *NAM.knobs[:3]))
+                      knobs=(("Model", "The capture to play. NONE, or a number without a capture, leaves the sound dry."),
+                             ("Bass", "Low end of the capture. 50 leaves it unchanged."),
+                             ("Middle", "Middle of the capture. 50 leaves it unchanged."),
+                             ("Treble", "High end of the capture. 50 leaves it unchanged."), *NAM.knobs[:3]))
+LITE = READER._replace(symbol="PfLite", label="NAM LITE", id=0x04001005, tag="LT",
+                       knobs=tuple(k for k in READER.knobs if k[0] in ("Model", "Bass", "Treble", "Level")))
+LOADERS = (READER.symbol, LITE.symbol)
+FS, TONE_DB, BASS, MIDDLE, TREBLE, WIDTH_Q = 44100, 12, 250, 700, 2000, 0.7       # Hz: the middle of each band
 GROUPS = {0x04: "AMP", 0x07: "SFX"}
-RANGES = {"Model": (99, 1), "Input": (100, 50), "Mix": (100, 100), "Level": (150, 100), "CPU?": (100, 0)}      # max, default
+RANGES = {"Model": (99, 1), "Bass": (100, 50), "Middle": (100, 50), "Treble": (100, 50), "Input": (100, 50), "Mix": (100, 100), "Level": (150, 100), "CPU?": (100, 0)}      # max, default
 # The kernel without its weights. NAM LOADER runs captures it was not built with: all must want this same one.
 KERNEL = "2e9dc625250f6aa1b2c8051ccd7a5e0c3c5976ccf8e6897502295fe843a467ef"
 FLAGS = ("-mv6740", "--abi=eabi", "--c99", "-O2", "--opt_for_speed=5", "--mem_model:data=far", "--mem_model:const=far",
@@ -83,11 +92,29 @@ def capture_file(capture, name=None):
     return nam_file.pack(name or meta["name"] or Path(capture).stem, weights)
 
 
+def tone_rows():
+    """What effects/nam_g6.c needs for each value of the tone knobs. The poles move with the gain, so that a cut and a boost
+    of the same size are mirror images."""
+    def warp(hz):
+        return math.tan(math.pi * hz / FS)
+    rows = []
+    for v in range(101):
+        gain = 10 ** (TONE_DB * (v - 50) / 50 / 20)
+        root, mid = math.sqrt(gain), warp(MIDDLE)
+        damp = 1 / (WIDTH_Q * root)
+        low, high = warp(BASS) / root, warp(TREBLE) * root
+        rows.append((gain - 1, low / (1 + low), (gain - 1) * damp, 1 / (1 + mid * (mid + damp)), gain - 1, high / (1 + high)))
+    return rows
+
+
 def write_sources(work, capture, fx=NAM):
     """Kernel, weights and pictures in work. Returns the weights' bits (none for NAM LOADER) and the capture's metadata."""
     weights, meta = kernel(work, capture)
     (work / "pfpass_art.h").write_text(be.art(fx), encoding="ascii")
-    if fx.symbol == READER.symbol:
+    if fx.symbol in LOADERS:
+        table = ",\n".join("{ " + ", ".join(f"{x:.9e}f" for x in r) + " }" for r in tone_rows())
+        (work / "nam_eq_g6.h").write_text(f"#define NAM_EQ_MID {math.tan(math.pi * MIDDLE / FS):.9e}f\n"
+                                          f"static const float nam_eq[101][6] = {{\n{table}\n}};\n", encoding="ascii")
         (work / "nam_weights_g6.h").write_text(f"#define LABEL \"{fx.label}\"\n#define NAM_NWEIGHTS {len(weights)}u\n", encoding="ascii")
         return [], meta
     bits = [int(v) for v in weights.view("<u4")]
@@ -111,9 +138,9 @@ def compile_nam(cgt, work, fx=NAM):
             sys.exit(f"{tool} failed:\n{r.stdout}{r.stderr}")
         return r.stdout
     out = work / "pfnam.out"
-    reader = fx.symbol == READER.symbol
+    reader = fx.symbol in LOADERS
     sources = [HERE / "effects" / "nam_g6.c"] + [work / "nam_weights_g6.c"] * (not reader)
-    run("cl6x", *FLAGS, *["--define=READER"] * reader, f"--include_path={cgt / 'include'}", f"--include_path={work}", f"--include_path={HERE / 'effects'}",
+    run("cl6x", *FLAGS, *["--define=READER"] * reader, *["--define=LITE"] * (fx.symbol == LITE.symbol), f"--include_path={cgt / 'include'}", f"--include_path={work}", f"--include_path={HERE / 'effects'}",
         "-c", *sources)
     run("lnk6x", "--dynamic=lib", f"--entry_point=Dll_{fx.symbol}", f"--soname=ZDL_{GROUPS[fx.id >> 24]}_{fx.symbol}", "--stack_size=0", "--heap_size=0",
         "--forced_static_binding=on", f"--export=Dll_{fx.symbol}", "--retain=Fx_*", f"--retain=Dll_{fx.symbol}", f"--output_file={out}",
@@ -157,7 +184,7 @@ def check_nam(data, listing, bits, fx=NAM):
         raise zd2.Zd2Error(f"{use} bytes of stack")
     raw = b"".join(v.to_bytes(4, "little") for v in bits)
     fixed = {int(v, 16) >> 16 for v in re.findall(r"MVKH\.\w+\s+0x([0-9a-f]+),", code) if int(v, 16) >> 24 == 0xC1}
-    if fixed - {0xC180} != ({0xC120} if fx.symbol == READER.symbol else set()):        # 0xC1800000 is -16.0f
+    if fixed - {0xC180} != ({0xC120} if fx.symbol in LOADERS else set()):        # 0xC1800000 is -16.0f
         raise zd2.Zd2Error(f"fixed addresses: {fixed}")
     if bits and e.segments[1][1].count(raw) != 1:
         raise zd2.Zd2Error("the weights are not in the file")
@@ -170,24 +197,31 @@ def check_nam(data, listing, bits, fx=NAM):
     if texts != [False] * 2 + [k == "Model" for k, _ in fx.knobs]:
         raise zd2.Zd2Error(f"only Model writes its own text: {texts}")
     flags = [e.word(first + zd2.ENTRY * k + 0x30) for k in range(2 + len(fx.knobs))]
-    if [f & 6 for f in flags] != [0] * (len(flags) - 1) + [6]:
-        raise zd2.Zd2Error(f"only the last row must carry the end marks: {flags}")
+    marks = [0] * (len(flags) - 1) + [6]
+    if len(fx.knobs) > 4:                         # two blocks: one more row carries the end mark
+        flags.append(e.word(first + zd2.ENTRY * len(flags) + 0x30))
+        marks[-1:] = [2, 5]
+    if [f & 7 for f in flags] != marks or z.header[0x58] != blocks(fx):
+        raise zd2.Zd2Error(f"wrong end marks: {flags}")
     return z, e
 
 
-def build(cgt, capture, name=None):
-    """(.ZD2, disassembly, metadata, .ZIC). Without a name: NAM LOADER."""
-    fx, tile = READER, "LOADER"
+def blocks(fx):
+    return 2 if len(fx.knobs) > 4 else 1
+
+
+def build(cgt, capture, name=None, fx=READER):
+    """(.ZD2, disassembly, metadata, .ZIC). Without a name: fx, NAM LOADER or NAM LITE."""
     if name is not None:
-        tile = short_name(name)
-        fx = NAM._replace(label=f"NAM {tile}")
+        fx = NAM._replace(label=f"NAM {short_name(name)}")
+    tile = zic.loader_tile() if blocks(fx) == 2 else zic.nam_tile(fx.label[4:])
     with tempfile.TemporaryDirectory() as tmp:
         bits, meta = write_sources(Path(tmp), capture, fx)
         elf, listing = compile_nam(cgt, Path(tmp), fx)
     data = zd2.new(elf=elf, effect_id=fx.id, name=fx.label, group=GROUPS[fx.id >> 24], icon=zd2.bitmap(fx.picture), text=fx.text,
-                   load=fx.load, params=be.params_text(fx.knobs), colour=bytes.fromhex("ffe500")).to_bytes()
+                   load=fx.load, params=be.params_text(fx.knobs), colour=bytes.fromhex("ffe500"), blocks=blocks(fx)).to_bytes()
     check_nam(data, listing, bits, fx)
-    return data, listing, meta, zic.nam_tile(tile)
+    return data, listing, meta, tile
 
 
 def main():
@@ -196,6 +230,7 @@ def main():
     kind = ap.add_mutually_exclusive_group()
     kind.add_argument("--slot", type=int, help="make a file for NAM LOADER, with this number (1 to 99)")
     kind.add_argument("--reader", action="store_true", help="make NAM LOADER")
+    kind.add_argument("--lite", action="store_true", help="make NAM LITE")
     ap.add_argument("--name", help="up to 6 letters or digits (default: from the file name); with --slot, up to 16 characters")
     ap.add_argument("--cgt", type=Path)
     ap.add_argument("-o", "--output", type=Path, help="file to make; with --slot, the folder")
@@ -208,8 +243,10 @@ def main():
         out.write_bytes(data)
         print(f"{out}: {len(data)} bytes, capture {nam_file.parse(data)[0]!r}, checks OK")
         return
-    a.output = a.output or Path("PFREAD.ZD2" if a.reader else "PFNAM.ZD2")
-    data, listing, meta, tile = build(be.find_cgt(a.cgt), a.capture, None if a.reader else a.name or a.capture.stem)
+    loader = a.reader or a.lite
+    a.output = a.output or Path("PFREAD.ZD2" if a.reader else "PFLITE.ZD2" if a.lite else "PFNAM.ZD2")
+    data, listing, meta, tile = build(be.find_cgt(a.cgt), a.capture, None if loader else a.name or a.capture.stem,
+                                      LITE if a.lite else READER)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_bytes(data)
     a.output.with_suffix(".ZIC").write_bytes(tile)

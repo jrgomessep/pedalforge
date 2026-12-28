@@ -21,9 +21,9 @@ from test_g6_read import COMP, FakeG6, make  # noqa: E402
 LIST, NAME, ID = "FLST_SEQ.ZT2", "PFPASS.ZD2", 0x07001000
 
 
-def effect(effect_id=ID, size=2000):
+def effect(effect_id=ID, size=2000, blocks=1):
     z = zd2.new(elf=b"\x91" * size, effect_id=effect_id, name="PF Pass", group="SFX", icon=b"i", text="t", load=8.2,
-                params=b"{}")
+                params=b"{}", blocks=blocks)
     return z.to_bytes()
 
 
@@ -238,6 +238,10 @@ class WriterTest(unittest.TestCase):
         self.assertEqual(port.stored, Pedal().stored)
         with self.assertRaises(zic.ZicError):
             self.change(port, effect(), picture=tile[:-1])
+        self.assertFalse(self.change(port, effect(blocks=2), write=False, picture=zic.loader_tile()))
+        for blocks, wrong in ((1, zic.loader_tile()), (2, tile)):
+            with self.assertRaisesRegex(g6_write.G6Error, "picture must be"):
+                self.change(port, effect(blocks=blocks), picture=wrong)
         with self.assertRaisesRegex(g6_write.Unresolved, "list on the pedal is unchanged"):
             self.change(Pedal(fail={("close", 2): -3}), effect(), picture=tile)
 

@@ -1,6 +1,6 @@
 /* Runs g6/effects/nam_g6.c on the PC (32-bit build) with a made-up pedal around it. Used by test_g6_nam.py.
  * g6_nam_host IN OUT input mix level meter cost period memory toggle
- * Built with -DREADER (NAM LOADER) the knobs are model input mix level, and more arguments follow: TABLE [block:event...],
+ * Built with -DREADER (NAM LOADER; with -DLITE too, NAM LITE) the knobs are model input mix level, with the tone ones at 50, and more arguments follow: TABLE [block:event...],
  * TABLE being the pedal's file memory and an event either t=TABLE (another one) or ROW=VALUE (a knob is turned; row 0 is
  * on/off, and block 0 is before the effect starts).
  * IN, OUT: float32 mono. cost, period: fake DSP cycles per block. memory: bytes. toggle: block at which on/off is called. */
@@ -37,8 +37,8 @@ static void load_files(const char *path)
 #endif
 #include "nam_g6.c"
 
-static u32 values[6];
-static u32 get_param(u32 object, u32 row) { return object == 77 && row < 6 ? values[row] : 0xFFFFFFFFu; }
+static u32 values[10];
+static u32 get_param(u32 object, u32 row) { return object == 77 && row < 10 ? values[row] : 0xFFFFFFFFu; }
 
 int main(int argc, char **argv)
 {
@@ -49,8 +49,17 @@ int main(int argc, char **argv)
     static dll_t dll;
 
     values[0] = 1;                                /* on */
+#ifdef READER
+    values[2] = atoi(argv[3]);
+    for (i = 3; i < KNOBS + 1; i++) values[i] = 50;
+#ifndef LITE
+    values[6] = atoi(argv[4]); values[7] = atoi(argv[5]);
+#endif
+    values[KNOBS + 1] = atoi(argv[6]);
+#else
     for (i = 0; i < 4; i++)
         values[2 + i] = atoi(argv[3 + i]);
+#endif
     cost = atoi(argv[7]); period = atoi(argv[8]); size = atoi(argv[9]);
     arena = malloc(size + 64);
     memset(arena, 0x7F, size + 64);               /* leftovers of another effect */
@@ -63,7 +72,7 @@ int main(int argc, char **argv)
 #ifdef READER
     load_files(argv[11]);
     for (i = 12; i < (u32)argc; i++)
-        if (!strncmp(argv[i], "0:0=", 4)) values[0] = atoi(argv[i] + 4);
+        if (!strncmp(argv[i], "0:", 2) && argv[i][2] != 't') values[atoi(argv[i] + 2)] = atoi(strchr(argv[i], '=') + 1);
 #endif
     Dll_PfNam(&dll);
     for (i = 0; i < 36; i++) bus[i] = 9.0f;
@@ -89,7 +98,7 @@ int main(int argc, char **argv)
         fwrite(bus, 4, 16, out);
     }
     for (i = 0; i < 16; i++) if (guard[i] != 0x7F) return 6;
-    for (i = 8; i < 24; i++) if (state[i] != 0x5A5A5A5Au) return 7;
+    for (i = sizeof(knobs_t) / 4; i < 24; i++) if (state[i] != 0x5A5A5A5Au) return 7;
 #ifdef READER
     if (memcmp(files, before, sizeof files)) return 10;            /* only read */
 #endif

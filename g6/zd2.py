@@ -75,13 +75,14 @@ class Zd2:
         return struct.unpack_from("<f", self.parts[b"INFO"], 16)[0]
 
 
-def new(*, elf, effect_id, name, group, icon, text, load, params, colour=bytes(3), version="1.00"):
+def new(*, elf, effect_id, name, group, icon, text, load, params, colour=bytes(3), version="1.00",
+        blocks=1):
     """A G6 effect. group is the name shown for the id's top byte ("SFX"); params is the PRME/PRMJ text."""
     if len(name) > 10 or len(group) > 10 or len(version) != 4:
         raise Zd2Error("name, group or version too long")
     h = bytearray(HEADER)
     struct.pack_into("<4sIII", h, 0, b"ZDLF", 0x78, 0, G6)
-    h[0x10], h[0x18], h[0x58] = 1, 0x80, 1               # what 81 of the 184 stock files carry
+    h[0x10], h[0x18], h[0x58] = 1, 0x80, blocks          # blocks of the chain: 1, or 2 with more than 4 knobs
     h[0x59:0x5D] = version.encode("ascii")
     h[0x5F] = effect_id >> 24
     struct.pack_into("<I11s11s3s", h, 0x60, effect_id, name.encode("ascii"), group.encode("ascii"), colour)

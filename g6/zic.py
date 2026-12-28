@@ -5,7 +5,7 @@ G6: "ZBMP", kind (4 raw, 8 run length), width, height; then 16-bit pixels, 1-5-5
 has one more word (1) and then {pixel, repetitions - 1} in 3 bytes; runs go on across lines."""
 import struct
 
-WIDTH, HEIGHT = 50, 71
+WIDTH, WIDE, HEIGHT = 50, 102, 71
 RAW, RUNS = 4, 8
 GLYPHS = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-+ ", (
     "0e11111f111111 1e11111e11111e 0e11101010110e 1e11111111111e 1f10101e10101f 1f10101e101010 0e11101711110f "
@@ -51,21 +51,20 @@ def decode(data):
     return width, height, pixels
 
 
-def nam_tile(name):
-    """A small pedal with NAM and the capture's name (up to 8 letters)."""
-    if not 0 < len(name) <= 8 or set(name) - set(GLYPHS):
-        raise ZicError(f"cannot draw {name!r}")
-    body, edge, metal, white, orange = (38, 40, 48), (16, 16, 20), (150, 152, 160), (240, 240, 240), (255, 136, 0)
-    g = [[body] * WIDTH for _ in range(HEIGHT)]
+def _pedal(width, knobs, lines):
+    """A small pedal. knobs: their x; lines: (text, y, size, colour)."""
+    body, edge, metal = (38, 40, 48), (16, 16, 20), (150, 152, 160)
+    g = [[body] * width for _ in range(HEIGHT)]
+    middle = (width - 1) / 2
 
     def disc(cx, cy, r, colour):
         for y in range(HEIGHT):
-            for x in range(WIDTH):
+            for x in range(width):
                 if (x - cx) ** 2 + (y - cy) ** 2 <= r * r + r:
                     g[y][x] = colour
 
     def text(s, y0, size, colour):
-        x0 = (WIDTH - (6 * len(s) - 1) * size) // 2
+        x0 = (width - (6 * len(s) - 1) * size) // 2
         for k, c in enumerate(s):
             for y, line in enumerate(bytes.fromhex(GLYPHS[c])):
                 for x in range(5):
@@ -73,18 +72,33 @@ def nam_tile(name):
                         for j in range(size):
                             for i in range(size):
                                 g[y0 + y * size + j][x0 + (6 * k + x) * size + i] = colour
-    disc(24.5, 5.5, 1, (255, 48, 32))
-    for cx in (6, 18.5, 31, 43.5):
+    disc(middle, 5.5, 1, (255, 48, 32))
+    for cx in knobs:
         disc(cx, 16, 5, edge)
         disc(cx, 16, 4, metal)
         for y in range(12, 16):
             g[y][round(cx)] = edge
-    text("NAM", 25, 2, orange)
-    text(name, 43, 1, white)
-    disc(24.5, 60, 6, metal)
-    disc(24.5, 60, 4, (70, 72, 78))
+    for line in lines:
+        text(*line)
+    disc(middle, 60, 6, metal)
+    disc(middle, 60, 4, (70, 72, 78))
     for x, y in ((0, 0), (1, 0), (0, 1)):
-        for xx in (x, WIDTH - 1 - x):
+        for xx in (x, width - 1 - x):
             for yy in (y, HEIGHT - 1 - y):
                 g[yy][xx] = (0, 0, 0)
-    return encode([p for line in g for p in line])
+    return encode([p for line in g for p in line], width)
+
+
+WHITE, ORANGE = (240, 240, 240), (255, 136, 0)
+
+
+def nam_tile(name):
+    """NAM and the capture's name (up to 8 letters), for one block."""
+    if not 0 < len(name) <= 8 or set(name) - set(GLYPHS):
+        raise ZicError(f"cannot draw {name!r}")
+    return _pedal(WIDTH, (6, 18.5, 31, 43.5), (("NAM", 25, 2, ORANGE), (name, 43, 1, WHITE)))
+
+
+def loader_tile():
+    """NAM LOADER, for two blocks."""
+    return _pedal(WIDE, [11.5 + 13 * k for k in range(7)], (("NAM", 24, 2, ORANGE), ("LOADER", 40, 1, WHITE)))

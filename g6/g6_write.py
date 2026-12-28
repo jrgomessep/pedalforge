@@ -379,8 +379,10 @@ def change(port, name, backup, data=None, write=False, log=print, picture=None):
         z, _ = zd2.check(data)
         if not ours(z.id):
             raise G6Error(f"id {z.id:08x} is not one of ours")
-    if picture is not None and zic.decode(picture)[:2] != (zic.WIDTH, zic.HEIGHT):
-        raise G6Error("the picture must be 50 x 71")
+    if picture is not None and z is not None:
+        width = zic.WIDE if z.header[0x58] == 2 else zic.WIDTH
+        if zic.decode(picture)[:2] != (width, zic.HEIGHT):
+            raise G6Error(f"the picture must be {width} x {zic.HEIGHT}")
     if pic in saved and name not in saved:
         raise G6Error(f"{pic} is a stock picture")
     check_firmware(r)

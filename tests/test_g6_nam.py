@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -20,6 +21,7 @@ import build_effect  # noqa: E402
 import build_nam  # noqa: E402
 import nam_file  # noqa: E402
 import zd2  # noqa: E402
+import zic  # noqa: E402
 
 CAPTURE = Path(os.environ.get("G6_NAM") or ROOT.parent / "NAM" / "A2" / "Jcm800.nam")
 READY = CAPTURE.exists() and build_nam.REPO.exists()
@@ -95,7 +97,14 @@ class FileTest(unittest.TestCase):
         self.assertEqual((z.name, z.id, z.load), ("NAM LOADER", 0x04001004, 150.0))
         self.assertEqual((z.header[0x5F], z.header[0x6F:0x7A].rstrip(b"\0"), z.parts[b"INFO"][4:10]), (4, b"AMP", b"AMPAMP"))
         self.assertEqual(build_nam.build(CGT, OTHER)[0], data)       # the capture given leaves no trace
+        self.assertEqual(z.header[0x58], 2)
         self.assertIn("LDNW", listing)                               # files are not aligned
+
+    def test_lite(self):
+        data, _, _, tile = build_nam.build(CGT, CAPTURE, fx=build_nam.LITE)
+        z, _ = zd2.check(data)
+        self.assertEqual((z.name, z.id, z.header[0x58]), ("NAM LITE", 0x04001005, 1))
+        self.assertEqual(zic.decode(tile)[:2], (50, 71))
 
     def test_interrupt_rules(self):
         code = self.listing.split("DATA Section")[0]
@@ -309,7 +318,55 @@ class ReaderTest(unittest.TestCase):
         np.testing.assert_array_equal(y[16 * 2400:], self.x[16 * 2400:])
         self.assertLess(np.abs(np.diff(y)).max(), 1.5 * np.abs(np.diff(still)).max() + .02)      # no click
         self.assertPlays(self.play(memory, (2000, "0=0"), (3000, "0=1")), CAPTURE)
-        self.assertDry(self.play(memory, (0, "0=0"), (1500, "2=7"), (2000, "4=50")))             # knobs do not turn it on
+        self.assertDry(self.play(memory, (0, "0=0"), (1500, "2=7"), (2000, "7=50")))             # knobs do not turn it on
+
+    def test_tone(self):
+        """Each knob against the formula of its filter, on what the network plays."""
+        memory = file_memory(self.files(("PNAM01.ZD2", self.one)))
+        n, low = 16 * 1024, (0, "8=25")                              # quiet, so that a boost does not reach the limit
+        still = self.play(memory, low)
+        np.testing.assert_array_equal(self.play(memory, low, (2000, "3=50")), still)
+        f = np.fft.rfftfreq(n, 1 / 44100)
+        s = 1j * np.tan(np.pi * np.minimum(f, 22000) / 44100)
+
+        def spectrum(y):
+            return np.fft.rfft(y[-n:].astype(np.float64) * np.hanning(n))
+
+        def wanted(bass, middle, treble):
+            def warp(hz):
+                return np.tan(np.pi * hz / 44100)
+            gb, gm, gt = (10 ** (12 * (v - 50) / 50 / 20) for v in (bass, middle, treble))
+            b, m, t = warp(250), warp(700), warp(2000)
+            shelf = (s + b * gb ** .5) / (s + b / gb ** .5)
+            bell = (s * s + s * m * gm ** .5 / .7 + m * m) / (s * s + s * m / gm ** .5 / .7 + m * m)
+            return shelf * bell * (gt * s + t * gt ** .5) / (s + t * gt ** .5)
+        base = spectrum(still)
+        size = np.abs(base)                                          # only the top of each peak: its sides hold other frequencies
+        top = (size > np.roll(size, 1)) & (size > np.roll(size, -1))
+        strong = np.flatnonzero(top & (size > 1e-3 * size.max()) & (f > 60))
+        self.assertGreater(len(strong), 10)
+        self.assertGreater(np.ptp(f[strong]), 1500)
+        for knobs in ((100, 50, 50), (0, 50, 50), (50, 100, 50), (50, 0, 50), (50, 50, 100), (50, 50, 0), (70, 20, 85)):
+            with self.subTest(knobs):
+                y = self.play(memory, low, *((0, f"{3 + k}={v}") for k, v in enumerate(knobs)))
+                got = np.abs(spectrum(y)[strong]) / np.abs(base[strong])
+                np.testing.assert_allclose(20 * np.log10(got / np.abs(wanted(*knobs))[strong]), 0, atol=.1)
+        flat = self.play(memory, low, (2000, "3=100"), (2000, "4=100"), (2000, "5=0"), (3500, "3=50"), (3500, "4=50"), (3500, "5=50"))
+        np.testing.assert_allclose(flat[-1600:], still[-1600:], atol=1e-6)                       # and back
+        self.assertLess(np.abs(np.diff(flat, 2)).max(), 6 * np.abs(np.diff(still, 2)).max())     # no click
+
+    def test_lite(self):
+        """The same effect with fewer knobs: Model, Bass, Treble, Level."""
+        exe = self.work / "lite.exe"
+        compile_host(self.work, exe, "-DREADER", "-DLITE")
+        memory = file_memory(self.files(("PNAM01.ZD2", self.one), ("PNAM02.ZD2", self.two)))
+        cases = (((), ()), (((0, "2=2"), (0, "3=80"), (0, "4=30"), (0, "5=60")), ((0, "2=2"), (0, "3=80"), (0, "5=30"), (0, "8=60"))))
+        full = [self.play(memory, *f) for _, f in cases]
+        with mock.patch.object(type(self), "exe", exe):
+            for (lite, _), y in zip(cases, full):
+                np.testing.assert_array_equal(self.play(memory, *lite), y)
+            self.assertEqual(self.shown[:3], ["NONE", self.shown[1], "Rectifie"])
+            self.assertDry(self.play(memory, (0, "0=0")))
 
 
 class NamFileTest(unittest.TestCase):

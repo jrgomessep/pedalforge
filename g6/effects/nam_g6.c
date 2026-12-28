@@ -17,7 +17,8 @@
  * and the network stops until the effect is loaded or switched again. Stopped (fuse, no memory, bad weights) = the
  * dry sound at a quarter of the volume, so that the user can tell it from the meter.
  *
- * With READER defined this is NAM LOADER instead: no weights inside, and a Model knob in place of CPU?. The capture is the
+ * With READER defined this is NAM LOADER instead (LITE too: NAM LITE, one block of the chain and fewer knobs): no weights inside,
+ * a Model knob, no CPU?, and tone knobs after the network: 50 = its own sound, bit for bit. The capture is the
  * file PNAM<Model>.ZD2 (g6/nam_file.py), read from the copy of its files that the pedal keeps in memory:
  *   +0 1 = ready   +4 files   +8 bytes used   +0x10 rows of 28 bytes: name 16, position, size, mark (bit 0 = not valid)
  *   +0x6D70 the files, one after the other: positions are not aligned
@@ -39,14 +40,30 @@ typedef unsigned int u32;
 #define WINDOW 1024u                              /* blocks per measurement, ~0.37 s */
 #define NAM_HISTORY (sizeof(((NamState *)0)->history) / sizeof(float))
 
-#ifdef READER
-#define PfNam PfRead                              /* the pedal may have both effects loaded */
+#ifdef LITE                                       /* the pedal may have all these effects loaded */
+#define PfNam PfLite
+#define Dll_PfNam Dll_PfLite
+#define Fx_PfNam Fx_PfLite
+#define Fx_PfNam_edit Fx_PfLite_edit
+#define Fx_PfNam_init Fx_PfLite_init
+#define Fx_PfNam_onoff Fx_PfLite_onoff
+#define Fx_PfNam_text Fx_PfLite_text
+#define KNOBS 4u
+#elif defined READER
+#define PfNam PfRead
 #define Dll_PfNam Dll_PfRead
 #define Fx_PfNam Fx_PfRead
 #define Fx_PfNam_edit Fx_PfRead_edit
 #define Fx_PfNam_init Fx_PfRead_init
 #define Fx_PfNam_onoff Fx_PfRead_onoff
 #define Fx_PfNam_text Fx_PfRead_text
+#define KNOBS 7u
+#else
+#define KNOBS 4u
+#endif
+
+#ifdef READER
+#include "nam_eq_g6.h"                           /* nam_eq, one row per knob value: from build_nam.py */
 #ifndef FILES
 #define FILES 0xC1200000u                         /* firmware 2.00 */
 #endif
@@ -64,7 +81,7 @@ typedef unsigned int u32;
 
 enum { COPY, FIND, LOAD, WAIT, WIPE, RUN, STOPPED };
 typedef struct {
-    u32 ready, restart, on, input, mix, level, meter, model;         /* written by the handlers */
+    u32 ready, restart, on, input, mix, level, meter, model, bass, middle, treble;         /* written by the handlers */
 } knobs_t;
 typedef struct {                                                 /* work memory, after the network */
     u32 phase, clear, warm;
@@ -72,6 +89,9 @@ typedef struct {                                                 /* work memory,
     u32 last, over, blocks, cost, period, avg_cost, avg_period;
     u32 model, at, sum, sum2, good, good2, wait;                              /* READER: the capture loaded or being loaded */
     const unsigned char *file;
+#ifdef READER
+    float eq[6], s[4];                                           /* tone: numbers in use, filter memories */
+#endif
 } run_t;
 typedef u32 (*get_param_t)(u32 object, u32 row);                  /* ctx[40] */
 #define NET_BYTES ((sizeof(NamState) + 7u) & ~7u)
@@ -202,6 +222,54 @@ static u32 copy_weights(u32 *restrict dst)
 }
 #endif
 
+#ifdef READER
+/* The row of nam_eq for each knob: bass {gain - 1, pole}, middle {(gain - 1) * damping, a1}, treble {gain - 1, pole}. */
+static void tone_wanted(volatile knobs_t *k, float *restrict w)
+{
+    w[0] = nam_eq[k->bass][0];
+    w[1] = nam_eq[k->bass][1];
+    w[2] = nam_eq[k->middle][2];
+    w[3] = nam_eq[k->middle][3];
+    w[4] = nam_eq[k->treble][4];
+    w[5] = nam_eq[k->treble][5];
+}
+
+/* Two shelves and a bell (trapezoidal filters: steady while the numbers move). A gain of 1 adds zero. */
+static void tone(volatile knobs_t *k, run_t *r, float *restrict v)
+{
+    float w[6], s0 = r->s[0], s1 = r->s[1], s2 = r->s[2], s3 = r->s[3];
+    float gb, pb, gm, a1, a2, a3, gt, pt;
+    u32 i;
+
+    tone_wanted(k, w);
+    for (i = 0; i < 6u; i++) {                    /* there in ~20 ms, and then exactly there */
+        float d = w[i] - r->eq[i];
+        r->eq[i] = d < 1e-4f && d > -1e-4f ? w[i] : r->eq[i] + 0.1f * d;
+    }
+    gb = r->eq[0]; pb = r->eq[1]; gm = r->eq[2]; a1 = r->eq[3]; gt = r->eq[4]; pt = r->eq[5];
+    a2 = NAM_EQ_MID * a1;
+    a3 = NAM_EQ_MID * a2;
+    for (i = 0; i < FRAMES; i++) {
+        float x = v[i], d, low, v1, v2, v3;
+        d = (x - s0) * pb;
+        low = d + s0;
+        s0 = low + d;
+        x += gb * low;
+        d = (x - s1) * pt;
+        low = d + s1;
+        s1 = low + d;
+        x += gt * (x - low);
+        v3 = x - s3;
+        v1 = a1 * s2 + a2 * v3;
+        v2 = s3 + a2 * s2 + a3 * v3;
+        s2 = 2.0f * v1 - s2;
+        s3 = 2.0f * v2 - s3;
+        v[i] = x + gm * v1;
+    }
+    r->s[0] = s0; r->s[1] = s1; r->s[2] = s2; r->s[3] = s3;
+}
+#endif
+
 /* 1 = the network ran */
 #pragma FUNC_CANNOT_INLINE(play)
 static u32 play(volatile knobs_t *k, NamState *net, run_t *r, float *restrict bus)
@@ -238,6 +306,9 @@ static u32 play(volatile knobs_t *k, NamState *net, run_t *r, float *restrict bu
         r->phase = COPY;
         return 1;
     }
+#ifdef READER
+    tone(k, r, wet);
+#endif
     for (i = 0; i < FRAMES; i++) {
         float y, left = bus[i], right = bus[i + FRAMES];
         out_g += 0.002f * (level - out_g);
@@ -322,6 +393,9 @@ void Fx_PfNam(u32 *inst, u32 *ctx)
         r->model = k->model;
 #ifdef READER
         r->at = r->wait = 0;
+        tone_wanted(k, r->eq);
+        for (i = 0; i < 4u; i++)
+            r->s[i] = 0.0f;
         r->phase = FIND;
         break;
     case FIND:
@@ -376,9 +450,20 @@ void Fx_PfNam_edit(u32 *inst, u32 *ctx)
 
 #ifdef READER
     k->model = knob(inst, ctx, 2, 99);
-    k->input = knob(inst, ctx, 3, 100);
-    k->mix = knob(inst, ctx, 4, 100);
+    k->bass = knob(inst, ctx, 3, 100);
+#ifdef LITE
+    k->middle = 50;
+    k->treble = knob(inst, ctx, 4, 100);
+    k->input = 50;
+    k->mix = 100;
     k->level = knob(inst, ctx, 5, 150);
+#else
+    k->middle = knob(inst, ctx, 4, 100);
+    k->treble = knob(inst, ctx, 5, 100);
+    k->input = knob(inst, ctx, 6, 100);
+    k->mix = knob(inst, ctx, 7, 100);
+    k->level = knob(inst, ctx, 8, 150);
+#endif
     k->meter = 0;
 #else
     k->input = knob(inst, ctx, 2, 100);
@@ -410,20 +495,34 @@ void Fx_PfNam_onoff(u32 *inst, u32 *ctx)
         k->restart = 1;
 }
 
-extern const row_t PfNam[6];
+#if KNOBS > 4u                                    /* two blocks of the chain: stock tables end with one more row, never shown */
+#define ROWS_ALL (KNOBS + 3u)
+#else
+#define ROWS_ALL (KNOBS + 2u)
+#endif
+extern const row_t PfNam[ROWS_ALL];
 extern const images_t effectTypeImageInfo;
 
-const row_t PfNam[6] = {
+const row_t PfNam[ROWS_ALL] = {
     { "OnOff", 1, 0, 0, 0, Fx_PfNam_onoff, 0, 0, { 0, 0 }, 0, 0 },
     { LABEL, 0xFFFFFFFF, 0, 1, 0, Fx_PfNam_init, Fx_PfNam, 0, { 0, 0 }, 0, 0 },
 #ifdef READER
     { "Model", 99, 1, 99, 0, Fx_PfNam_edit, 0, Fx_PfNam_text, { 0, 0 }, KNOB, 0 },
-#endif
-    { "Input", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
-    { "Mix", 100, 100, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
-#ifdef READER
+    { "Bass", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+#ifdef LITE
+    { "Treble", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
     { "Level", 150, 100, 150, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB | LAST_KNOB | LAST_ROW, 0 },
 #else
+    { "Middle", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+    { "Treble", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+    { "Input", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+    { "Mix", 100, 100, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+    { "Level", 150, 100, 150, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB | LAST_KNOB, 0 },
+    { "Dummy", 1, 0, 0, 0, 0, 0, 0, { 0, 0 }, LAST_ROW | 1u, 0 },
+#endif
+#else
+    { "Input", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+    { "Mix", 100, 100, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
     { "Level", 150, 100, 150, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
     { "CPU?", 100, 0, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB | LAST_KNOB | LAST_ROW, 0 },
 #endif
@@ -434,7 +533,7 @@ const images_t effectTypeImageInfo = {
 
 void Dll_PfNam(dll_t *d)
 {
-    d->rows = 6;
+    d->rows = ROWS_ALL;
     d->table = PfNam;
     d->images = &effectTypeImageInfo;
 }
