@@ -36,9 +36,11 @@ NAM = be.Effect("pfnam", "PfNam", "PF NAM", 0x07001003, 150.0, "PedalForge: NAM 
     ("Mix", "Balance between the dry sound and the capture."),
     ("Level", "Output level of the capture. 100 leaves it unchanged."),
     ("CPU?", "Meter: the volume halves while the DSP use in percent is at or above this value.")), "")
-READER = NAM._replace(symbol="PfRead", label="NAM LOADER", id=0x07001004, tag="LD",
+# in the list of amps: the id's top byte is the category
+READER = NAM._replace(symbol="PfRead", label="NAM LOADER", id=0x04001004, tag="LD",
                       text="PedalForge: plays the NAM A2 Lite captures stored on the pedal.",
                       knobs=(("Model", "The capture to play. NONE, or a number without a capture, leaves the sound dry."), *NAM.knobs[:3]))
+GROUPS = {0x04: "AMP", 0x07: "SFX"}
 RANGES = {"Model": (99, 1), "Input": (100, 50), "Mix": (100, 100), "Level": (150, 100), "CPU?": (100, 0)}      # max, default
 # The kernel without its weights. NAM LOADER runs captures it was not built with: all must want this same one.
 KERNEL = "2e9dc625250f6aa1b2c8051ccd7a5e0c3c5976ccf8e6897502295fe843a467ef"
@@ -113,7 +115,7 @@ def compile_nam(cgt, work, fx=NAM):
     sources = [HERE / "effects" / "nam_g6.c"] + [work / "nam_weights_g6.c"] * (not reader)
     run("cl6x", *FLAGS, *["--define=READER"] * reader, f"--include_path={cgt / 'include'}", f"--include_path={work}", f"--include_path={HERE / 'effects'}",
         "-c", *sources)
-    run("lnk6x", "--dynamic=lib", f"--entry_point=Dll_{fx.symbol}", f"--soname=ZDL_SFX_{fx.symbol}", "--stack_size=0", "--heap_size=0",
+    run("lnk6x", "--dynamic=lib", f"--entry_point=Dll_{fx.symbol}", f"--soname=ZDL_{GROUPS[fx.id >> 24]}_{fx.symbol}", "--stack_size=0", "--heap_size=0",
         "--forced_static_binding=on", f"--export=Dll_{fx.symbol}", "--retain=Fx_*", f"--retain=Dll_{fx.symbol}", f"--output_file={out}",
         HERE / "effects" / "link.cmd", *[work / f"{Path(c).stem}.obj" for c in sources])
     listing = run("dis6x", out)
@@ -182,7 +184,7 @@ def build(cgt, capture, name=None):
     with tempfile.TemporaryDirectory() as tmp:
         bits, meta = write_sources(Path(tmp), capture, fx)
         elf, listing = compile_nam(cgt, Path(tmp), fx)
-    data = zd2.new(elf=elf, effect_id=fx.id, name=fx.label, group="SFX", icon=zd2.bitmap(fx.picture), text=fx.text,
+    data = zd2.new(elf=elf, effect_id=fx.id, name=fx.label, group=GROUPS[fx.id >> 24], icon=zd2.bitmap(fx.picture), text=fx.text,
                    load=fx.load, params=be.params_text(fx.knobs), colour=bytes.fromhex("ffe500")).to_bytes()
     check_nam(data, listing, bits, fx)
     return data, listing, meta, zic.nam_tile(tile)

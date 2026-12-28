@@ -92,7 +92,8 @@ class FileTest(unittest.TestCase):
     def test_reader(self):
         data, listing, _, _ = build_nam.build(CGT, CAPTURE)
         z, _ = zd2.check(data)
-        self.assertEqual((z.name, z.id, z.load), ("NAM LOADER", 0x07001004, 150.0))
+        self.assertEqual((z.name, z.id, z.load), ("NAM LOADER", 0x04001004, 150.0))
+        self.assertEqual((z.header[0x5F], z.header[0x6F:0x7A].rstrip(b"\0"), z.parts[b"INFO"][4:10]), (4, b"AMP", b"AMPAMP"))
         self.assertEqual(build_nam.build(CGT, OTHER)[0], data)       # the capture given leaves no trace
         self.assertIn("LDNW", listing)                               # files are not aligned
 

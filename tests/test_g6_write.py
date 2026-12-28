@@ -208,6 +208,22 @@ class WriterTest(unittest.TestCase):
         self.assertEqual(port.sent[-1][4:-1], g6_read.PC_OFF)
         self.assertFalse(port.hung)
 
+    def test_same_file_moves_to_another_category(self):
+        port, moved = Pedal(), 0x01001000
+        self.change(port, effect())
+        self.change(port, effect(moved))
+        listed = g6_write.entries(g6_write.list_rows(port.stored[LIST]))
+        self.assertEqual((listed[NAME], len(listed)), (moved, 3))
+        self.assertEqual(port.stored[LIST], g6_write.with_effect(FLST, NAME, "1.00", moved))
+        for used in (ID, moved):                               # neither the old id nor the new one may be in a patch
+            port = Pedal()
+            self.change(port, effect())
+            port.data = make(blocks=[ptcf.Block.new(used)]).ljust(808, b"\0")
+            before = dict(port.stored)
+            with self.assertRaisesRegex(g6_write.G6Error, "stored patches use this effect"):
+                self.change(port, effect(moved))
+            self.assertEqual(port.stored, before)
+
     def test_picture(self):
         port, tile, other = Pedal(), zic.nam_tile("JCM800"), zic.nam_tile("5150")
         self.change(port, effect(), picture=tile)
