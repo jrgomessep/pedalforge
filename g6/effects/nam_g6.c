@@ -90,7 +90,7 @@ typedef struct {                                                 /* work memory,
     u32 model, at, sum, sum2, good, good2, wait;                              /* READER: the capture loaded or being loaded */
     const unsigned char *file;
 #ifdef READER
-    float eq[6], s[4];                                           /* tone: numbers in use, filter memories */
+    float eq[6], aim[6], s[4];                                   /* tone: numbers in use, where they head, filter memories */
 #endif
 } run_t;
 typedef u32 (*get_param_t)(u32 object, u32 row);                  /* ctx[40] */
@@ -234,23 +234,28 @@ static void tone_wanted(volatile knobs_t *k, float *restrict w)
     w[5] = nam_eq[k->treble][5];
 }
 
-/* Two shelves and a bell (trapezoidal filters: steady while the numbers move). A gain of 1 adds zero. */
+/* Two shelves and a bell (trapezoidal filters: steady while the numbers move). A gain of 1 adds zero.
+ * The numbers move on every sample: one step per block is heard as a click on low notes. */
 static void tone(volatile knobs_t *k, run_t *r, float *restrict v)
 {
-    float w[6], s0 = r->s[0], s1 = r->s[1], s2 = r->s[2], s3 = r->s[3];
-    float gb, pb, gm, a1, a2, a3, gt, pt;
+    float w[6], g[6], s0 = r->s[0], s1 = r->s[1], s2 = r->s[2], s3 = r->s[3];
+    float gb, pb, gm, a1, gt, pt;
     u32 i;
 
     tone_wanted(k, w);
-    for (i = 0; i < 6u; i++) {                    /* there in ~20 ms, and then exactly there */
-        float d = w[i] - r->eq[i];
-        r->eq[i] = d < 1e-4f && d > -1e-4f ? w[i] : r->eq[i] + 0.1f * d;
+    for (i = 0; i < 6u; i++) {                    /* smoothed twice, to start gently; there in ~30 ms, and then exactly there */
+        float d = w[i] - r->aim[i];
+        r->aim[i] = d < 1e-4f && d > -1e-4f ? w[i] : r->aim[i] + 0.12f * d;
+        d = r->aim[i] - r->eq[i];
+        w[i] = d < 1e-5f && d > -1e-5f ? r->aim[i] : r->eq[i] + 0.12f * d;
+        g[i] = (w[i] - r->eq[i]) * (1.0f / FRAMES);
     }
     gb = r->eq[0]; pb = r->eq[1]; gm = r->eq[2]; a1 = r->eq[3]; gt = r->eq[4]; pt = r->eq[5];
-    a2 = NAM_EQ_MID * a1;
-    a3 = NAM_EQ_MID * a2;
     for (i = 0; i < FRAMES; i++) {
-        float x = v[i], d, low, v1, v2, v3;
+        float x = v[i], a2, a3, d, low, v1, v2, v3;
+        gb += g[0]; pb += g[1]; gm += g[2]; a1 += g[3]; gt += g[4]; pt += g[5];
+        a2 = NAM_EQ_MID * a1;
+        a3 = NAM_EQ_MID * a2;
         d = (x - s0) * pb;
         low = d + s0;
         s0 = low + d;
@@ -267,6 +272,8 @@ static void tone(volatile knobs_t *k, run_t *r, float *restrict v)
         v[i] = x + gm * v1;
     }
     r->s[0] = s0; r->s[1] = s1; r->s[2] = s2; r->s[3] = s3;
+    for (i = 0; i < 6u; i++)
+        r->eq[i] = w[i];                          /* no rounding left over */
 }
 #endif
 
@@ -394,6 +401,7 @@ void Fx_PfNam(u32 *inst, u32 *ctx)
 #ifdef READER
         r->at = r->wait = 0;
         tone_wanted(k, r->eq);
+        tone_wanted(k, r->aim);
         for (i = 0; i < 4u; i++)
             r->s[i] = 0.0f;
         r->phase = FIND;

@@ -355,6 +355,29 @@ class ReaderTest(unittest.TestCase):
         np.testing.assert_allclose(flat[-1600:], still[-1600:], atol=1e-6)                       # and back
         self.assertLess(np.abs(np.diff(flat, 2)).max(), 6 * np.abs(np.diff(still, 2)).max())     # no click
 
+    def test_turning_the_tone_does_not_click(self):
+        """A plain low note, where steps of the filters stand out: heard on a real G6 as a peak above 9 kHz."""
+        memory, t = file_memory(self.files(("PNAM01.ZD2", self.one))), np.arange(len(self.x)) / 44100
+        note = (.056 * np.sin(2 * np.pi * 220 * t)).astype("<f4")
+        spectrum_from = 9000 / 44100
+
+        def high(y):
+            y = y[16 * 1900:].astype(np.float64)
+            h = np.fft.rfft(y * np.hanning(len(y)))
+            h[np.fft.rfftfreq(len(y)) < spectrum_from] = 0
+            return np.abs(np.fft.irfft(h, len(y))).max()
+        try:
+            note.tofile(self.work / "in.f32")
+            for row in (3, 4, 5):
+                for start, end in ((0, 50), (50, 0), (50, 100), (0, 100)):
+                    with self.subTest(row=row, start=start, end=end):
+                        y = self.play(memory, (0, "8=25"), (0, f"{row}={start}"), (3400, f"{row}={end}"))
+                        peak = high(y) / np.abs(y[-3200:]).max()
+                        print(row, start, end, f"{20 * np.log10(peak):.1f} dB") if "-v" in sys.argv else None
+                        self.assertLess(peak, 10 ** (-70 / 20))
+        finally:
+            self.x.tofile(self.work / "in.f32")
+
     def test_lite(self):
         """The same effect with fewer knobs: Model, Bass, Treble, Level."""
         exe = self.work / "lite.exe"
