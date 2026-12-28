@@ -10,6 +10,9 @@
  * Knobs: Input 50 = unity (squared below, up to 2x above), Mix, Level 100 = the network's output, and CPU?, a meter:
  * the sound drops to half while the network's share of the DSP time, in %, is at or above the knob (0 = meter off).
  *
+ * Off: the pedal goes on calling the audio code, so the effect itself has to hand on the dry sound, as the stock
+ * effects do: their on/off handler reads row 0. The network fades out and then no longer runs.
+ *
  * Fuse: the time stamp counter gives the time of our code and the time between calls. TRIP blocks in a row above 3/4
  * and the network stops until the effect is loaded or switched again. Stopped (fuse, no memory, bad weights) = the
  * dry sound at a quarter of the volume, so that the user can tell it from the meter.
@@ -42,6 +45,7 @@ typedef unsigned int u32;
 #define Fx_PfNam Fx_PfRead
 #define Fx_PfNam_edit Fx_PfRead_edit
 #define Fx_PfNam_init Fx_PfRead_init
+#define Fx_PfNam_onoff Fx_PfRead_onoff
 #ifndef FILES
 #define FILES 0xC1200000u                         /* firmware 2.00 */
 #endif
@@ -57,7 +61,7 @@ typedef unsigned int u32;
 
 enum { COPY, FIND, LOAD, WAIT, WIPE, RUN, STOPPED };
 typedef struct {
-    u32 ready, restart, input, mix, level, meter, model;         /* written by the handlers */
+    u32 ready, restart, on, input, mix, level, meter, model;         /* written by the handlers */
 } knobs_t;
 typedef struct {                                                 /* work memory, after the network */
     u32 phase, clear, warm;
@@ -152,13 +156,13 @@ static u32 play(volatile knobs_t *k, NamState *net, run_t *r, float *restrict bu
     float input = 0.02f * (float)k->input, level = 0.01f * (float)k->level, target = 0.01f * (float)k->mix;
     u32 i, b, bad = 0;
 
-    if (k->mix == 0 && mix < 0.0001f) {
+    if ((k->mix == 0 || !k->on) && mix < 0.0001f) {
         r->mix = 0.0f;
         return 0;
     }
     if (input < 1.0f)
         input *= input;
-    if (r->warm < WARM || k->model != r->model)
+    if (r->warm < WARM || k->model != r->model || !k->on)
         target = 0.0f;                            /* the dry sound meanwhile */
     for (b = 0; b < FRAMES; b += 8u) {
         for (i = 0; i < 8u; i++) {
@@ -241,7 +245,8 @@ void Fx_PfNam(u32 *inst, u32 *ctx)
         end = work[1];
     }
     if (!work || !work[0] || end <= base || end - base < NEED) {
-        scale(bus, 0.25f);
+        if (k->on)
+            scale(bus, 0.25f);
         return;
     }
     net = (NamState *)base;
@@ -297,7 +302,8 @@ void Fx_PfNam(u32 *inst, u32 *ctx)
         ran = play(k, net, r, bus);
         break;
     default:
-        scale(bus, 0.25f);
+        if (k->on)
+            scale(bus, 0.25f);
     }
     if (ran && k->meter && r->avg_period && r->avg_cost * 100u >= r->avg_period * k->meter)
         scale(bus, 0.5f);
@@ -329,22 +335,32 @@ void Fx_PfNam_edit(u32 *inst, u32 *ctx)
 #endif
 }
 
-/* also on/off: the history is old by the time the effect comes back on */
 void Fx_PfNam_init(u32 *inst, u32 *ctx)
 {
     volatile knobs_t *k = (volatile knobs_t *)inst[2];
 
     TSCL = 0;                                     /* the first write starts the counter; later ones do nothing */
     Fx_PfNam_edit(inst, ctx);
+    k->on = knob(inst, ctx, 0, 1);
     k->restart = 1;
     k->ready = READY;
+}
+
+/* Coming on starts again, because the history is old by then. Going off fades out. */
+void Fx_PfNam_onoff(u32 *inst, u32 *ctx)
+{
+    volatile knobs_t *k = (volatile knobs_t *)inst[2];
+
+    k->on = knob(inst, ctx, 0, 1);
+    if (k->on)
+        k->restart = 1;
 }
 
 extern const row_t PfNam[6];
 extern const images_t effectTypeImageInfo;
 
 const row_t PfNam[6] = {
-    { "OnOff", 1, 0, 0, 0, Fx_PfNam_init, 0, 0, { 0, 0 }, 0, 0 },
+    { "OnOff", 1, 0, 0, 0, Fx_PfNam_onoff, 0, 0, { 0, 0 }, 0, 0 },
     { LABEL, 0xFFFFFFFF, 0, 1, 0, Fx_PfNam_init, Fx_PfNam, 0, { 0, 0 }, 0, 0 },
 #ifdef READER
     { "Model", 99, 1, 99, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },

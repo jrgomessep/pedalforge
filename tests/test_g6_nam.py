@@ -277,8 +277,24 @@ class ReaderTest(unittest.TestCase):
         self.assertPlays(fast, OTHER)
 
     def test_fuse(self):
-        y = self.play(file_memory(self.files(("PNAM01.ZD2", self.one))), cost=130000)
+        memory = file_memory(self.files(("PNAM01.ZD2", self.one)))
+        y = self.play(memory, cost=130000)
         np.testing.assert_allclose(y[-1600:], .25 * self.x[-1600:], atol=1e-7)
+        off = self.play(memory, (3000, "0=0"), cost=130000)          # off is the dry sound at full volume
+        np.testing.assert_array_equal(off[16 * 3000:], self.x[16 * 3000:])
+
+    def test_off_is_the_dry_sound(self):
+        """The pedal keeps calling the audio code of an effect that is off (seen on a real G6)."""
+        memory = file_memory(self.files(("PNAM01.ZD2", self.one)))
+        still = self.play(memory)
+        self.assertDry(self.play(memory, (0, "0=0")))                # a patch saved with the effect off
+        self.assertPlays(self.play(memory, (0, "0=0"), (1000, "0=1")), CAPTURE)
+        y = self.play(memory, (2000, "0=0"))
+        np.testing.assert_array_equal(y[:16 * 1999], still[:16 * 1999])
+        np.testing.assert_array_equal(y[16 * 2400:], self.x[16 * 2400:])
+        self.assertLess(np.abs(np.diff(y)).max(), 1.5 * np.abs(np.diff(still)).max() + .02)      # no click
+        self.assertPlays(self.play(memory, (2000, "0=0"), (3000, "0=1")), CAPTURE)
+        self.assertDry(self.play(memory, (0, "0=0"), (1500, "2=7"), (2000, "4=50")))             # knobs do not turn it on
 
 
 class NamFileTest(unittest.TestCase):

@@ -1,7 +1,8 @@
 /* Runs g6/effects/nam_g6.c on the PC (32-bit build) with a made-up pedal around it. Used by test_g6_nam.py.
  * g6_nam_host IN OUT input mix level meter cost period memory toggle
  * Built with -DREADER (NAM LOADER) the knobs are model input mix level, and more arguments follow: TABLE [block:event...],
- * TABLE being the pedal's file memory and an event either t=TABLE (another one) or ROW=VALUE (a knob is turned).
+ * TABLE being the pedal's file memory and an event either t=TABLE (another one) or ROW=VALUE (a knob is turned; row 0 is
+ * on/off, and block 0 is before the effect starts).
  * IN, OUT: float32 mono. cost, period: fake DSP cycles per block. memory: bytes. toggle: block at which on/off is called. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +48,7 @@ int main(int argc, char **argv)
     unsigned char *arena, *guard;
     static dll_t dll;
 
+    values[0] = 1;                                /* on */
     for (i = 0; i < 4; i++)
         values[2 + i] = atoi(argv[3 + i]);
     cost = atoi(argv[7]); period = atoi(argv[8]); size = atoi(argv[9]);
@@ -60,6 +62,8 @@ int main(int argc, char **argv)
     ctx[1] = (u32)bus; ctx[7] = (u32)&port; ctx[8] = (u32)src; ctx[40] = (u32)get_param;
 #ifdef READER
     load_files(argv[11]);
+    for (i = 12; i < (u32)argc; i++)
+        if (!strncmp(argv[i], "0:0=", 4)) values[0] = atoi(argv[i] + 4);
 #endif
     Dll_PfNam(&dll);
     for (i = 0; i < 36; i++) bus[i] = 9.0f;
@@ -85,7 +89,7 @@ int main(int argc, char **argv)
         fwrite(bus, 4, 16, out);
     }
     for (i = 0; i < 16; i++) if (guard[i] != 0x7F) return 6;
-    for (i = 7; i < 24; i++) if (state[i] != 0x5A5A5A5Au) return 7;
+    for (i = 8; i < 24; i++) if (state[i] != 0x5A5A5A5Au) return 7;
 #ifdef READER
     if (memcmp(files, before, sizeof files)) return 10;            /* only read */
 #endif
