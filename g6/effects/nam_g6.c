@@ -1,0 +1,370 @@
+/* A NAM A2 Lite capture as a G6 effect.
+ *
+ * Network: nam_kernel_pedal.h, the kernel of the G3 (g3/nam/build_nam.py), run as two blocks of 8 samples: the shape
+ * that has already run on real pedals. The weights are in .const and are copied, with a check sum, to work memory.
+ *
+ * inst[2]   small state, shared by the handlers and the audio code (stock effects use up to 92 bytes)
+ * inst[3]   work memory: {start, end, size}, as the stock DELAY reads it. Checked on every block: too little of it
+ *           and the network never starts.
+ *
+ * Knobs: Input 50 = unity (squared below, up to 2x above), Mix, Level 100 = the network's output, and CPU?, a meter:
+ * the sound drops to half while the network's share of the DSP time, in %, is at or above the knob (0 = meter off).
+ *
+ * Fuse: the time stamp counter gives the time of our code and the time between calls. TRIP blocks in a row above 3/4
+ * and the network stops until the effect is loaded or switched again. Stopped (fuse, no memory, bad weights) = the
+ * dry sound at a quarter of the volume, so that the user can tell it from the meter.
+ *
+ * With READER defined this is NAM LOADER instead: no weights inside, and a Model knob in place of CPU?. The capture is the
+ * file PNAM<Model>.ZD2 (g6/nam_file.py), read from the copy of its files that the pedal keeps in memory:
+ *   +0 1 = ready   +4 files   +8 bytes used   +0x10 rows of 28 bytes: name 16, position, size, mark (bit 0 = not valid)
+ *   +0x6D70 the files, one after the other: positions are not aligned
+ * Only read, a little per block, and with no call to the firmware, whose own function waits for the ARM. The firmware
+ * invalidates the cache after it rebuilds the table; whatever is still old or half written fails the sums and is
+ * tried again. No capture = the dry sound at full volume.
+ */
+#include <c6x.h>
+typedef unsigned int u32;
+#include "nam_kernel_pedal.h"
+#include "nam_weights_g6.h"                       /* weights and LABEL, from build_nam.py */
+#include "pftable.h"
+
+#define FRAMES 16u
+#define READY 0x50464E41u
+#define WARM 8192u                                /* samples of silence through the network after a start, ~190 ms */
+#define CLEAR 512u                                /* floats cleared per block */
+#define TRIP 64u                                  /* ~23 ms */
+#define WINDOW 1024u                              /* blocks per measurement, ~0.37 s */
+#define NAM_HISTORY (sizeof(((NamState *)0)->history) / sizeof(float))
+
+#ifdef READER
+#define PfNam PfRead                              /* the pedal may have both effects loaded */
+#define Dll_PfNam Dll_PfRead
+#define Fx_PfNam Fx_PfRead
+#define Fx_PfNam_edit Fx_PfRead_edit
+#define Fx_PfNam_init Fx_PfRead_init
+#ifndef FILES
+#define FILES 0xC1200000u                         /* firmware 2.00 */
+#endif
+#define FILE_DATA 0x6D70u
+#define MAX_FILES 1000u
+#define MAX_USED 11506320u
+#define ROWS 16u                                  /* rows looked at per block */
+#define CHUNK 256u                                /* weights copied per block */
+#define RETRY 2048u                               /* blocks between two searches, ~0.75 s */
+#define CAP_HEAD 40u
+#define CAP_SIZE (CAP_HEAD + 4u * NAM_NWEIGHTS)
+#endif
+
+enum { COPY, FIND, LOAD, WAIT, WIPE, RUN, STOPPED };
+typedef struct {
+    u32 ready, restart, input, mix, level, meter, model;         /* written by the handlers */
+} knobs_t;
+typedef struct {                                                 /* work memory, after the network */
+    u32 phase, clear, warm;
+    float mix, in_g, out_g;
+    u32 last, over, blocks, cost, period, avg_cost, avg_period;
+    u32 model, at, sum, sum2, good, good2, wait;                              /* READER: the capture loaded or being loaded */
+    const unsigned char *file;
+} run_t;
+typedef u32 (*get_param_t)(u32 object, u32 row);                  /* ctx[40] */
+#define NET_BYTES ((sizeof(NamState) + 7u) & ~7u)
+#define NEED (NET_BYTES + sizeof(run_t))
+
+static void scale(float *restrict bus, float g)
+{
+    u32 i;
+    for (i = 0; i < 2u * FRAMES; i++)
+        bus[i] *= g;
+}
+
+#ifdef READER
+/* The next rows of the table. Returns the next phase. */
+static u32 find(run_t *r)
+{
+    const volatile u32 *t = (const volatile u32 *)FILES;
+    u32 n = t[1], used = t[2], i, stop, digits;
+
+    if (t[0] != 1u || n > MAX_FILES || used > MAX_USED)
+        return WAIT;                              /* being rebuilt, or another firmware */
+    digits = (0x30u + r->model / 10u) | (0x30u + r->model % 10u) << 8;
+    stop = r->at + ROWS < n ? r->at + ROWS : n;
+    for (i = r->at; i < stop; i++) {
+        const volatile u32 *e = t + 4u + 7u * i;
+        const unsigned char *p;
+        u32 at, size;
+        if (e[0] != 0x4D414E50u || e[1] != (0x5A2E0000u | digits) || (e[2] & 0xFFFFFFu) != 0x3244u)      /* PNAMnn.ZD2 */
+            continue;
+        at = e[4];
+        size = e[5];
+        if ((e[6] & 1u) || size != CAP_SIZE || at > used || size > used - at)
+            continue;
+        p = (const unsigned char *)FILES + FILE_DATA + at;
+        if (_mem4_const(p) != 0x4D414E50u || _mem4_const(p + 4) != CAP_SIZE - 8u || _mem4_const(p + 8) != 1u
+                || _mem4_const(p + 12) != NAM_NWEIGHTS)
+            continue;
+        r->file = p;
+        r->good = _mem4_const(p + 16);            /* now: later another capture may have moved to this place */
+        r->good2 = _mem4_const(p + 20);
+        r->at = r->sum = r->sum2 = 0;
+        return LOAD;
+    }
+    r->at = stop;
+    return stop < n ? FIND : WAIT;
+}
+
+/* The next weights. Returns the next phase. */
+static u32 load(run_t *r, u32 *restrict dst)
+{
+    const unsigned char *restrict src = r->file + CAP_HEAD;
+    u32 i, sum = r->sum, sum2 = r->sum2, stop = r->at + CHUNK < NAM_NWEIGHTS ? r->at + CHUNK : NAM_NWEIGHTS;
+
+    for (i = r->at; i < stop; i++) {
+        u32 v = _mem4_const(src + 4u * i);
+        sum += v;
+        sum2 += sum;
+        dst[i] = v;
+    }
+    r->at = stop;
+    r->sum = sum;
+    r->sum2 = sum2;
+    if (stop < NAM_NWEIGHTS)
+        return LOAD;
+    return sum == r->good && sum2 == r->good2 ? WIPE : WAIT;
+}
+#else
+static u32 copy_weights(u32 *restrict dst)
+{
+    u32 i, sum = 0;
+    for (i = 0; i < NAM_NWEIGHTS; i++) {
+        u32 v = nam_g6_weights[i];
+        sum += v ^ i;
+        dst[i] = v;
+    }
+    return sum == nam_g6_sum;
+}
+#endif
+
+/* 1 = the network ran */
+#pragma FUNC_CANNOT_INLINE(play)
+static u32 play(volatile knobs_t *k, NamState *net, run_t *r, float *restrict bus)
+{
+    float wet[FRAMES], in_g = r->in_g, out_g = r->out_g, mix = r->mix;
+    float input = 0.02f * (float)k->input, level = 0.01f * (float)k->level, target = 0.01f * (float)k->mix;
+    u32 i, b, bad = 0;
+
+    if (k->mix == 0 && mix < 0.0001f) {
+        r->mix = 0.0f;
+        return 0;
+    }
+    if (input < 1.0f)
+        input *= input;
+    if (r->warm < WARM || k->model != r->model)
+        target = 0.0f;                            /* the dry sound meanwhile */
+    for (b = 0; b < FRAMES; b += 8u) {
+        for (i = 0; i < 8u; i++) {
+            float x = (bus[b + i] + bus[b + i + FRAMES]) * 0.5f;
+            in_g += 0.002f * (input - in_g);
+            x *= in_g;
+            if (!(x < 1.0f)) x = 1.0f;
+            if (!(x > -1.0f)) x = -1.0f;
+            net->input[i] = r->warm < WARM ? 0.0f : x;
+        }
+        nam_block(net, 8);
+        for (i = 0; i < 8u; i++) {
+            float y = net->output[i];
+            bad |= (u32)!(y > -16.0f) | (u32)!(y < 16.0f);      /* NaN too */
+            wet[b + i] = y;
+        }
+    }
+    if (bad) {
+        r->phase = COPY;
+        return 1;
+    }
+    for (i = 0; i < FRAMES; i++) {
+        float y, left = bus[i], right = bus[i + FRAMES];
+        out_g += 0.002f * (level - out_g);
+        mix += 0.002f * (target - mix);
+        y = wet[i] * out_g;
+        if (y > 1.0f) y = 1.0f;
+        if (y < -1.0f) y = -1.0f;
+        bus[i] = left + mix * (y - left);
+        bus[i + FRAMES] = right + mix * (y - right);
+    }
+    r->in_g = in_g;
+    r->out_g = out_g;
+    r->mix = mix;
+    if (r->warm < WARM)
+        r->warm += FRAMES;
+    return 1;
+}
+
+/* The time of this call, the fuse and the meter's average. */
+static void measure(run_t *r, u32 start, u32 ran)
+{
+    u32 cost = TSCL - start, period = start - r->last;
+
+    r->last = start;
+    if (!ran || r->warm < 2u * FRAMES) {          /* the first period is not known yet */
+        r->over = 0;
+        return;
+    }
+    r->over = cost * 4u > period * 3u ? r->over + 1u : 0u;
+    if (r->over >= TRIP)
+        r->phase = STOPPED;
+    r->cost += cost >> 6;
+    r->period += period >> 6;
+    if (++r->blocks >= WINDOW) {
+        r->avg_cost = r->cost >> 10;
+        r->avg_period = r->period >> 10;
+        r->blocks = r->cost = r->period = 0;
+    }
+}
+
+void Fx_PfNam(u32 *inst, u32 *ctx)
+{
+    float *bus = (float *)ctx[1];
+    volatile u32 *port = *(volatile u32 **)ctx[7];
+    const volatile u32 *src = (const volatile u32 *)ctx[8];
+    volatile knobs_t *k = (volatile knobs_t *)inst[2];
+    const volatile u32 *work = (const volatile u32 *)inst[3];
+    NamState *net;
+    run_t *r;
+    u32 i, base, end, stop, start = TSCL, ran = 0;
+
+    for (i = 0; i < FRAMES; i++)
+        *port = src[i];
+    if (k->ready != READY)                        /* the pedal may call this before init */
+        return;
+    base = end = 0;
+    if (work && !((u32)work & 3u)) {
+        base = (work[0] + 7u) & ~7u;
+        end = work[1];
+    }
+    if (!work || !work[0] || end <= base || end - base < NEED) {
+        scale(bus, 0.25f);
+        return;
+    }
+    net = (NamState *)base;
+    r = (run_t *)(base + NET_BYTES);
+    if (k->restart) {                             /* work memory holds whatever the last effect left there */
+        k->restart = 0;
+        r->phase = COPY;
+        r->avg_cost = r->avg_period = 0;
+    }
+#ifdef READER
+    if (r->phase < STOPPED && k->model != r->model && (r->phase != RUN || r->mix < 0.001f))
+        r->phase = COPY;                          /* another capture; one that plays fades out first */
+#endif
+    switch (r->phase) {
+    case COPY:
+        r->clear = r->warm = r->over = r->blocks = r->cost = r->period = 0;
+        r->mix = 0.0f;
+        r->in_g = r->out_g = 1.0f;
+        r->model = k->model;
+#ifdef READER
+        r->at = r->wait = 0;
+        r->phase = FIND;
+        break;
+    case FIND:
+        r->phase = find(r);
+        break;
+    case LOAD:
+        r->phase = load(r, (u32 *)net->wram);
+        break;
+    case WAIT:
+        if (++r->wait >= RETRY)
+            r->phase = COPY;
+        break;
+#else
+        r->phase = copy_weights((u32 *)net->wram) ? WIPE : STOPPED;
+        break;
+#endif
+    case WIPE:
+        if (r->clear > NAM_HISTORY)
+            r->clear = 0;
+        stop = r->clear + CLEAR < NAM_HISTORY ? r->clear + CLEAR : NAM_HISTORY;
+        for (i = r->clear; i < stop; i++)
+            net->history[i] = 0.0f;
+        r->clear = stop;
+        if (stop == NAM_HISTORY) {
+            net->pos = 0;
+            for (i = 0; i < sizeof(net->lpos) / sizeof(net->lpos[0]); i++)
+                net->lpos[i] = 0;
+            r->phase = RUN;
+        }
+        break;
+    case RUN:
+        ran = play(k, net, r, bus);
+        break;
+    default:
+        scale(bus, 0.25f);
+    }
+    if (ran && k->meter && r->avg_period && r->avg_cost * 100u >= r->avg_period * k->meter)
+        scale(bus, 0.5f);
+    measure(r, start, ran);
+}
+
+static u32 knob(u32 *inst, u32 *ctx, u32 row, u32 max)
+{
+    u32 v = ((get_param_t)ctx[40])(inst[0], row);
+    return v <= max ? v : max;
+}
+
+void Fx_PfNam_edit(u32 *inst, u32 *ctx)
+{
+    volatile knobs_t *k = (volatile knobs_t *)inst[2];
+
+#ifdef READER
+    k->model = knob(inst, ctx, 2, 99);
+    k->input = knob(inst, ctx, 3, 100);
+    k->mix = knob(inst, ctx, 4, 100);
+    k->level = knob(inst, ctx, 5, 150);
+    k->meter = 0;
+#else
+    k->input = knob(inst, ctx, 2, 100);
+    k->mix = knob(inst, ctx, 3, 100);
+    k->level = knob(inst, ctx, 4, 150);
+    k->meter = knob(inst, ctx, 5, 100);
+    k->model = 0;
+#endif
+}
+
+/* also on/off: the history is old by the time the effect comes back on */
+void Fx_PfNam_init(u32 *inst, u32 *ctx)
+{
+    volatile knobs_t *k = (volatile knobs_t *)inst[2];
+
+    TSCL = 0;                                     /* the first write starts the counter; later ones do nothing */
+    Fx_PfNam_edit(inst, ctx);
+    k->restart = 1;
+    k->ready = READY;
+}
+
+extern const row_t PfNam[6];
+extern const images_t effectTypeImageInfo;
+
+const row_t PfNam[6] = {
+    { "OnOff", 1, 0, 0, 0, Fx_PfNam_init, 0, 0, { 0, 0 }, 0, 0 },
+    { LABEL, 0xFFFFFFFF, 0, 1, 0, Fx_PfNam_init, Fx_PfNam, 0, { 0, 0 }, 0, 0 },
+#ifdef READER
+    { "Model", 99, 1, 99, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+#endif
+    { "Input", 100, 50, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+    { "Mix", 100, 100, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+#ifdef READER
+    { "Level", 150, 100, 150, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB | LAST_KNOB | LAST_ROW, 0 },
+#else
+    { "Level", 150, 100, 150, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB, 0 },
+    { "CPU?", 100, 0, 100, 0, Fx_PfNam_edit, 0, 0, { 0, 0 }, KNOB | LAST_KNOB | LAST_ROW, 0 },
+#endif
+};
+const images_t effectTypeImageInfo = {
+    { 24, 30, pic_total }, { 20, 10, pic_category }, { 24, 22, pic_browser }, { 0 }
+};
+
+void Dll_PfNam(dll_t *d)
+{
+    d->rows = 6;
+    d->table = PfNam;
+    d->images = &effectTypeImageInfo;
+}

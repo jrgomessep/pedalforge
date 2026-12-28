@@ -1,0 +1,309 @@
+"""NAM as a G6 effect (g6/build_nam.py, g6/effects/nam_g6.c): the file, and the same C code run on the PC.
+
+Needs a capture (G6_NAM, or ../NAM/A2/Jcm800.nam) and ZoomMultistompZDL; the first class also needs the TI compiler,
+the second one a C compiler: `pip install ziglang`, or G6_CC with a command that builds 32-bit programs."""
+import importlib.util
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "g6"))
+import build_effect  # noqa: E402
+import build_nam  # noqa: E402
+import nam_file  # noqa: E402
+import zd2  # noqa: E402
+
+CAPTURE = Path(os.environ.get("G6_NAM") or ROOT.parent / "NAM" / "A2" / "Jcm800.nam")
+READY = CAPTURE.exists() and build_nam.REPO.exists()
+OTHER = CAPTURE.with_name("90sDualRec-FullRig-Red-Modn-Classic.nam")
+CC = os.environ.get("G6_CC", "").split() or (
+    [sys.executable, "-m", "ziglang", "cc", "-target", "x86-windows-gnu" if os.name == "nt" else "x86-linux-musl"]
+    if importlib.util.find_spec("ziglang") else None)
+try:
+    CGT = build_effect.find_cgt(None)
+except SystemExit:
+    CGT = None
+WARM = 1 + 40 + 512                              # blocks: weights, history, silence through the network
+
+
+def compile_host(work, exe, *extra):
+    (work / "c6x.h").write_text("")
+    subprocess.run([*CC, "-O2", "-ffp-contract=off", "-w", f"-I{work}", f"-I{ROOT / 'g6' / 'effects'}",
+                    str(ROOT / "tests" / "g6_nam_host.c"), *extra, "-o", str(exe)], check=True)
+
+
+def file_memory(files, ready=1, marks=(), used=None):
+    """What the G6 keeps at 0xC1200000: the table and, one right after the other, the files. files: [(name, bytes)]."""
+    rows, data = b"", b""
+    for name, body in files:
+        rows += name.encode().ljust(16, b"\0") + struct.pack("<3I", len(data), len(body), name in marks)
+        data += body
+    head = struct.pack("<4I", ready, len(files), len(data) if used is None else used, 0) + rows
+    return head.ljust(0x6D70, b"\0") + data
+
+
+def network(path, x):
+    """The capture, straight from its file: whole-signal convolutions, float64."""
+    m = json.loads(path.read_text(encoding="utf-8"))
+    if m.get("architecture") == "SlimmableContainer":
+        m = m["config"]["submodels"][0]["model"]
+    layer, w, at = m["config"]["layers"][0], np.asarray(m["weights"], np.float64), 0
+
+    def take(*shape):
+        nonlocal at
+        at += (n := int(np.prod(shape)))
+        return w[at - n:at].reshape(shape)
+
+    def conv(c, v, d):                           # c: out, in, taps (oldest first)
+        k = c.shape[2]
+        past = np.pad(v, ((0, 0), ((k - 1) * d, 0)))
+        return sum(c[:, :, t] @ past[:, t * d:t * d + v.shape[1]] for t in range(k))
+    v, total = take(3)[:, None] * x, 0
+    for k, d in zip(layer["kernel_sizes"], layer["dilations"]):
+        z = conv(take(3, 3, k), v, d) + take(3)[:, None]
+        z = z + take(3)[:, None] * x
+        z = np.where(z < 0, .01 * z, z)
+        total = total + z
+        v = v + take(3, 3) @ z + take(3)[:, None]
+    y = conv(take(3, 16)[None], total, 1)[0] + take(1)
+    return y * take(1)
+
+
+@unittest.skipUnless(READY and CGT, "no capture, kernel generator or TI compiler here")
+class FileTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data, cls.listing, _, cls.tile = build_nam.build(CGT, CAPTURE, "Jcm-800 x")
+
+    def test_file(self):
+        z, _ = zd2.check(self.data)
+        self.assertEqual((z.name, z.id, z.load), ("NAM JCM800", 0x07001003, 150.0))
+        self.assertLess(z.load, 310)
+        self.assertEqual(build_nam.build(CGT, CAPTURE, "JCM800")[0], self.data)      # the same file every time
+
+    def test_reader(self):
+        data, listing, _, _ = build_nam.build(CGT, CAPTURE)
+        z, _ = zd2.check(data)
+        self.assertEqual((z.name, z.id, z.load), ("NAM LOADER", 0x07001004, 150.0))
+        self.assertEqual(build_nam.build(CGT, OTHER)[0], data)       # the capture given leaves no trace
+        self.assertIn("LDNW", listing)                               # files are not aligned
+
+    def test_interrupt_rules(self):
+        code = self.listing.split("DATA Section")[0]
+        build_nam.check_interrupts(code)
+        for bad in (code.replace(" DINT", " NOP", 1), code.replace("IRP,B15", "ILC,B15", 1)):
+            with self.assertRaises(zd2.Zd2Error):
+                build_nam.check_interrupts(bad)
+
+
+@unittest.skipUnless(READY and CC, "no capture, kernel generator or C compiler here")
+class SoundTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.work = work = Path(cls.tmp.name)
+        build_nam.write_sources(work, CAPTURE)
+        cls.exe = work / "host.exe"
+        compile_host(work, cls.exe, str(work / "nam_weights_g6.c"))
+        t = np.arange(16 * 2600) / 44100         # just under a second
+        cls.x = (.25 * np.sin(2 * np.pi * 110 * t) + .1 * np.sin(2 * np.pi * 1870 * t)).astype("<f4")
+        cls.x.tofile(work / "in.f32")
+
+    def play(self, knobs=(50, 100, 100, 0), cost=50000, period=165000, memory=705600, toggle=0):
+        out = self.work / f"{self.id()}.f32"
+        r = subprocess.run([str(self.exe), str(self.work / "in.f32"), str(out),
+                            *map(str, (*knobs, cost, period, memory, toggle))], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.need = int(r.stdout)
+        return np.fromfile(out, "<f4")
+
+    def network(self, gain=1.0, start=WARM):
+        x = self.x.astype(np.float64) * gain
+        x[:16 * start] = 0                       # the network hears silence until it is warm
+        return np.clip(network(CAPTURE, x), -1, 1)
+
+    def test_plays_the_capture(self):
+        y, ref = self.play(), self.network()
+        dry = 16 * WARM
+        np.testing.assert_array_equal(y[:dry], self.x[:dry])               # dry sound while it starts
+        tail = slice(16 * 2000, None)                                      # the fade to wet is over
+        self.assertGreater(np.abs(ref[tail]).max(), .05)
+        self.assertLess(np.abs(y[tail] - ref[tail]).max(), 1e-3)
+
+    def test_input_and_level(self):
+        y, ref = self.play(knobs=(25, 100, 50, 0)), .5 * self.network(.25)
+        tail = slice(16 * 2000, None)
+        self.assertLess(np.abs(y[tail] - ref[tail]).max(), 1e-3)
+
+    def test_mix_zero_is_the_dry_sound(self):
+        np.testing.assert_array_equal(self.play(knobs=(50, 0, 100, 0)), self.x)
+
+    def test_meter(self):                        # 50000 / 165000 = 30.3%
+        full, tail = self.play(), slice(16 * 2000, None)
+        np.testing.assert_allclose(self.play(knobs=(50, 100, 100, 30))[tail], .5 * full[tail], atol=1e-6)
+        np.testing.assert_array_equal(self.play(knobs=(50, 100, 100, 31))[tail], full[tail])
+
+    def test_fuse(self):
+        y = self.play(cost=130000)
+        np.testing.assert_allclose(y[16 * 700:], .25 * self.x[16 * 700:], atol=1e-7)
+        np.testing.assert_array_equal(self.play(cost=120000), self.play())
+
+    def test_little_memory(self):
+        self.play()
+        for memory in (0, 1000, self.need - 1):
+            np.testing.assert_allclose(self.play(memory=memory), .25 * self.x, atol=1e-7)
+        self.assertGreater(np.abs(self.play(memory=self.need + 8) - .25 * self.x).max(), .01)
+
+    def test_on_off_starts_again(self):
+        y = self.play(toggle=1500)
+        np.testing.assert_array_equal(y[16 * 1499:16 * (1499 + WARM)], self.x[16 * 1499:16 * (1499 + WARM)])
+        self.assertLess(np.abs(y[-1600:] - self.network(start=1499 + WARM)[-1600:]).max(), .02)
+
+
+@unittest.skipUnless(READY and CC and OTHER.exists(), "no captures, kernel generator or C compiler here")
+class ReaderTest(unittest.TestCase):
+    """NAM LOADER against a made-up copy of the pedal's file memory."""
+    RETRY = 2048
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.work = work = Path(cls.tmp.name)
+        build_nam.write_sources(work, CAPTURE, build_nam.READER)
+        cls.exe = work / "host.exe"
+        compile_host(work, cls.exe, "-DREADER")
+        cls.one, cls.two = build_nam.capture_file(CAPTURE), build_nam.capture_file(OTHER, "Rectifier")
+        t = np.arange(16 * 5000) / 44100
+        cls.x = (.25 * np.sin(2 * np.pi * 110 * t) + .1 * np.sin(2 * np.pi * 1870 * t)).astype("<f4")
+        cls.x.tofile(work / "in.f32")
+
+    def files(self, *captures):
+        """The pedal's own files around the captures, of odd sizes."""
+        stock = [(f"FX{k}.ZD2", bytes([k % 251]) * (302 + 2 * k - (k > 0))) for k in range(518)]
+        return stock[:300] + list(captures) + stock[300:]
+
+    def play(self, memory, *events, model=1, cost=50000):
+        out = self.work / "out.f32"
+        for k, m in enumerate([memory, *(e[1] for e in events if isinstance(e[1], bytes))]):
+            (self.work / f"m{k}").write_bytes(m)
+        k, args = 0, []
+        for block, what in events:
+            if isinstance(what, bytes):
+                k += 1
+                what = f"t={self.work / f'm{k}'}"
+            args.append(f"{block}:{what}")
+        r = subprocess.run([str(self.exe), str(self.work / "in.f32"), str(out), *map(str, (
+            model, 50, 100, 100, cost, 165000, 705600, 0)), str(self.work / "m0"), *args], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return np.fromfile(out, "<f4")
+
+    def assertPlays(self, y, capture, blocks=600):
+        """The network sees silence before it is warm: at the end, only its last ~140 ms matter."""
+        n = 16 * blocks
+        ref = np.clip(network(capture, self.x.astype(np.float64)), -1, 1)[-n:]
+        self.assertGreater(np.abs(ref).max(), .05)
+        self.assertLess(np.abs(y[-n:] - ref).max(), 2e-3)
+
+    def assertDry(self, y):
+        np.testing.assert_array_equal(y, self.x[:len(y)])
+
+    def test_plays_the_capture_of_each_number(self):
+        memory = file_memory(self.files(("PNAM02.ZD2", self.two), ("PNAM41.ZD2", self.one)))
+        at = struct.unpack_from("<I", memory, 0x10 + 28 * 300 + 16)[0]
+        self.assertTrue(at % 4)                                      # a position the DSP cannot read the plain way
+        self.assertPlays(self.play(memory, model=2), OTHER)
+        y = self.play(memory, model=41)
+        self.assertPlays(y, CAPTURE)
+        self.assertDry(y[:16 * 560])
+
+    def test_no_capture_is_the_dry_sound(self):
+        full = self.files(("PNAM01.ZD2", self.one))
+        short, tag = self.one[:-4], b"XNAM" + self.one[4:]
+        old = self.one[:8] + b"\2" + self.one[9:]
+        flipped = bytearray(self.one)
+        flipped[3000] ^= 1
+        swapped = self.one[:40] + self.one[44:48] + self.one[40:44] + self.one[48:]
+        cases = {"no table": bytes(0x7000), "none": file_memory(self.files()), "being rebuilt": file_memory(full, ready=0),
+                 "not valid": file_memory(full, marks=("PNAM01.ZD2",)), "past the end": file_memory(full, used=1000),
+                 "too much": file_memory(full, used=1 << 30),
+                 "other firmware": b"\1\0\0\0" + b"\xff" * 0x7000}
+        for name, body in (("short", short), ("tag", tag), ("version", old), ("flipped", bytes(flipped)), ("swapped", swapped)):
+            cases[name] = file_memory(self.files(("PNAM01.ZD2", body)))
+        for name, memory in cases.items():
+            with self.subTest(name):
+                self.assertDry(self.play(memory))
+        with self.subTest("other number"):
+            self.assertDry(self.play(file_memory(full), model=10))
+        with self.subTest("0"):
+            self.assertDry(self.play(file_memory(full), model=0))
+
+    def test_capture_that_arrives_later(self):
+        empty, full = file_memory(self.files()), file_memory(self.files(("PNAM01.ZD2", self.one)))
+        y = self.play(empty, (1000, file_memory(self.files(), ready=0)), (1100, full))
+        self.assertDry(y[:16 * self.RETRY])
+        self.assertPlays(y, CAPTURE)
+
+    def test_table_rebuilt_while_loading(self):
+        full = file_memory(self.files(("PNAM01.ZD2", self.one)))
+        moved = file_memory(self.files(("PNAM02.ZD2", self.two), ("PNAM01.ZD2", self.one)))
+        for block in range(18, 30):                                  # it is found at ~20 and copied in 8 blocks
+            y = self.play(full, (block, moved))
+            self.assertPlays(y, CAPTURE)
+
+    def test_already_loaded_needs_the_files_no_more(self):
+        full = file_memory(self.files(("PNAM01.ZD2", self.one)))
+        np.testing.assert_array_equal(self.play(full, (100, bytes(0x7000))), self.play(full))
+
+    def test_turning_model(self):
+        memory = file_memory(self.files(("PNAM01.ZD2", self.one), ("PNAM02.ZD2", self.two)))
+        still = self.play(memory)
+        y = self.play(memory, (2000, "2=2"))
+        np.testing.assert_array_equal(y[:16 * 1999], still[:16 * 1999])
+        self.assertLess(np.abs(np.diff(y)).max(), 1.5 * np.abs(np.diff(still)).max() + .02)      # no click
+        self.assertPlays(y, OTHER)
+        gone = self.play(memory, (2000, "2=50"))                     # a number without a capture
+        self.assertDry(gone[:16]), np.testing.assert_array_equal(gone[-1600:], self.x[-1600:])
+        fast = self.play(memory, *[(2000 + 3 * k, f"2={k}") for k in range(2, 60)], (2300, "2=2"))
+        self.assertPlays(fast, OTHER)
+
+    def test_fuse(self):
+        y = self.play(file_memory(self.files(("PNAM01.ZD2", self.one))), cost=130000)
+        np.testing.assert_allclose(y[-1600:], .25 * self.x[-1600:], atol=1e-7)
+
+
+class NamFileTest(unittest.TestCase):
+    def test_file(self):
+        w = np.linspace(-1, 1, nam_file.WEIGHTS, dtype="<f4")
+        data = nam_file.pack("5150 Red ~ a very long name", w)
+        self.assertEqual((len(data), struct.unpack_from("<I", data, 4)[0]), (7524, 7516))    # one block, exactly
+        name, back = nam_file.parse(data)
+        self.assertEqual(name, "5150 Red ~ a ver")
+        np.testing.assert_array_equal(back, w)
+        for bad in (data[:-1], data + b"\0", b"ZDLF" + data[4:], data[:4] + b"\xff" + data[5:], data[:-1] + b"\0"):
+            with self.assertRaises(nam_file.NamFileError):
+                nam_file.parse(bad)
+        w[5] = np.nan
+        for name, bad in (("x", w), ("x", w[:-1]), ("é", np.zeros(nam_file.WEIGHTS))):
+            with self.assertRaises(nam_file.NamFileError):
+                nam_file.pack(name, bad)
+
+    def test_numbers(self):
+        self.assertEqual(nam_file.file_name(7), "PNAM07.ZD2")
+        self.assertEqual([nam_file.slot_of(n) for n in ("PNAM07.ZD2", "PNAM00.ZD2", "PNAM7.ZD2", "COMP.ZD2")], [7, None, None, None])
+        for bad in (0, 100):
+            with self.assertRaises(nam_file.NamFileError):
+                nam_file.file_name(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

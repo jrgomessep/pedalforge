@@ -5,7 +5,11 @@
     python g6/g6_write.py install PFPASS.ZD2 --backup DIR   checks everything, writes nothing
     python g6/g6_write.py install PFPASS.ZD2 --backup DIR --write
     python g6/g6_write.py remove PFPASS.ZD2 --backup DIR --write
+    python g6/g6_write.py captures                          lists the captures of NAM LOADER; only reads
 
+A capture for NAM LOADER (PNAM01.ZD2 .. PNAM99.ZD2, from build_nam.py --slot) goes in and out the same way, but it is not an
+effect: the effect list is not touched.
+A .ZIC with the same name next to the .ZD2 is its picture in the chain view: it is installed and removed with it.
 Stock files are never touched, except the effect list FLST_SEQ.ZT2. Close Guitar Lab, and do not unplug or turn
 off the pedal while it writes. Never save a patch with an effect still being tested: the pedal loads the last
 patch when it turns on, and an effect that crashes could keep it from starting.
@@ -32,7 +36,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "loader")]
+import nam_file                                               # noqa: E402
 import zd2                                                    # noqa: E402
+import zic                                                    # noqa: E402
 import zoom_usb                                               # noqa: E402
 from g6_read import (FILE_CLOSE, FILE_LIST, FILE_STATUS, HEAD, NOT_FOUND, PATCHES, G6Error, Reader,   # noqa: E402
                      crc5, file_reply, file_request, is_read, number, result)
@@ -55,6 +61,10 @@ class Unresolved(G6Error):
 
 def error(code):
     return f"{ERRORS.get(code, 'error')} ({code})"
+
+
+def picture_name(name):
+    return name.rsplit(".", 1)[0] + ".ZIC"
 
 
 def ours(effect_id):
@@ -127,14 +137,14 @@ def without_effect(data, name):
 # ---- the pedal ---------------------------------------------------------------------------------------------
 
 class Writer(Reader):
-    """Reader plus the write requests, only for the effect list and for the one file given."""
+    """Reader plus the write requests, only for the effect list, the one effect given and its picture."""
 
     def __init__(self, port, name):
         super().__init__(port)
         file_request(name)                                    # raises on a bad name
         if not re.fullmatch(r"[A-Z0-9_\-]{1,8}\.ZD2", name):
             raise ValueError(f"not an effect file name: {name!r}")
-        self.name, self.writable = name, (name, FILE_LIST)
+        self.name, self.writable = name, (name, picture_name(name), FILE_LIST)
         self.stuck = False                                    # the lock may still be taken: another open would hang
 
     def send(self, body):
@@ -285,25 +295,98 @@ def no_interrupt():
         signal.signal(signal.SIGINT, old)
 
 
-def change(port, name, backup, data=None, write=False, log=print):
-    """Installs data as `name` (a new file, or a new build of one of ours), or removes it when data is None."""
+def survey(r, saved, known=()):
+    """(files, effect list, {file: id} of the list, our effects in it). Raises if a file that is not ours is not in the backup."""
+    files, old = r.files(), r.file(FILE_LIST)
+    listed = entries(list_rows(old))
+    mine = {n for n, i in listed.items() if ours(i)}
+    known = set(known) | mine | {picture_name(n) for n in mine}
+    if lost := [n for n, size in files.items() if n not in known and not nam_file.slot_of(n) and saved.get(n) != size]:
+        raise G6Error(f"not in the backup, make a new one: {', '.join(lost[:5])}")
+    return files, old, listed, mine
+
+
+def check_firmware(r):
+    _, version = r.identify()
+    if version != FIRMWARE:
+        raise G6Error(f"firmware {version}: only {FIRMWARE} is known")
+
+
+def change_capture(port, name, backup, data=None, write=False, log=print):
+    """Installs a capture for NAM LOADER (or a new one with the same number), or removes it when data is None."""
     r = Writer(port, name)
+    r.writable = (name,)                                      # never the effect list
+    if nam_file.slot_of(name) is None:
+        raise G6Error(f"{name} is not the name of a capture file")
+    saved = load_backup(backup)
+    title = nam_file.parse(data)[0] if data is not None else None
+    check_firmware(r)
+    with r:
+        files, *_ = survey(r, saved)
+        there = name in files
+        if there and r.file(name)[:4] != nam_file.MAGIC:
+            raise G6Error(f"{name} on the pedal is not a capture")
+        if data is None and not there:
+            raise G6Error(f"{name} is not on the pedal")
+        if data is not None and (free := r.free()) < (need := len(data) + SPARE):
+            raise G6Error(f"{free} bytes free on the pedal, {need} needed")
+        log(f"{name}: {f'install {title!r}' if data else 'remove'}{' (replaces the one there)' if data and there else ''}")
+        if not write:
+            log("checks OK, nothing written (use --write)")
+            return False
+        before = [e["file"] for e in r.effects()]
+        log("writing: do not unplug or turn off the pedal")
+        with no_interrupt():
+            try:
+                if there:
+                    r.delete(name)
+                if data is not None:
+                    r.upload(name, data)
+                    log(f"{name} written and read back")
+                r.reload()
+                after = [e["file"] for e in r.effects()]
+            except (G6Error, zoom_usb.FlashError) as e:
+                raise Unresolved(f"{e}\nThe effect list was not touched. A file that was not closed is not recorded. Wait a "
+                                 "minute, turn the pedal off and on, and run this program again without --write.") from e
+        if after != before:
+            raise G6Error("the pedal's effects are not the same as before: turn it off and on and look")
+    log("done")
+    return True
+
+
+def captures(port):
+    """[(number, name)] of the captures on the pedal. Only reads."""
+    out = []
+    with Reader(port) as r:
+        for name in sorted(n for n in r.files() if nam_file.slot_of(n)):
+            try:
+                title = nam_file.parse(r.file(name))[0]
+            except nam_file.NamFileError as e:
+                title = f"({e})"
+            out.append((nam_file.slot_of(name), title))
+    return out
+
+
+def change(port, name, backup, data=None, write=False, log=print, picture=None):
+    """Installs data as `name` (a new file, or a new build of one of ours), or removes it when data is None.
+    picture: its .ZIC; None leaves the one on the pedal, and removing the effect removes it."""
+    if nam_file.slot_of(name):
+        raise G6Error(f"{name} is a name kept for captures")
+    r, pic = Writer(port, name), picture_name(name)
     saved = load_backup(backup)
     z = None
     if data is not None:
         z, _ = zd2.check(data)
         if not ours(z.id):
             raise G6Error(f"id {z.id:08x} is not one of ours")
-    _, version = r.identify()
-    if version != FIRMWARE:
-        raise G6Error(f"firmware {version}: only {FIRMWARE} is known")
+    if picture is not None and zic.decode(picture)[:2] != (zic.WIDTH, zic.HEIGHT):
+        raise G6Error("the picture must be 50 x 71")
+    if pic in saved and name not in saved:
+        raise G6Error(f"{pic} is a stock picture")
+    check_firmware(r)
     with r:
         # everything up to "writing" only reads
-        files, old = r.files(), r.file(FILE_LIST)
-        listed = entries(list_rows(old))
-        mine = {n for n, i in listed.items() if ours(i)}
-        if lost := [n for n, size in files.items() if n not in mine | {name} and saved.get(n) != size]:
-            raise G6Error(f"not in the backup, make a new one: {', '.join(lost[:5])}")
+        files, old, listed, mine = survey(r, saved, (name, pic))
         if name in files:
             current = r.file(name)
             if not ours(zd2.Zd2.parse(current).id):
@@ -315,7 +398,7 @@ def change(port, name, backup, data=None, write=False, log=print):
         new = without_effect(old, name)
         if z:
             new = with_effect(new, name, z.header[0x59:0x5D].decode("ascii"), z.id)
-            need, free = len(data) + len(new) + SPARE, r.free()
+            need, free = len(data) + len(picture or b"") + len(new) + SPARE, r.free()
             if free < need:
                 raise G6Error(f"{free} bytes free on the pedal, {need} needed")
         ids = {i for i in (z and z.id, listed.get(name), name in files and zd2.Zd2.parse(current).id) if i}
@@ -323,7 +406,7 @@ def change(port, name, backup, data=None, write=False, log=print):
             if used := patches_using(r, i):
                 raise G6Error(f"stored patches use this effect, take it out of them first: {used}")
         log(f"{name}: {'install, ' + str(len(data)) + ' bytes' if z else 'remove'}"
-            f"{' (replaces the one there)' if z and name in files else ''}; effect list "
+            f"{' (replaces the one there)' if z and name in files else ''}{'; with picture' if z and picture else ''}; effect list "
             f"{'changes' if new != old else 'stays'}")
         if not write:
             log("checks OK, nothing written (use --write)")
@@ -337,11 +420,16 @@ def change(port, name, backup, data=None, write=False, log=print):
                     r.delete(name)
                     r.upload(name, data)
                     log(f"{name} written and read back")
+                    if picture:
+                        r.delete(pic)
+                        r.upload(pic, picture)
+                        log(f"{pic} written and read back")
                 if new != old:
                     r.replace_list(new, log)
                     log("effect list written and read back")
                 if not z:
                     r.delete(name)
+                    r.delete(pic)
             except (G6Error, zoom_usb.FlashError) as e:
                 raise Unresolved(f"{e}\n{state(r, old)}") from e
             try:
@@ -373,15 +461,27 @@ def state(r, old):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("action", choices=("install", "remove"))
-    ap.add_argument("file", type=Path, help="the .ZD2 (its name is the name on the pedal)")
-    ap.add_argument("--backup", type=Path, required=True, help="folder made by g6_read.py --all")
+    ap.add_argument("action", choices=("install", "remove", "captures"))
+    ap.add_argument("file", type=Path, nargs="?", help="the .ZD2 (its name is the name on the pedal)")
+    ap.add_argument("--backup", type=Path, help="folder made by g6_read.py --all")
     ap.add_argument("--write", action="store_true", help="really write; without it only the checks run")
     a = ap.parse_args()
+    if a.action != "captures" and not (a.file and a.backup):
+        ap.error("a file and --backup are needed")
     try:
+        if a.action == "captures":
+            with zoom_usb.MidiPort("G6") as port:
+                print("\n".join(f"{n:2d}  {title}" for n, title in captures(port)) or "no captures on the pedal")
+            return
+        name = a.file.name.upper()
         data = a.file.read_bytes() if a.action == "install" else None
+        picture = a.file.with_suffix(".ZIC")
+        picture = picture.read_bytes() if data is not None and picture.exists() else None
         with zoom_usb.MidiPort("G6") as port:
-            change(port, a.file.name.upper(), a.backup, data, a.write)
+            if nam_file.slot_of(name):
+                change_capture(port, name, a.backup, data, a.write)
+            else:
+                change(port, name, a.backup, data, a.write, picture=picture)
     except (OSError, G6Error, zoom_usb.FlashError, ValueError) as e:
         sys.exit(f"ERROR: {e}")
 

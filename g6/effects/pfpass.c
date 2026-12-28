@@ -9,22 +9,10 @@
 #define FRAMES 16
 
 typedef unsigned int u32;
-typedef struct {                                  /* 0x38 bytes */
-    char name[12];
-    u32 max, def, pedal_max, r18;
-    void (*handler)(u32 *inst, u32 *ctx);         /* row 0: on/off, row 1: init */
-    void (*audio)(u32 *inst, u32 *ctx);           /* row 1 only */
-    void *text;
-    u32 r24[2], flags, r34;
-} row_t;
-typedef struct { u32 w, h; const unsigned char *bits; } image_t;
-typedef struct { image_t total, category, browser; u32 rest[67]; } images_t;                  /* 0x130 bytes */
-typedef struct { unsigned char rows; const row_t *table; u32 r8; const images_t *images; } dll_t;
-
 #ifndef LABEL
 #define LABEL "PF Pass"                            /* pfhalf.c sets its own, and GAIN */
 #endif
-#include "pfpass_art.h"                           /* picture, category, browser: from build_effect.py */
+#include "pftable.h"
 
 void Fx_PfPass(u32 *inst, u32 *ctx)
 {
@@ -52,7 +40,7 @@ extern const images_t effectTypeImageInfo;
 
 const row_t PfPass[2] = {
     { "OnOff", 1, 0, 0, 0, Fx_PfPass_none, 0, 0, { 0, 0 }, 0, 0 },
-    { LABEL, 0xFFFFFFFF, 0, 1, 0, Fx_PfPass_none, Fx_PfPass, 0, { 0, 0 }, 0, 0 },
+    { LABEL, 0xFFFFFFFF, 0, 1, 0, Fx_PfPass_none, Fx_PfPass, 0, { 0, 0 }, LAST_KNOB | LAST_ROW, 0 },
 };
 const images_t effectTypeImageInfo = {
     { 24, 30, pic_total }, { 20, 10, pic_category }, { 24, 22, pic_browser }, { 0 }

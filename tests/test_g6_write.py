@@ -11,8 +11,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "g6"), str(ROOT / "loader"), str(ROOT / "tests")]
 import g6_read  # noqa: E402
 import g6_write  # noqa: E402
+import nam_file  # noqa: E402
 import ptcf  # noqa: E402
 import zd2  # noqa: E402
+import zic  # noqa: E402
 import zoom_usb  # noqa: E402
 from test_g6_read import COMP, FakeG6, make  # noqa: E402
 
@@ -177,9 +179,9 @@ class WriterTest(unittest.TestCase):
         self.addCleanup(p.stop)
         g6_read.save_all(Pedal(), self.dir, log=lambda s: None)
 
-    def change(self, port, data=None, name=NAME, write=True):
+    def change(self, port, data=None, name=NAME, write=True, picture=None):
         self.log = []
-        return g6_write.change(port, name, self.dir, data, write, self.log.append)
+        return g6_write.change(port, name, self.dir, data, write, self.log.append, picture)
 
     def test_full_backup(self):
         sums = json.loads((self.dir / "files.json").read_text())
@@ -205,6 +207,23 @@ class WriterTest(unittest.TestCase):
         self.assertEqual(port.stored, Pedal().stored)
         self.assertEqual(port.sent[-1][4:-1], g6_read.PC_OFF)
         self.assertFalse(port.hung)
+
+    def test_picture(self):
+        port, tile, other = Pedal(), zic.nam_tile("JCM800"), zic.nam_tile("5150")
+        self.change(port, effect(), picture=tile)
+        self.assertEqual(port.stored["PFPASS.ZIC"], tile)
+        self.assertNotIn(b"PFPASS.ZIC", port.stored[LIST])
+        self.change(port, effect(), picture=other)
+        self.change(port, effect(size=2500))                   # no picture given: the old one stays
+        self.assertEqual(port.stored["PFPASS.ZIC"], other)
+        self.change(port, effect(0x07001001), "PFHALF.ZD2")    # ours, although it is not in the backup
+        self.change(port, name="PFHALF.ZD2")
+        self.change(port)
+        self.assertEqual(port.stored, Pedal().stored)
+        with self.assertRaises(zic.ZicError):
+            self.change(port, effect(), picture=tile[:-1])
+        with self.assertRaisesRegex(g6_write.Unresolved, "list on the pedal is unchanged"):
+            self.change(Pedal(fail={("close", 2): -3}), effect(), picture=tile)
 
     def test_refusals(self):
         used = Pedal()
@@ -297,6 +316,54 @@ class WriterTest(unittest.TestCase):
             with self.assertRaisesRegex(g6_read.G6Error, "refused"):
                 w.send(body)
         self.assertEqual(w.port.sent, [])
+
+    def test_capture(self):
+        port, log = Pedal(), []
+        port.shown = ["COMP.ZD2", "STOCK.ZD2"]                       # as after a reload
+        first, second = (nam_file.pack(n, [v] * nam_file.WEIGHTS) for n, v in (("Jcm800", .5), ("5150 Red", .25)))
+
+        def go(data, write=True, name="PNAM07.ZD2"):
+            return g6_write.change_capture(port, name, self.dir, data, write, log.append)
+        self.assertFalse(go(first, write=False))
+        self.assertEqual(port.writes(), [])
+        self.assertTrue(go(first))
+        self.assertTrue(go(second))
+        self.assertTrue(go(first, name="PNAM12.ZD2"))
+        self.assertEqual(port.stored, {**Pedal().stored, "PNAM07.ZD2": second, "PNAM12.ZD2": first})
+        self.assertEqual(g6_write.captures(port), [(7, "5150 Red"), (12, "Jcm800")])
+        self.assertTrue(self.change(port, effect()))                 # captures do not get in the way of an effect
+        self.change(port)
+        go(None)
+        go(None, name="PNAM12.ZD2")
+        self.assertEqual(port.stored, Pedal().stored)
+        self.assertFalse(port.hung)
+
+    def test_capture_refused(self):
+        good = nam_file.pack("x", [.5] * nam_file.WEIGHTS)
+        stock = Pedal()
+        stock.stored["PNAM07.ZD2"] = effect()
+        for port, name, data in ((Pedal(), "PNAM07.ZD2", good + b"\0"), (Pedal(), "PNAM07.ZD2", effect()),
+                                 (Pedal(), "COMP.ZD2", good), (Pedal(), "COMP.ZD2", None), (Pedal(), "PNAM07.ZD2", None),
+                                 (Pedal(room=50000), "PNAM07.ZD2", good), (stock, "PNAM07.ZD2", good)):
+            with self.assertRaises((g6_read.G6Error, nam_file.NamFileError)):
+                g6_write.change_capture(port, name, self.dir, data, True, lambda s: None)
+            self.assertEqual(port.writes(), [])
+        with self.assertRaises(g6_read.G6Error):
+            self.change(Pedal(), effect(), name="PNAM07.ZD2")
+
+    def test_capture_that_changes_the_effects(self):
+        port = Pedal()                                               # COMP.ZD2 alone before the reload, both after
+        with self.assertRaisesRegex(g6_read.G6Error, "not the same as before"):
+            g6_write.change_capture(port, "PNAM07.ZD2", self.dir, nam_file.pack("x", [.5] * nam_file.WEIGHTS), True, lambda s: None)
+
+    def test_capture_failures_leave_nothing(self):
+        good = nam_file.pack("x", [.5] * nam_file.WEIGHTS)
+        for fail in ({("block", 3): -3}, {("block", 3): -4}, {("close", 1): -3}, {("create", 1): -1}):
+            port = Pedal(fail=fail)
+            with self.assertRaisesRegex(g6_write.Unresolved, "not touched"):
+                g6_write.change_capture(port, "PNAM07.ZD2", self.dir, good, True, lambda s: None)
+            self.assertEqual(port.stored, Pedal().stored)
+            self.assertFalse(port.hung)
 
     def test_bad_effect_lists(self):
         for bad in (b"", FLST[:-1], FLST[26:], FLST[:26 * 5] + bytes(26 * 3), bytes(26) + FLST,

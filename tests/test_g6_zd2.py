@@ -84,6 +84,23 @@ class PassTest(unittest.TestCase):
         with self.assertRaisesRegex(zd2.Zd2Error, "arithmetic"):
             build_effect.check_pass(data, listing.replace("MPYSP", "ADDSP", 1), build_effect.HALF)
 
+    def test_load(self):
+        fx = build_effect.LOAD
+        data, listing = build_effect.build(CGT, fx)
+        z, e = zd2.check(data)
+        self.assertEqual((z.name, z.id), ("PF Load", 0x07001002))
+        self.assertIn(b'"name":"Load"', z.parts[b"PRME"])
+        first = min(v for _, t, v in e.relocs if t == 9 and v >= zd2.CONST_AT and e.read(v, 6) == b"OnOff\0")
+        self.assertEqual(zd2.table(e, first, 3)[2][:3], ("Load", 90, 0))         # off by default
+        self.assertEqual(build_effect.burn_cycles(listing), 8)
+        self.assertEqual([e.word(first + zd2.ENTRY * k + 0x30) for k in range(3)], [0, 0, 0x16])
+        for bad, why in ((listing.replace("NOP           1", "NOP           2"), "burn loop"),
+                         (listing.replace("MPYSP.M1 ", "CALLP.S2 ", 1), "must not call"),
+                         (listing.replace("LDW.D2T1      *B4[7],A5", "LDW.D2T1      *B15[7],A5"), "must not call")):
+            self.assertNotEqual(bad, listing)
+            with self.assertRaisesRegex(zd2.Zd2Error, why):
+                build_effect.check_pass(data, bad, fx)
+
     def test_checks_refuse_a_broken_effect(self):
         z = zd2.Zd2.parse(self.data)
         head = bytearray(z.header)
