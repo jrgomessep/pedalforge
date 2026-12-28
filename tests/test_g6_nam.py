@@ -106,6 +106,14 @@ class FileTest(unittest.TestCase):
         self.assertEqual((z.name, z.id, z.header[0x58]), ("NAM LITE", 0x04001005, 1))
         self.assertEqual(zic.decode(tile)[:2], (50, 71))
 
+    def test_loads(self):
+        for fx in (build_nam.READER, build_nam.LITE):
+            full, small = (zd2.check(build_nam.build(CGT, CAPTURE, fx=fx, load=k)[0])[0] for k in ("full", "small"))
+            self.assertEqual((full.load, small.load), (150.0, 113.0))
+            self.assertEqual((full.id, full.name), (small.id, small.name))
+            full.parts[b"INFO"] = full.parts[b"INFO"][:16] + small.parts[b"INFO"][16:]      # nothing else may differ
+            self.assertEqual(full.to_bytes(), small.to_bytes())
+
     def test_interrupt_rules(self):
         code = self.listing.split("DATA Section")[0]
         build_nam.check_interrupts(code)

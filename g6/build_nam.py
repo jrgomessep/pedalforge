@@ -5,6 +5,7 @@
     python g6/build_nam.py CAPTURE.nam --slot 7 [--name "5150 Red"] [-o FOLDER]     a file for NAM LOADER: PNAM07.ZD2
     python g6/build_nam.py CAPTURE.nam --reader [-o PFREAD.ZD2]                     NAM LOADER itself (any capture will do)
     python g6/build_nam.py CAPTURE.nam --lite [-o PFLITE.ZD2]                       NAM LITE: one block of the chain, fewer knobs
+    ... --reader or --lite, with --load small                                       leaves room for more effects (see LOADS)
 
 The first form makes one effect per capture, called NAM and the capture's name, up to 6 letters or digits (the pedal shows 10 in
 all). NAM LOADER plays the captures stored as separate files, picked by number with its Model knob: see nam_file.py.
@@ -31,9 +32,12 @@ import zd2                                                    # noqa: E402
 import zic                                                    # noqa: E402
 
 REPO = Path(os.environ.get("ZOOM_MULTISTOMP_ZDL") or ROOT.parent / "Ferramentas" / "ZoomMultistompZDL")
-# load: the pedal refuses a patch that reaches 310. Estimated from the G3 (98 on average, 120 to 149 at worst),
-# to be replaced by what the G6 measures.
-NAM = be.Effect("pfnam", "PfNam", "PF NAM", 0x07001003, 150.0, "PedalForge: NAM A2 Lite capture.", 0, (
+# load: the pedal refuses a patch that reaches 310, and shows load / 310 as the effect's DSP use. It changes nothing in the
+# sound, only what still fits next to the effect. Both were played for 30 minutes on a real G6 in a chain near the limit:
+#   full  (shown as 48%): analog output and USB audio clean
+#   small (shown as 36%): analog output clean, but USB audio drops out in heavy chains. 109 (35%) clicked on the output.
+LOADS = {"full": 150.0, "small": 113.0}
+NAM = be.Effect("pfnam", "PfNam", "PF NAM", 0x07001003, LOADS["full"], "PedalForge: NAM A2 Lite capture.", 0, (
     ("Input", "Level into the capture. 50 leaves it unchanged."),
     ("Mix", "Balance between the dry sound and the capture."),
     ("Level", "Output level of the capture. 100 leaves it unchanged."),
@@ -210,8 +214,8 @@ def blocks(fx):
     return 2 if len(fx.knobs) > 4 else 1
 
 
-def build(cgt, capture, name=None, fx=READER):
-    """(.ZD2, disassembly, metadata, .ZIC). Without a name: fx, NAM LOADER or NAM LITE."""
+def build(cgt, capture, name=None, fx=READER, load="full"):
+    """(.ZD2, disassembly, metadata, .ZIC). Without a name: fx, NAM LOADER or NAM LITE. load: a key of LOADS."""
     if name is not None:
         fx = NAM._replace(label=f"NAM {short_name(name)}")
     tile = zic.loader_tile() if blocks(fx) == 2 else zic.nam_tile(fx.label[4:])
@@ -219,7 +223,7 @@ def build(cgt, capture, name=None, fx=READER):
         bits, meta = write_sources(Path(tmp), capture, fx)
         elf, listing = compile_nam(cgt, Path(tmp), fx)
     data = zd2.new(elf=elf, effect_id=fx.id, name=fx.label, group=GROUPS[fx.id >> 24], icon=zd2.bitmap(fx.picture), text=fx.text,
-                   load=fx.load, params=be.params_text(fx.knobs), colour=bytes.fromhex("ffe500"), blocks=blocks(fx)).to_bytes()
+                   load=LOADS[load], params=be.params_text(fx.knobs), colour=bytes.fromhex("ffe500"), blocks=blocks(fx)).to_bytes()
     check_nam(data, listing, bits, fx)
     return data, listing, meta, tile
 
@@ -231,11 +235,14 @@ def main():
     kind.add_argument("--slot", type=int, help="make a file for NAM LOADER, with this number (1 to 99)")
     kind.add_argument("--reader", action="store_true", help="make NAM LOADER")
     kind.add_argument("--lite", action="store_true", help="make NAM LITE")
+    ap.add_argument("--load", choices=LOADS, help="with --reader or --lite, the DSP use to declare: full (48%%, the default) or small (36%%)")
     ap.add_argument("--name", help="up to 6 letters or digits (default: from the file name); with --slot, up to 16 characters")
     ap.add_argument("--cgt", type=Path)
     ap.add_argument("-o", "--output", type=Path, help="file to make; with --slot, the folder")
     ap.add_argument("--listing", type=Path, help="also save the disassembly")
     a = ap.parse_args()
+    if a.load and not (a.reader or a.lite):
+        ap.error("--load goes with --reader or --lite")
     if a.slot is not None:
         out = (a.output or Path()) / nam_file.file_name(a.slot)
         data = capture_file(a.capture, a.name)
@@ -246,7 +253,7 @@ def main():
     loader = a.reader or a.lite
     a.output = a.output or Path("PFREAD.ZD2" if a.reader else "PFLITE.ZD2" if a.lite else "PFNAM.ZD2")
     data, listing, meta, tile = build(be.find_cgt(a.cgt), a.capture, None if loader else a.name or a.capture.stem,
-                                      LITE if a.lite else READER)
+                                      LITE if a.lite else READER, a.load or "full")
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_bytes(data)
     a.output.with_suffix(".ZIC").write_bytes(tile)
