@@ -442,7 +442,7 @@ class SettingsPage(QWidget):
         folder = QFileDialog.getExistingDirectory(self, t("Pasta dos backups de patches", "Patch backups folder"), str(old))
         if not folder or Path(folder).resolve() == old.resolve():
             return
-        n = len(list(old.glob("*.syx"))) if old.is_dir() else 0
+        n = len(settings.patch_files(old)) if old.is_dir() else 0
         if n and QMessageBox.question(self, "PedalForge", t(f"Mover os {n} backup(s) que já existem para a pasta nova?", f"Move the {n} existing backup(s) to the new folder?")
                                       ) == QMessageBox.Yes:
             try:

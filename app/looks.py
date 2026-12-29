@@ -236,7 +236,7 @@ def knob_indexes(look, effect):
     """Which parameters get a knob on the pedal: by name (gallery) or index (board), as the mockup."""
     names = [n for n, _, _ in effect.params]
     if look[0] == "amp":
-        return [names.index(n) for n in AMP_KNOBS if n in names]
+        return [names.index(n) for n in getattr(effect, "amp_knobs", AMP_KNOBS) if n in names]
     out = []
     for k in look[5]:
         if isinstance(k, int):

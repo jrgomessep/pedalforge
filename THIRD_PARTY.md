@@ -62,7 +62,7 @@ SOFTWARE.
 | Arquivo | O que veio de lá |
 |---|---|
 | `g6/effects.json` | Tabela de efeitos da G6 2.00 (nome, carga, blocos e parâmetros), convertida de `patch_format.md`. Os IDs vêm do [zoom-zt2](https://github.com/mungewell/zoom-zt2) (MIT, Copyright (c) 2019 mungewell). |
-| `g6/ptcf.py`, `g6/g6_read.py` | Escritos para o PedalForge a partir da documentação do formato de patch e dos comandos de leitura (`patch_format.md`, `COMMANDS.md`). |
+| `g6/ptcf.py`, `g6/g6_read.py`, `g6/g6_patch.py`, `g6/g6_control.py` | Escritos para o PedalForge a partir da documentação do formato de patch e dos comandos de leitura, de gravação de patch e de edição ao vivo (`patch_format.md`, `COMMANDS.md`). |
 
 ## stomphacks (efeitos .ZD2)
 
@@ -70,4 +70,5 @@ SOFTWARE.
 - Licença: MIT (texto em `LICENSE` lá).
 - `g6/zd2.py`, `g6/build_effect.py` e `g6/effects/`: escritos para o PedalForge com base na documentação do formato e da interface de áudio (`docs/zd2-format.md`, `docs/zd2-abi.md`) e nas opções do linker; conferidos nos efeitos originais da G6. Nenhum código ou desenho da Zoom foi copiado.
 - `g6/nam/`: os efeitos NAM LOADER e NAM LITE já compilados por `g6/build_nam.py` a partir de `g6/effects/nam_g6.c` e do kernel gerado pelo ZoomMultistompZDL (MIT, acima). Não levam nenhuma captura.
+- `g6/knobs.json`: nome, valor máximo e valor padrão dos botões de cada efeito original da G6 2.00 (só os nomes e os números).
 - `g6/loads.json`: a carga de DSP que cada efeito original da G6 2.00 declara (só os números).

@@ -30,7 +30,7 @@ LOADS = {"full": 150.0, "small": 113.0}               # as in build_nam.py, wher
 EFFECTS = {"loader": ("PFREAD.ZD2", 0x04001004, "NAM LOADER"), "lite": ("PFLITE.ZD2", 0x04001005, "NAM LITE")}
 IDS = {i: key for key, (_, i, _) in EFFECTS.items()}
 STOCK = {int(k, 16): v for k, v in json.loads((HERE / "loads.json").read_text(encoding="utf-8")).items()}
-IR_GROUP, IR_LOAD = 0x1B, 83.0
+IR_GROUP, IR_LOAD, LOOP_GROUP = 0x1B, 83.0, 0x1A
 
 
 class Cancelled(G6Error):
@@ -66,6 +66,27 @@ class State:
     captures: dict = field(default_factory=dict)      # {number: the file}
     free: int = field(default=0, compare=False)
     stored: list = field(default_factory=list, compare=False, repr=False)       # the patches, without their padding
+    loads: dict = field(default_factory=dict, compare=False, repr=False)        # {effect id: declared load} of the others
+    effects: set = field(default_factory=set, compare=False, repr=False)        # the ids in the pedal's list whose file it has
+
+    def load_of(self, effect_id):
+        """The declared load of an effect in a patch; None when it is not known."""
+        if effect_id in IDS:
+            return self.installed.get(IDS[effect_id])
+        return IR_LOAD if effect_id >> 24 == IR_GROUP else self.loads.get(effect_id)
+
+    def has_effect(self, effect_id):
+        """Whether the pedal offers this effect. The IRs, FxLoop, Send and Return are in the firmware, not in files."""
+        if effect_id in IDS:
+            return IDS[effect_id] in self.installed
+        return effect_id >> 24 in (IR_GROUP, LOOP_GROUP) or effect_id in self.effects
+
+    def put(self, n, data):
+        """Patch n (1 to 240) was stored again."""
+        self.stored[n - 1] = valid(data)
+        self.patches = [p for p in self.patches if p.n != n]
+        if p := nam_patch(n, Patch(data), self.load_of):
+            self.patches = sorted([*self.patches, p], key=lambda p: p.n)
 
     @property
     def option(self):
@@ -160,6 +181,17 @@ def _version(r):
     return version
 
 
+def nam_patch(n, patch, load_of):
+    """The NamPatch of a stored patch; None when it has no NAM."""
+    ids = [b.effect for b in patch.blocks if b.effect not in (EMPTY, SECOND_HALF)]
+    nams = {k: ids.count(i) for i, k in IDS.items() if i in ids}
+    if not nams:
+        return None
+    others = [load_of(i) for i in ids if i not in IDS]
+    return NamPatch(n, patch.name, None if None in others else sum(others), nams,
+                    tuple(sorted({b.param(0) for b in patch.blocks if b.effect in IDS} - {0})))
+
+
 def read_state(port, progress=lambda done, total: None):
     """What is on the pedal. Only reads. progress() is called between files and patches, and may raise to stop."""
     r = Reader(port)
@@ -175,6 +207,7 @@ def read_state(port, progress=lambda done, total: None):
                 state.files[key] = r.file(name)
                 state.installed[key] = zd2.Zd2.parse(state.files[key]).load
         by_id, loads = {i: n for n, i in listed.items()}, dict(STOCK)
+        state.effects = {i for n, i in listed.items() if n in files}
 
         def load_of(i):
             if i >> 24 == IR_GROUP:
@@ -192,13 +225,10 @@ def read_state(port, progress=lambda done, total: None):
             if patch is None:
                 raise G6Error(f"patch {n + 1} was not read correctly")
             state.stored.append(valid(data))
-            ids = [b.effect for b in patch.blocks if b.effect not in (EMPTY, SECOND_HALF)]
-            nams = {k: ids.count(i) for i, k in IDS.items() if i in ids}
-            if nams:
-                others = [load_of(i) for i in ids if i not in IDS]
-                state.patches.append(NamPatch(n + 1, patch.name, None if None in others else sum(others), nams,
-                                             tuple(sorted({b.param(0) for b in patch.blocks if b.effect in IDS} - {0}))))
+            if p := nam_patch(n + 1, patch, load_of):
+                state.patches.append(p)
             progress(n + 1, PATCHES)
+    state.loads = loads
     return state
 
 

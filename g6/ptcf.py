@@ -91,6 +91,16 @@ class Patch:
         if [b.effect for b in self.blocks] != [i & ID_MASK for i in ids]:
             raise PatchError("the chain list and EDTB do not have the same effects")
 
+    @classmethod
+    def empty(cls):
+        """What a new G6 has in a slot never used."""
+        p = cls.__new__(cls)
+        p._head = b"PTCF" + bytes(4) + b"\2\0\0\0" + bytes(5) + b"\x10" + bytes(8)
+        p._name, p._tail = b"Empty".ljust(NAME_LEN), b""
+        p._parts = {b"TXJ1": b"", b"TXE1": b"", b"PRM2": bytes(9) + b"\x80\x0c\x42\x86" + bytes(15) + b"\xf0\xff\x0f\0"}
+        p.blocks = [Block.new(EMPTY) for _ in range(7)]
+        return p
+
     @property
     def name(self):
         return self._name.decode("ascii", "replace").rstrip(" \0")

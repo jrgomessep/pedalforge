@@ -120,7 +120,8 @@ TARGET_ROLE = Qt.UserRole + 2       # ("swap"|"copy", number of the dragged patc
 class PatchList(QListWidget):
     """Patch list with three drops: between two patches, the patch moves there and the others shift
     (move_requested(a, to)); on a patch, the two swap places (swap_requested); with Ctrl held, the
-    patch under the drop becomes a copy (copy_requested)."""
+    patch under the drop becomes a copy (copy_requested). The three give positions among the patches, from 0:
+    rows without a patch (Qt.UserRole not set), such as the name of a bank, do not count."""
     swap_requested = Signal(int, int)
     move_requested = Signal(int, int)               # patch, the number it gets
     copy_requested = Signal(int, int)               # from, onto
@@ -148,7 +149,7 @@ class PatchList(QListWidget):
     def mousePressEvent(self, e):
         super().mousePressEvent(e)
         it = self.itemAt(e.position().toPoint())
-        self.press = (e.position().toPoint(), it) if e.button() == Qt.LeftButton and it else None
+        self.press = (e.position().toPoint(), it) if e.button() == Qt.LeftButton and it and it.data(Qt.UserRole) is not None else None
 
     def mouseMoveEvent(self, e):
         pos = e.position().toPoint()
@@ -201,7 +202,7 @@ class PatchList(QListWidget):
 
     def contextMenuEvent(self, e):
         it = self.itemAt(e.pos())
-        if it is not None and not self.floating:
+        if it is not None and it.data(Qt.UserRole) is not None and not self.floating:      # not the name of a bank
             self.menu_requested.emit(it.data(Qt.UserRole), e.globalPos())
 
     def edit_name(self, row, name, prefix):
@@ -258,6 +259,10 @@ class PatchList(QListWidget):
             return
         super().keyReleaseEvent(e)
 
+    def _place_of(self, row):
+        """How many patches there are above this row."""
+        return sum(self.item(k).data(Qt.UserRole) is not None for k in range(row))
+
     def _zone(self, y, ctrl):
         lab, it, dy = self.floating
         a = self.row(it)
@@ -265,21 +270,23 @@ class PatchList(QListWidget):
         if t is None:
             last = self.item(self.count() - 1)
             if last is not None and y > self.visualItemRect(last).bottom() and not ctrl:
-                to = self.count() - 1
-                return ("move", to, self.count() - 1, "bottom") if to != a else None
+                return ("move", self._place_of(self.count()) - 1, self.count() - 1, "bottom") if a != self.count() - 1 else None
             return None
         r = self.row(t)
+        header = t.data(Qt.UserRole) is None         # only a move can end there: to the end of the bank above
+        if ctrl and header:
+            return None
         if ctrl:
             return ("copy", r) if r != a else None
         rect = self.visualItemRect(t)
         g, side = t.data(GAP_ROLE) or (0, "top")
         top = rect.top() + (g if side == "top" else 0)
         rel = (y - top) / max(1, rect.height() - g)
-        if 0.28 <= rel <= 0.72:
+        if 0.28 <= rel <= 0.72 and not header:
             return ("swap", r) if r != a else None
-        k = r if rel < 0.28 else r + 1               # the line goes above row k
-        to = k - 1 if k > a else k
-        if to == a:
+        k = r if rel < 0.28 or header else r + 1     # the line goes above row k
+        to = self._place_of(k) - (k > a)
+        if to == self._place_of(a):
             return None
         if k < self.count():
             return ("move", to, k, "top")
@@ -363,13 +370,13 @@ class PatchList(QListWidget):
             lab.deleteLater()
             self.unsetCursor()
             drop, self.drop = self.drop, None
-            a = self.row(it)
+            a = self._place_of(self.row(it))
             if drop and drop[0] == "move":
                 self._gap(drop[2], drop[3], 0)
                 self.move_requested.emit(a, drop[1])
             elif drop:
                 self.item(drop[1]).setData(TARGET_ROLE, None)
-                (self.swap_requested if drop[0] == "swap" else self.copy_requested).emit(a, drop[1])
+                (self.swap_requested if drop[0] == "swap" else self.copy_requested).emit(a, self._place_of(drop[1]))
             self.press = None
             self.viewport().update()
             return
@@ -397,6 +404,18 @@ class PatchList(QListWidget):
         anim.valueChanged.connect(paint)
         anim.finished.connect(lambda: paint(-1e9))
         anim.start(QVariantAnimation.DeleteWhenStopped)
+
+
+def popup_menu(parent, pos, items):
+    """items: (text, shortcut, enabled, action)."""
+    m = QMenu(parent)
+    for text, keys, on, fn in items:
+        act = m.addAction(text)
+        act.setShortcut(QKeySequence(keys))
+        act.setShortcutVisibleInContextMenu(True)
+        act.setEnabled(bool(on))
+        act.triggered.connect(fn)
+    m.exec(pos)
 
 
 class DropDelegate(QStyledItemDelegate):
@@ -1586,15 +1605,7 @@ class EditorPage(QWidget):
 
     # ------------------------------------------------------------ copy, paste, delete
     def _menu(self, pos, items):
-        """items: (text, shortcut, enabled, action)."""
-        m = QMenu(self)
-        for text, keys, on, fn in items:
-            act = m.addAction(text)
-            act.setShortcut(QKeySequence(keys))
-            act.setShortcutVisibleInContextMenu(True)
-            act.setEnabled(bool(on))
-            act.triggered.connect(fn)
-        m.exec(pos)
+        popup_menu(self, pos, items)
 
     def _pedal_menu(self, slot, pos):
         if self.patch is None:
