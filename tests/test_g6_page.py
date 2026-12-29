@@ -130,7 +130,59 @@ class G6PageTest(unittest.TestCase):
         page = self.open()
         page.effects["lite"].click()
         self.assertIn("007", page.note.text())
-        self.assertFalse(page.btn_write.isEnabled())
+        self.assertFalse(page.btn_write.isEnabled() or page.btn_read.isHidden())
+        self.port.patches = {}                                     # taken out of the patch, on the pedal
+        page.btn_read.click()
+        self.settle()
+        self.assertTrue(page.btn_write.isEnabled() and page.btn_read.isHidden())
+
+    def test_unknown_load(self):
+        """It matters only when the NAM effect's load changes."""
+        page = self.with_captures({12: patch("X", LOADER, 0x01000077)})
+        page.add([self.nam("A.nam")])
+        self.assertTrue(page.btn_write.isEnabled() and page.warn.isHidden())
+        page.gear.click()
+        page.options["full"].click()
+        self.assertFalse(page.btn_write.isEnabled() or page.warn.isHidden())
+        self.assertIn("pode não caber", page.warn_title.text())
+        self.assertIn("não conhece", page.warn_text.text())
+
+    def read_again(self):
+        self.page.phase = "ready"
+        self.page.read()
+        self.settle()
+        return [(c.n, c.name, c.status) for c in self.page.caps]
+
+    def test_captures_after_a_writing_that_stopped(self):
+        page = self.with_captures()
+        same = [(1, "JCM800", "same"), (2, "5150 Red", "same")]
+        page.add([self.nam("A.nam", .1), self.nam("B.nam", .2), self.nam("C.nam", .3)])
+        self.port.stored["PNAM03.ZD2"] = page.caps[2].file()                              # A got there
+        self.assertEqual(self.read_again(), same + [(3, "A", "same"), (4, "B", "new"), (5, "C", "new")])
+        self.port.stored["PNAM04.ZD2"] = capture("Other")                                 # put there by something else
+        self.assertEqual(sorted(self.read_again()),
+                         same + [(3, "A", "same"), (4, "Other", "same"), (5, "C", "new"), (6, "B", "new")])
+        self.assertEqual(sorted(page._changes()), [5, 6])
+
+    def test_capture_that_lost_its_file(self):
+        """The old file goes before the new one is written: the change goes on as a new capture with the same number."""
+        page = self.with_captures()
+        page.caps[1].name = "Novo"
+        page._changed()
+        del self.port.stored["PNAM02.ZD2"]
+        self.assertEqual(self.read_again(), [(1, "JCM800", "same"), (2, "Novo", "new")])
+        self.assertEqual(page._changes(), {2: capture("Novo", .25)})
+
+    def test_closing_while_reading(self):
+        self.open()
+        self.port.sent.clear()
+        self.page.phase = "ready"
+        self.page.read()
+        while not self.port.sent:
+            time.sleep(0.001)
+        self.assertTrue(self.win.close())
+        self.assertEqual(self.page.tasks, [])
+        self.assertEqual((self.port.sent[-1][4:-1], self.port.file), (g6_read.PC_OFF, None))
 
     def test_patch_changed_after_the_reading(self):
         self.installed("small")

@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, QRegularExpression, QSize, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEventLoop, QPointF, QRectF, QRegularExpression, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QVBoxLayout, QWidget)
@@ -273,6 +273,7 @@ class G6Page(QWidget):
         self.flashing = False                # as in FirmwarePage: the window does not close or change page meanwhile
         self.stage = None                    # key of STAGES, while writing
         self.cancel_flag = False
+        self.closing = False
         self.chosen = False                  # the user changed something: a new reading does not change it back
         self.problem = ""                    # why the last reading or writing did not work
         self.tasks = []
@@ -588,8 +589,9 @@ class G6Page(QWidget):
 
     # ------------------------------------------------------------ the captures
     def _sync(self):
-        """The rows show the pedal's captures, with what the user changed and has not written yet."""
-        pending, self.caps = [c for c in self.caps if c.changes], []
+        """The rows show the pedal's captures, with what the user changed and is not on the pedal yet. A writing that stopped half
+        way may have put some of it there, or have taken off a file without putting the new one."""
+        pending, self.caps, moved = [c for c in self.caps if c.changes], [], []
         for n, data in sorted(self.state.captures.items()):
             try:
                 name = nam_file.parse(data)[0].strip()
@@ -598,14 +600,25 @@ class G6Page(QWidget):
             self.caps.append(Capture(n, name or "", data, name))
         there = {c.n: c for c in self.caps}
         for c in pending:
-            if c.old is None:
-                if c.n in there:
-                    c.n = self._free_number()
-                if c.n:
-                    self.caps.append(c)
-            elif c.n in there:
+            if c.n in there:
+                if not c.out and c.name.strip() and self.state.captures[c.n] == c.file():
+                    continue                                  # it got there
+                if c.old is None:
+                    moved.append(c)
+                    continue
                 now = there[c.n]
                 now.name, now.weights, now.path, now.out = c.name, c.weights, c.path, c.out
+            elif not c.out:
+                if c.old is not None:                         # its old file is gone: it goes in as a new one, same number
+                    c.weights = c.weights if c.weights is not None else nam_file.parse(c.old)[1]
+                    c.old = c.old_name = None
+                self.caps.append(c)
+        lost = []
+        for c in moved:                                       # only now are all the numbers in use known
+            c.n = self._free_number()
+            (self.caps if c.n else lost).append(c)
+        if lost:
+            self.refused = self._no_room([c.name for c in lost])
         self._fill_rows()
 
     def _free_number(self):
@@ -638,6 +651,10 @@ class G6Page(QWidget):
         return t(f"{name} não entrou. O PedalForge não conseguiu ler esse arquivo como captura NAM.",
                  f"{name} did not go in. PedalForge could not read that file as a NAM capture.")
 
+    def _no_room(self, names):
+        return t(f"Não cabem mais capturas na G6. Ficou de fora: {', '.join(names)}.",
+                 f"No more captures fit on the G6. Left out: {', '.join(names)}.")
+
     def _refuse(self, text):
         self.refused = text
         self._update()
@@ -662,8 +679,7 @@ class G6Page(QWidget):
                 continue
             self.caps.append(Capture(n, name, weights=weights, path=str(path)))
         if full:
-            wrong.append(t(f"Não cabem mais capturas na G6. Ficou de fora: {', '.join(full)}.",
-                           f"No more captures fit on the G6. Left out: {', '.join(full)}."))
+            wrong.append(self._no_room(full))
         self.refused = "\n".join(wrong)
         self._fill_rows()
         self._changed()
@@ -751,9 +767,22 @@ class G6Page(QWidget):
         self._update()
 
         def fn(task, connect):
+            def progress(done, total):
+                if self.closing:
+                    raise nam_setup.Cancelled("closing")
+                task.progress.emit(done, total)
             with connect() as port:
-                return nam_setup.read_state(port, task.progress.emit)
+                return nam_setup.read_state(port, progress)
         self._run(fn, self._was_read, self._not_read)
+
+    def stop_reading(self, limit=10):
+        """Before the window closes: a reading cut in the middle leaves the pedal in PC Mode, maybe with a file open, and the next
+        program to open one hangs it."""
+        self.closing = True
+        end = time.monotonic() + limit
+        while self.tasks and time.monotonic() < end:
+            QCoreApplication.processEvents(QEventLoop.ExcludeUserInputEvents, 50)
+            time.sleep(0.005)
 
     def _was_read(self, state):
         self.state, self.phase = state, "ready"
@@ -858,6 +887,10 @@ class G6Page(QWidget):
                          f"Detalhe: {e}", f"Writing stopped half way. Wait a minute, turn the G6 off and on and click Try again. "
                          f"Detail: {e}")
             return t(f"A gravação não terminou. Detalhe: {e}", f"Writing did not finish. Detail: {e}")
+        if isinstance(e, g6_write.Unresolved):
+            return t(f"A G6 parou de responder durante a leitura. Espere um minuto, desligue e ligue a G6 e clique em Tentar de novo. "
+                     f"Nada foi gravado. Detalhe: {e}", f"The G6 stopped answering while it was being read. Wait a minute, turn the G6 "
+                     f"off and on and click Try again. Nothing was written. Detail: {e}")
         nothing = t(" Nada foi gravado.", " Nothing was written.") if self.phase == "writing" else ""
         if isinstance(e, zoom_usb.FlashError):
             return t("Não achei a G6 na USB. Confira o cabo e feche o Guitar Lab.",
@@ -914,7 +947,6 @@ class G6Page(QWidget):
                               t("Escolha como instalar. Depois, isto fica na engrenagem.",
                                 "Choose how to install it. Afterwards, this stays behind the gear."))
         self.now_text.setVisible(s is not None)
-        self.btn_read.setVisible(s is None and not busy)
         self.gear.setVisible(installed)
         self.gear.setIcon(gear_icon(theme.ACCENT if self.gear.isChecked() else theme.TEXT))
         self.config.setVisible(s is not None and (not installed or self.gear.isChecked()))
@@ -925,6 +957,8 @@ class G6Page(QWidget):
 
         bad = nam_setup.misfits(s, option, keys) if s and keys and self.phase != "done" else []
         used = nam_setup.left_out(s, keys) if s and keys else {}
+        self.btn_read.setText(t("Conferir de novo", "Check again") if s else t("Tentar de novo", "Try again"))
+        self.btn_read.setVisible(not busy and (s is None or bool(used)))
         left = self._room() if s else 0
         over = left < 0 and left < nam_setup.room_left(s, (), option)
         nameless = any(not c.out and c.status != "bad" and not c.name.strip() for c in self.caps)
@@ -945,7 +979,9 @@ class G6Page(QWidget):
         elif not keys:
             why = t("Escolha pelo menos um efeito.", "Choose at least one effect.")
         elif bad:
-            why = t("Primeiro resolva o patch que não cabe.", "First sort out the patch that does not fit.") if len(bad) == 1 else \
+            why = t("Primeiro resolva os patches da lista.", "First sort out the patches in the list.") if any(
+                m.after is None for m in bad) else \
+                t("Primeiro resolva o patch que não cabe.", "First sort out the patch that does not fit.") if len(bad) == 1 else \
                 t(f"Primeiro resolva os {len(bad)} patches que não cabem.", f"First sort out the {len(bad)} patches that do not fit.")
         elif used:
             why = " ".join(t(f"O {NAMES[k]} está em uso nos patches: {patch_numbers(ns)}. Marque de novo ou tire desses patches.",
@@ -1028,10 +1064,20 @@ class G6Page(QWidget):
         self.warn_title.setText(
             t(f"1 patch não cabe com o NAM em {option}%", f"1 patch does not fit with NAM at {option}%") if n == 1 else
             t(f"{n} patches não cabem com o NAM em {option}%", f"{n} patches do not fit with NAM at {option}%"))
+        unknown = sum(m.after is None for m in bad)
+        if unknown:
+            self.warn_title.setText(
+                t(f"1 patch pode não caber com o NAM em {option}%", f"1 patch may not fit with NAM at {option}%") if n == 1 else
+                t(f"{n} patches podem não caber com o NAM em {option}%", f"{n} patches may not fit with NAM at {option}%"))
         back = was is not None and was != self.option and not nam_setup.misfits(self.state, was, self.keys)
         text = t("Ele passaria do limite de DSP da G6. Tire um efeito desse patch", "It would go past the G6's DSP limit. Take an effect out of it") \
             if n == 1 else t("Eles passariam do limite de DSP da G6. Tire um efeito desses patches",
                              "They would go past the G6's DSP limit. Take an effect out of them")
+        if unknown:
+            text = t("Onde aparece \"não sei\", o patch tem um efeito que o PedalForge não conhece. Tire esse efeito do patch",
+                     "Where it says \"not known\", the patch has an effect PedalForge does not know. Take that effect out of the patch")
+            if unknown < n:
+                text += t(", tire um efeito dos que passam do limite", ", take an effect out of the ones past the limit")
         self.warn_text.setText(text + (t(f" ou continue com {SHOWN[was]}%.", f" or stay with {SHOWN[was]}%.") if back else "."))
         self.btn_keep.setVisible(back)
         if back:

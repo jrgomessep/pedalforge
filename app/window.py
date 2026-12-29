@@ -217,6 +217,7 @@ class MainWindow(QMainWindow):
                 "assim?", "The IR bank has changes that were neither saved nor flashed. Quit anyway?")) != QMessageBox.Yes:
             e.ignore()
             return
+        self.g6_page.stop_reading()
         self.editor_page.before_disconnect()
         self.live.disconnect()
         e.accept()

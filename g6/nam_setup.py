@@ -21,7 +21,7 @@ import g6_write
 import nam_file
 import zd2
 import zoom_usb
-from g6_read import FILE_LIST, PATCHES, G6Error, Reader, save_all
+from g6_read import FILE_LIST, PATCHES, G6Error, Reader, Unresolved, save_all, save_patches
 from ptcf import EMPTY, SECOND_HALF, Patch, PatchError
 
 HERE = Path(__file__).resolve().parent
@@ -65,6 +65,7 @@ class State:
     files: dict = field(default_factory=dict)         # {"loader" / "lite": the .ZD2 on the pedal}
     captures: dict = field(default_factory=dict)      # {number: the file}
     free: int = field(default=0, compare=False)
+    stored: list = field(default_factory=list, compare=False, repr=False)       # the patches, without their padding
 
     @property
     def option(self):
@@ -116,7 +117,8 @@ def declared_load(data):
 
 
 def misfits(state, option, keys=tuple(EFFECTS)):
-    """The patches that would not fit with the NAM effects in keys declaring that option's load."""
+    """The patches that would not fit, or may not, with the NAM effects in keys declaring that option's load. A patch whose NAM
+    effects keep the load they have is not one of them, whatever else it has: nothing changes for it."""
     def total(p, loads):
         if p.others is None or any(k not in loads for k in p.nams):
             return None
@@ -124,7 +126,7 @@ def misfits(state, option, keys=tuple(EFFECTS)):
     now, new = state.installed, {**state.installed, **{k: LOADS[option] for k in keys}}
     out = []
     for p in state.patches:
-        if not set(p.nams) & set(keys):
+        if all(now.get(k) == new.get(k) for k in p.nams):
             continue
         before, after = total(p, now), total(p, new)
         if after is None or after >= LIMIT:
@@ -159,12 +161,14 @@ def _version(r):
 
 
 def read_state(port, progress=lambda done, total: None):
-    """What is on the pedal. Only reads."""
+    """What is on the pedal. Only reads. progress() is called between files and patches, and may raise to stop."""
     r = Reader(port)
     state = State(port.name, _version(r))
     with r:
         files, state.free = r.files(), r.free()
-        state.captures = {nam_file.slot_of(n): r.file(n) for n in sorted(files) if nam_file.slot_of(n)}
+        for name in sorted(n for n in files if nam_file.slot_of(n)):
+            progress(0, PATCHES)
+            state.captures[nam_file.slot_of(name)] = r.file(name)
         listed = g6_write.entries(g6_write.list_rows(r.file(FILE_LIST)))
         for key, (name, effect_id, _) in EFFECTS.items():
             if name in files and listed.get(name) == effect_id:
@@ -187,6 +191,7 @@ def read_state(port, progress=lambda done, total: None):
                 patch = None
             if patch is None:
                 raise G6Error(f"patch {n + 1} was not read correctly")
+            state.stored.append(valid(data))
             ids = [b.effect for b in patch.blocks if b.effect not in (EMPTY, SECOND_HALF)]
             nams = {k: ids.count(i) for i, k in IDS.items() if i in ids}
             if nams:
@@ -209,27 +214,49 @@ def check(state, keys, option, changes=None):
         raise Blocked("room", -left)
 
 
-def find_backup(port, root, progress=lambda text: None, cancelled=lambda: False):
-    """The folder of a full backup that has every file of this pedal: a recent one, or a new one (about 2 minutes)."""
+def valid(data):
+    """A patch without what the pedal leaves after its end."""
+    return data[:int.from_bytes(data[4:8], "little")]
+
+
+def new_folder(root):
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    while (folder := root / f"{stamp}_G6").exists():
+        stamp += "b"                                  # comes after the first one when sorted
+    return folder
+
+
+def find_backup(port, root, stored, progress=lambda text: None, cancelled=lambda: False):
+    """The folder of a full backup with every file of this pedal and the patches in stored: a recent one, or a new one. Reading
+    all the files takes about 2 minutes: when a recent backup has them, the new one copies them and only reads the patches."""
     names = [f(name) for name, *_ in EFFECTS.values() for f in (str, g6_write.picture_name)]
-    root = Path(root)
+    root, files = Path(root), None
     for folder in sorted((p.parent for p in root.glob("*_G6/files.json")), reverse=True)[:3]:
         try:
             saved = g6_write.load_backup(folder)
             with Reader(port) as r:
                 g6_write.survey(r, saved, names)
-            return folder
-        except G6Error:                               # damaged, or files added to the pedal since then
+            if [valid((folder / f"{n + 1:03d}.bin").read_bytes()) for n in range(PATCHES)] == stored:
+                return folder
+            files = files or folder / "files"
+        except Unresolved:                            # a file may be open on the pedal: nothing more can be read
+            raise
+        except (G6Error, OSError):                    # damaged, or files added to the pedal since then
             continue
 
     def log(text):
         if cancelled():
             raise Cancelled("cancelled")
         progress(text)
-    folder = root / f"{time.strftime('%Y%m%d-%H%M%S')}_G6"
+    folder = new_folder(root)
     log("")
     try:
-        save_all(port, folder, log)
+        if files:
+            save_patches(port, folder, log)
+            shutil.copytree(files, folder / "files")
+            shutil.copyfile(files.parent / "files.json", folder / "files.json")       # last: it marks a complete backup
+        else:
+            save_all(port, folder, log)
     except BaseException:                             # an unfinished backup is of no use
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -290,7 +317,7 @@ def install(connect, keys, option, backups, stage=lambda name: None, progress=la
         if any(b.effect in IDS for b in active.blocks):
             raise Blocked("active", active.name)
         stage("backup")
-        backup = find_backup(port, backups, log, cancelled)
+        backup = find_backup(port, backups, state.stored, log, cancelled)
     if cancelled():
         raise Cancelled("cancelled")
     keep_captures(backup, state, [n for n in changes if n in state.captures])

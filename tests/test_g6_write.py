@@ -193,6 +193,55 @@ class WriterTest(unittest.TestCase):
         self.assertEqual({n: (self.dir / "files" / n).read_bytes() for n in sums}, Pedal().stored)
         self.assertEqual(sums[LIST]["sha256"], hashlib.sha256(FLST).hexdigest())
 
+    def bad_patch(self, times):
+        """A pedal whose patch 7 is damaged on the way that many times."""
+        port, left = Pedal(), [times]
+
+        def send(m):
+            out = Pedal.send(port, m)
+            if bytes(m)[4:-1] == g6_read.patch_request(6) and left[0]:
+                left[0] -= 1
+                r = bytearray(port.queue[-1])
+                r[40] ^= 1
+                port.queue[-1] = bytes(r)
+            return out
+        port.send = send
+        return port
+
+    def test_backup_with_a_bad_patch(self):
+        g6_read.save_all(self.bad_patch(2), self.dir / "again", log=lambda s: None)      # read again, and good
+        self.assertTrue(g6_write.load_backup(self.dir / "again"))
+        with self.assertRaisesRegex(g6_read.G6Error, r"\[7\]"):
+            g6_read.save_all(self.bad_patch(3), self.dir / "bad", log=lambda s: None)
+        self.assertFalse((self.dir / "bad" / "files.json").exists())
+        report = json.loads((self.dir / "g6.json").read_text())
+        report["patches"][6]["crc_ok"] = False                                          # made by an earlier version
+        (self.dir / "g6.json").write_text(json.dumps(report))
+        with self.assertRaises(g6_read.G6Error):
+            g6_write.load_backup(self.dir)
+
+    def test_lost_answer_when_closing_a_read(self):
+        """Another open could hang the pedal: nothing else is opened or deleted."""
+        for lost in range(1, 6):
+            port, closes, send = Pedal(), [0], Pedal.send
+
+            def lose(m):
+                if bytes(m)[4:-1] == g6_read.FILE_CLOSE and port.new is None:
+                    closes[0] += 1
+                    if closes[0] == lost:
+                        return None
+                return send(port, m)
+            port.send = lose
+            done = False
+            try:
+                done = self.change(port, effect())
+            except g6_read.Unresolved:
+                pass
+            self.assertFalse(port.hung, lost)
+            self.assertIn(LIST, port.stored, lost)
+            self.assertEqual(done, closes[0] < lost, lost)
+        self.assertTrue(done)                                  # every close of the installation was tried
+
     def test_checks_write_nothing(self):
         port = Pedal()
         self.assertFalse(self.change(port, effect(), write=False))

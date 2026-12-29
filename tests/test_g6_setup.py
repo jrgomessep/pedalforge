@@ -166,11 +166,24 @@ class SetupTest(unittest.TestCase):
 
     def test_effect_that_is_not_stock(self):
         port = self.with_nam(patches={1: patch("New", LOADER, 0x01000077)})
-        self.assertEqual(ns.misfits(ns.read_state(port), "small"), [ns.Misfit(1, "New", None, None)])
+        self.assertEqual(ns.misfits(ns.read_state(port), "small"), [])                  # its NAM's load stays as it is
+        self.assertEqual(ns.misfits(ns.read_state(port), "full"), [ns.Misfit(1, "New", None, None)])
         port.stored["NEW.ZD2"] = zd2.new(elf=b"\x91" * 100, effect_id=0x01000077, name="New", group="DYN", icon=b"i", text="t",
                                          load=20, params=b"{}").to_bytes()
         port.stored[LIST] = g6_write.with_effect(port.stored[LIST], "NEW.ZD2", "1.00", 0x01000077)
         self.assertEqual(ns.read_state(port).patches[0].others, 20)
+
+    def test_backup_has_the_patches_of_now(self):
+        port = self.with_nam()
+        first, = self.dir.iterdir()
+        port.patches = {5: patch("Edited", HALL)}
+        self.install(port, option="full")
+        first_again, second = sorted(self.dir.iterdir())
+        self.assertEqual(first_again, first)
+        self.assertEqual(json.loads((second / "g6.json").read_text())["patches"][4]["name"], "Edited")
+        self.assertEqual(g6_write.load_backup(second), g6_write.load_backup(first))      # the files were copied
+        self.install(port, option="small")
+        self.assertEqual(len(list(self.dir.iterdir())), 2)                               # nothing new: the same backup
 
     def test_effect_taken_off(self):
         port = self.with_nam(keys=("loader", "lite"))

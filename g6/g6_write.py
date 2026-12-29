@@ -40,7 +40,7 @@ import nam_file                                               # noqa: E402
 import zd2                                                    # noqa: E402
 import zic                                                    # noqa: E402
 import zoom_usb                                               # noqa: E402
-from g6_read import (FILE_CLOSE, FILE_LIST, FILE_STATUS, HEAD, NOT_FOUND, PATCHES, G6Error, Reader,   # noqa: E402
+from g6_read import (FILE_CLOSE, FILE_LIST, FILE_STATUS, HEAD, NOT_FOUND, PATCHES, G6Error, Reader, Unresolved,   # noqa: E402
                      crc5, file_reply, file_request, is_read, number, result)
 from ptcf import Patch                                        # noqa: E402
 
@@ -54,10 +54,6 @@ ROW, MAX_ROWS = 26, 0x310         # FLST_SEQ.ZT2
 OPEN, CLOSE = b">>>", b"<<<"
 ERRORS = {-1: "general error", -2: "bad request", -3: "flash write error", FULL: "storage full",
           NOT_FOUND: "no such file", -7: "the file already exists", -100: "CRC error", -101: "block too big"}
-
-
-class Unresolved(G6Error):
-    """The pedal's state could not be confirmed."""
 
 
 class Unchecked(Unresolved):
@@ -162,7 +158,6 @@ class Writer(Reader):
         if not re.fullmatch(r"[A-Z0-9_\-]{1,8}\.ZD2", name):
             raise ValueError(f"not an effect file name: {name!r}")
         self.name, self.writable = name, (name, picture_name(name), FILE_LIST)
-        self.stuck = False                                    # the lock may still be taken: another open would hang
 
     def send(self, body):
         body = bytes(body)
@@ -291,7 +286,7 @@ def load_backup(folder):
     try:
         files = json.loads((folder / "files.json").read_text(encoding="utf-8"))
         patches = json.loads((folder / "g6.json").read_text(encoding="utf-8"))["patches"]
-        good = len(patches) == PATCHES and FILE_LIST in files and all(
+        good = len(patches) == PATCHES and all(p["crc_ok"] for p in patches) and FILE_LIST in files and all(
             hashlib.sha256((folder / "files" / n).read_bytes()).hexdigest() == f["sha256"] for n, f in files.items())
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise G6Error(f"{folder} is not a full backup (g6_read.py --all): {e}") from None

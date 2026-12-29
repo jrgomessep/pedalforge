@@ -47,6 +47,10 @@ class G6Error(Exception):
     pass
 
 
+class Unresolved(G6Error):
+    """The pedal's state could not be confirmed."""
+
+
 def patch_request(n):
     """Request for stored patch n (0..239)."""
     if not 0 <= n < PATCHES:
@@ -109,6 +113,7 @@ def parse_effect(body):
 class Reader:
     def __init__(self, port):
         self.port = port
+        self.stuck = False                                    # the lock may still be taken: another open would hang
 
     def send(self, body):
         if not is_read(bytes(body)):
@@ -168,11 +173,14 @@ class Reader:
         return Patch(bytes(zoom_usb.unpack7(r[5:-5])))
 
     def patch(self, n):
-        """(PTCF as stored, padding included; whether its CRC matches)."""
+        """(PTCF as stored, padding included; whether its CRC matches, after up to three tries)."""
         want = b"\x45" + patch_request(n)[1:]
-        r = self.ask(patch_request(n), lambda b: b[:7] == want, f"patch {n + 1}")
-        data = zoom_usb.unpack7(r[9:-5])
-        return bytes(data), crc5(data) == r[-5:]
+        for _ in range(3):
+            r = self.ask(patch_request(n), lambda b: b[:7] == want, f"patch {n + 1}")
+            data = bytes(zoom_usb.unpack7(r[9:-5]))
+            if crc5(data) == r[-5:]:
+                return data, True
+        return data, False
 
     def effects(self):
         self.ask(LIST_START, lambda b: b == OK, "effect list")
@@ -215,10 +223,17 @@ class Reader:
     def file(self, name):
         """The bytes of a file on the pedal; every block's CRC is checked.
 
-        Opening takes a lock that only closing releases (firmware 2.00): a second open would hang the pedal.
+        Opening takes a lock that only closing releases (firmware 2.00): a second open would hang the pedal. So when the answer
+        to an open or a close is missing, this raises Unresolved and opens nothing more.
         """
+        if self.stuck:
+            raise Unresolved(f"{name} not read: a file may still be open on the G6")
         data = b""
-        r = self.ask(file_request(name), file_reply, f"opening {name}", 5)
+        self.send(file_request(name))
+        r = self.wait(file_reply, 5)
+        if r is None:
+            self.stuck = True
+            raise Unresolved(f"no answer from the G6 (opening {name})")
         if r[:3] != b"\x60\x04\x20":
             raise G6Error(f"the G6 could not open {name} (code {result(r)})")
         try:
@@ -238,10 +253,9 @@ class Reader:
                 raise G6Error(f"{name} does not end")
         finally:                                              # always leave the file closed
             self.send(FILE_CLOSE)
-            closed = self.wait(file_reply)
-        # not reached when the read itself failed: that error matters more
-        if closed is None:
-            raise G6Error(f"no answer from the G6 (closing {name})")
+            if self.wait(file_reply) is None:
+                self.stuck = True
+                raise Unresolved(f"no answer from the G6 (closing {name})")
         return data
 
 
@@ -300,9 +314,15 @@ def save_files(port, folder, names=(), log=print):
     log(f"{len(installed)} effects installed. Saved in {folder}")
 
 
+def save_patches(port, folder, log=print):
+    """save(), for a backup: every patch has to be good."""
+    if bad := [p["n"] for p in save(port, folder, log)["patches"] if not p["crc_ok"]]:
+        raise G6Error(f"patches not read correctly: {bad}")
+
+
 def save_all(port, folder, log=print):
     """Full backup. files.json is written last, only when every file was read: it marks the backup as complete."""
-    save(port, folder, log)
+    save_patches(port, folder, log)
     r = Reader(port)
     sums = {}
     (folder / "files").mkdir(exist_ok=True)
