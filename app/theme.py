@@ -157,12 +157,24 @@ QLabel#path {{ font-family: {MONO_FONT}, monospace; color: #c5c8cf; padding: 7px
 QFrame#subcard {{ background: #1a1b20; border: 1px solid #2a2c33; border-radius: 10px; }}
 QFrame#okBox {{ background: #14231a; border: 1px solid #2c4a37; border-radius: 10px; }}
 QLabel#okText {{ color: #b9d8c4; }}
+QFrame#capRow {{ border: none; border-top: 1px solid {BORDER}; }}
+QLineEdit#capName {{ font-family: {UI_FONT}; font-size: 10pt; }}
+QPushButton#gear {{ padding: 0; min-width: 44px; min-height: 44px; border-radius: 8px; }}
+QPushButton#gear:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
 QPushButton#danger {{ border: 1px solid #4a2a26; background: #221615; color: #ff9a8c; }}
 QPushButton#danger:hover {{ background: #2c1a18; }}
 QRadioButton#option {{ padding: 12px 14px; border-radius: 10px; border: 1px solid #2c2e35; background: #1a1b20; spacing: 12px; }}
 QRadioButton#option:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
 QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 8px; border: 2px solid #5b5f6a; background: transparent; }}
 QRadioButton::indicator:checked {{ border: 5px solid {ACCENT}; width: 8px; height: 8px; }}
+QFrame#choice {{ background: #1a1b20; border: 1px solid #2c2e35; border-radius: 10px; }}
+QFrame#choice[on="true"] {{ background: {ACCENT_BG}; border-color: {ACCENT}; }}
+QCheckBox#bare, QRadioButton#bare {{ margin: 0; padding: 0; spacing: 0; }}
+QLabel#optionText {{ color: #c5c8cf; }}
+QLabel#warnHead {{ color: #f1d9ad; font-size: 9pt; padding: 4px 8px 4px 0; }}
+QLabel#warnCell, QLabel#warnBad {{ padding: 7px 8px 7px 0; }}
+QLabel#warnBad {{ color: {ERROR}; font-weight: 600; }}
+QLabel#warnCell[line="true"], QLabel#warnBad[line="true"] {{ border-top: 1px solid #5a4520; }}
 QPushButton#modeCard {{ text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid #2c2e35; background: #1a1b20; color: {TEXT}; }}
 QPushButton#modeCard:hover {{ border-color: #4a4d56; }}
 QPushButton#modeCard:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}

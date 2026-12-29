@@ -11,12 +11,19 @@ from .i18n import t
 
 # model IDs by pedal, from the official updaters (zoom_usb.MODELS)
 PEDAL_OF_MODEL = {m: p for p, ids in zoom_usb.MODELS.items() for m in ids}
-NAMES = {"g3": "Zoom G3", "g5": "Zoom G5"}
+NAMES = {"g3": "Zoom G3", "g5": "Zoom G5", "g6": "Zoom G6"}
+G6_MODEL = 0x6E                    # shared with the MS "+" pedals: only the port's name tells the G6
+
+
+def pedal_of(model, port_name):
+    if model == G6_MODEL:
+        return "g6" if "g6" in port_name.lower() else None
+    return PEDAL_OF_MODEL.get(model)
 
 
 @dataclass
 class Found:
-    """What the pedal answered. pedal is "g3", "g5" or None for a Zoom we do not support."""
+    """What the pedal answered. pedal is "g3", "g5", "g6" or None for a Zoom we do not support."""
     port: str
     model: int
     version: str
@@ -59,5 +66,5 @@ def identify(port_name="ZOOM", timeout=4.0):
                 m = port.recv(left)
                 if m and len(m) >= 7 and m[1] == 0x7E and m[3:6] == b"\x06\x02\x52":
                     version = bytes(m[10:14]).decode("ascii", "replace") if len(m) >= 15 else "?"
-                    return Found(port.name, m[6], version, PEDAL_OF_MODEL.get(m[6]))
+                    return Found(port.name, m[6], version, pedal_of(m[6], port.name))
     raise NotFound(t("A pedaleira está na USB mas não respondeu. Feche o Edit&Share e tente de novo.", "The pedal is on USB but did not answer. Close Edit&Share and try again."))

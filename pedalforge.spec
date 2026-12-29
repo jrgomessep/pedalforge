@@ -11,7 +11,7 @@
 # What goes in (see pedalforge_exe.py for why):
 #   - Python and the libraries the project imports (found by analysing the project's modules);
 #   - the project's own files as plain files under app\: only what git tracks in app\ (the
-#     PySide6 app), loader\, g3\, g5\ and editshare\, without docs (except the effects map
+#     PySide6 app), loader\, g3\, g5\, g6\ and editshare\, without docs (except the effects map
 #     the editor reads). Nothing from Zoom (updaters, firmware, Edit&Share files) and no IRs:
 #     those are not in git.
 # The project's modules are taken out of the frozen archive, so they run from app\ with
@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(SPECPATH)
 MACOS = sys.platform == "darwin"
-APP_DIRS = ["app", "loader", "g3", "g5", "editshare"]
+APP_DIRS = ["app", "loader", "g3", "g5", "g6", "editshare"]
 KEEP_DOCS = {"g3/docs/g3_effects_map_2.10.md", "g5/docs/g5_effects_map_1.20.md"}   # read by app/effects.py
 
 tracked = subprocess.run(["git", "ls-files", "--", *APP_DIRS], cwd=ROOT, capture_output=True, text=True,

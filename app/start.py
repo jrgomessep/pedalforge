@@ -9,6 +9,7 @@ from .widgets import Detector, Logo
 
 CARDS = [("g3", "Zoom G3", t("G3v2 e G3X · firmware 2.10", "G3v2 and G3X · firmware 2.10"), True),
          ("g5", "Zoom G5", "firmware 1.20", True),
+         ("g6", "Zoom G6", "firmware 2.00 · Beta", True),
          (None, t("Outras pedaleiras", "Other pedals"), t("em breve", "coming soon"), False)]
 
 
