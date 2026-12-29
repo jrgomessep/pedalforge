@@ -138,15 +138,32 @@ def swap(patch, a, b):
 
 
 def alike(a, b):
-    """Whether two patches differ at most in the blocks on the pedal's screen and in the empty ones at the end."""
+    """Whether two patches differ at most in the texts, in the blocks on the pedal's screen and in the empty ones at the end."""
     def rest(p):
         p = copy.deepcopy(p)
         while p.blocks and p.blocks[-1].effect == EMPTY:
             p.blocks.pop()
         settings = int.from_bytes(p._parts[PRM2], "little") & ~((1 << VIEW_BITS) - 1 << VIEW)
         p._parts[PRM2] = settings.to_bytes(len(p._parts[PRM2]), "little")
-        return p.to_bytes()
+        return p.bare()
     return rest(a) == rest(b)
+
+
+def sound(patch):
+    """Whether every effect is known, has its own number of blocks and knobs within range. The pedal checks none of it; every patch read
+    from a real G6 passes."""
+    k = 0
+    while k < len(patch.blocks):
+        b = patch.blocks[k]
+        if b.effect == EMPTY:
+            k += 1
+            continue
+        e = effect(b.effect)
+        half = k + 1 < len(patch.blocks) and patch.blocks[k + 1].effect == SECOND_HALF
+        if not e.known or e.blocks != 1 + half or any(b.param(x.index) > x.max for x in e.knobs):
+            return False
+        k += e.blocks
+    return True
 
 
 def total(patch, load_of):

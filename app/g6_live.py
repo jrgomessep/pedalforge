@@ -24,6 +24,7 @@ class G6Live(QObject):
     autosave = Signal(object)                # the pedal's AUTOSAVE: True, False or None (not known)
     tempo = Signal(object)                   # the pedal's tempo in BPM, or None (not known)
     moving = Signal()                        # another patch was chosen on the pedal: opened comes next
+    not_played = Signal()                    # the pedal did not take the patch of play(): what it has comes next
     stored = Signal(object, object)          # {number: bytes}, the backup file: opened comes next
     all_read = Signal(object)                # {number: bytes} of the 240: opened comes next
     progress = Signal(int, int)              # done, total: while patches are read or written
@@ -120,12 +121,14 @@ class G6Live(QObject):
             self._drop("undo")
             self.jobs[("select",)] = number
 
-    def store(self, number, name, edited, folder):
+    def store(self, number, name, edited, folder, texts=(b"", b"")):
         """Writes a patch to the pedal's memory, with this name: the one it is in, as it is being played (edited), or any one as stored.
-        folder: where the backup goes."""
+        folder: where the backup goes. texts: of the edited patch, as the pedal does not tell them."""
         def change(old, playing):
             patch = copy.deepcopy(playing) if edited else old[number]
             patch.name = name
+            if edited:
+                patch.texts = texts
             return {number: patch}
         self.put([number], change, folder, number if edited else None)
 
@@ -213,8 +216,8 @@ class G6Live(QObject):
                 elif key[0] == "change":
                     c.change(key[1], *value)
                 elif key[0] == "play":
-                    if c.slot() == value[0]:
-                        c.play(*value[1:])
+                    if c.slot() == value[0] and not c.play(*value[1:]):
+                        self._event.emit(session, edits, "not_played", ())
                 elif key[0] == "undo" and c.slot() == value[0]:
                     if g6_control.beyond(c.active(), value[1]):
                         at, patch = c.reload(stored)

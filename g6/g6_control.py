@@ -81,7 +81,7 @@ def beyond(now, want):
         return True
     now = copy.copy(now)
     now.blocks = want.blocks
-    return now.to_bytes() != want.to_bytes()
+    return now.bare() != want.bare()
 
 
 class Control(Reader):
@@ -154,7 +154,7 @@ class Control(Reader):
         time.sleep(0.1)
 
     def active(self):
-        """The patch being played, as edited. No PC_OFF here: it may load the stored patch again."""
+        """The patch being played, as edited, without its texts. No PC_OFF here: it may load the stored patch again."""
         r = self.ask(ACTIVE, lambda b: b[:3] == b"\x64\x12\x01", "active patch", 2)
         self.send(OK)
         time.sleep(0.05)
@@ -257,7 +257,7 @@ class Control(Reader):
                 return False
         self._send_checked(PLAY + bytes(zoom_usb.pack7(data.ljust(SIZE, b"\0"))))
         end = time.monotonic() + LOAD
-        while self.active().to_bytes() != data:
+        while self.active().bare() != patch.bare():
             if time.monotonic() > end:
                 return False
             time.sleep(0.02)

@@ -102,6 +102,7 @@ class G6Patches(QWidget):
         self.pedal.autosave.connect(self._autosave_is)
         self.pedal.tempo.connect(self._tempo_is)
         self.pedal.moving.connect(self._moving)
+        self.pedal.not_played.connect(self._not_played)
         self.pedal.stored.connect(self._stored)
         self.pedal.not_stored.connect(self._not_stored)
         self.pedal.all_read.connect(self._all_read)
@@ -147,8 +148,8 @@ class G6Patches(QWidget):
         self.btn_export.setToolTip(t("Salva o patch aberto (como está na tela) num arquivo .zptc", "Saves the open patch (as it is on screen) to a .zptc file"))
         self.btn_export.clicked.connect(self._export)
         self.btn_import = QPushButton(t("Importar...", "Import..."))
-        self.btn_import.setToolTip(t("Abre um .zptc e grava no lugar do patch aberto (antes, guarda uma cópia dele)",
-                                     "Opens a .zptc and writes it in place of the open patch (first it keeps a copy of that one)"))
+        self.btn_import.setToolTip(t("Abre um .zptc no lugar do patch aberto: toca na hora e só fica gravado com \"Salvar no pedal\"",
+                                     "Opens a .zptc in place of the open patch: it plays at once and is only kept with \"Save to pedal\""))
         self.btn_import.clicked.connect(self._import)
         v.addWidget(self.btn_backup)
         v.addWidget(self.btn_restore)
@@ -536,7 +537,7 @@ class G6Patches(QWidget):
             return
         self._begin(t("Gravando o patch na G6... Não desligue a G6.", "Storing the patch on the G6... Do not turn the G6 off."),
                     (lambda: self._tell(number, t("renomeado para", "renamed to"))) if name else None)
-        self.pedal.store(number, name or self.new_name or self.patch.name, edited, settings.backups(self.win.cfg))
+        self.pedal.store(number, name or self.new_name or self.patch.name, edited, settings.backups(self.win.cfg), self.patch.texts)
 
     def _begin(self, doing, done=None):
         self.storing, self.backup, self.doing, self.done = True, None, doing, done
@@ -757,12 +758,36 @@ class G6Patches(QWidget):
         except (OSError, ptcf.PatchError) as e:
             self._file_error(t("Este arquivo não é um patch da G6.", "This file is not a G6 patch."), e)
             return
-        if why := self._why_not(patch):
-            self._file_error(t(f"O patch \"{patch.name}\" {why}. Nada foi gravado.", f"The patch \"{patch.name}\" {why}. Nothing was written."))
+        why = self._why_not(patch)
+        if not why and not g6_chain.sound(patch):
+            why = t("tem dados que a G6 não usa", "has data that the G6 does not use")
+        if not why and g6_chain.why_not(patch, self.state.load_of):
+            why = t("tem mais de um pedal, envio ou retorno", "has more than one pedal, send or return")
+        if why:
+            self._file_error(t(f"O patch \"{patch.name}\" {why}. Nada mudou na G6.", f"The patch \"{patch.name}\" {why}. Nothing changed on the G6."))
             return
+        if self.live != "on":
+            return
+        self._renamed()
+        self._ask_pedal()
         n = self.number
-        self._write(t(f"Gravar \"{patch.name}\" no lugar do patch {self._nm(n)}?", f"Write \"{patch.name}\" in place of patch {self._nm(n)}?"),
-                    (n,), lambda old: {n: patch}, lambda: self._tell(n, t("agora é", "is now")), over=True)
+        text = t(f"Carregar \"{patch.name}\" no patch {self._nm(n)}?\n\n", f"Load \"{patch.name}\" into patch {self._nm(n)}?\n\n")
+        text += t("Ele toca na hora. O AUTOSAVE da G6 está ligado: ela pode gravá-lo sozinha.",
+                  "It plays at once. The G6's AUTOSAVE is on: it may store it by itself.") if self.autosave.isChecked() else \
+            t("Ele toca na hora, mas só fica gravado na pedaleira quando você clicar em \"Salvar no pedal\".",
+              "It plays at once, but it is only kept on the pedal when you click \"Save to pedal\".")
+        if self.changed:
+            text += t("\n\nAs mudanças não salvas do patch aberto se perdem.", "\n\nThe open patch's changes not saved are lost.")
+        if QMessageBox.question(self.win, "PedalForge", text) != QMessageBox.Yes:
+            return
+        if self.number != n:                                 # another one was chosen on the pedal meanwhile
+            self.win.statusBar().showMessage(t("A G6 mudou de patch: nada foi carregado.", "The G6 changed patches: nothing was loaded."), 6000)
+            return
+
+        def change(_):
+            self.new_name = None
+            return patch, 0
+        self._rebuild(change)
 
     def _back_up(self):
         if self.live != "on":
@@ -858,7 +883,7 @@ class G6Patches(QWidget):
     def _mark(self):
         """Whether the open patch differs from the stored one: the dot in the list, the banner and the button."""
         stored = self.patches[self.number - 1]
-        if self.new_name == stored.name:
+        if self.new_name == self.patch.name:
             self.new_name = None
         self.changed = self.live == "on" and (self.new_name is not None or self.patch.to_bytes() != stored.to_bytes()
                                                and not g6_chain.alike(self.patch, stored))
@@ -873,6 +898,9 @@ class G6Patches(QWidget):
         """The pedal is in this patch. loaded: it has just read it from its memory, so this is what is stored there."""
         if self.live == "off":
             return
+        known = self.patch if number == self.number and not loaded else self.patches[number - 1]
+        if patch.name == known.name:                         # the pedal leaves the texts out
+            patch.texts = known.texts
         if number != self.number:
             self.sel, self.new_name, self.backup = 0, None, None
             self.name.setModified(False)                     # a name being typed was for the other patch
@@ -915,10 +943,17 @@ class G6Patches(QWidget):
         self._show()
         self._banner()
 
+    def _not_played(self):
+        """Then the pedal says what it has: _reread."""
+        self.patch.texts = self.patches[self.number - 1].texts
+        self.win.statusBar().showMessage(t("A G6 não aceitou a mudança: ela continua como estava.",
+                                           "The G6 did not take the change: it is as it was."), 8000)
+
     def _reread(self, patch):
         if self.live != "on":
             return
         self.asking = False
+        patch.texts = self.patch.texts                       # the pedal leaves them out
         if self.patch.to_bytes() != patch.to_bytes() or any(
                 patch.shown.get(s.at - 1, s.block.on) != s.on for s in self.slots if s.effect):
             self.patch, self.shown = patch, patch.shown

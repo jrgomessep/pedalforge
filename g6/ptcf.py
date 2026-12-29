@@ -2,6 +2,7 @@
 
 Layout and field widths: emapasq/zoom-g6-control (MIT, see THIRD_PARTY.md), checked there on firmware
 2.00. Every byte this module does not know is kept as it came."""
+import copy
 import struct
 from dataclasses import dataclass
 
@@ -11,6 +12,7 @@ NAME_AT, NAME_LEN, IDS_AT = 0x1A, 10, 0x24
 EMPTY, SECOND_HALF = 0, 1         # ids: free block; second block of an effect that takes two
 WIDTHS = (12,) * 5 + (8,) * 12    # the bits of each parameter, from bit 30
 ID_MASK = (1 << 29) - 1
+TEXTS = (b"TXJ1", b"TXE1")         # what the patch is for, in Japanese and English: in 101 of the 240 factory patches
 TAGS = (b"TXJ1", b"TXE1", b"EDTB", b"PRM2")
 
 
@@ -108,6 +110,20 @@ class Patch:
     @name.setter
     def name(self, text):
         self._name = text.encode("ascii", "replace")[:NAME_LEN].ljust(NAME_LEN)
+
+    @property
+    def texts(self):
+        return tuple(self._parts[tag] for tag in TEXTS)
+
+    @texts.setter
+    def texts(self, values):
+        self._parts = {**self._parts, **dict(zip(TEXTS, values, strict=True))}
+
+    def bare(self):
+        """to_bytes() without the texts: the pedal leaves them out of the patch being played (seen on a real G6)."""
+        p = copy.copy(self)
+        p.texts = b"", b""
+        return p.to_bytes()
 
     def to_bytes(self):
         n = len(self.blocks)

@@ -27,7 +27,7 @@ REAL_START, REAL_WAIT = g6_live.G6Live.start, g6_read.Reader.wait
 
 
 def solo():
-    return make("Solo", [Block.new(AMP, (72, 50)), Block.new(1), Block.new(0), Block.new(HALL, (10, 20))])
+    return make("Solo", [Block.new(AMP, (72, 50)), Block.new(1), Block.new(0), Block.new(HALL, (10, 5))])
 
 
 class LivePedal:
@@ -113,7 +113,7 @@ class LivePedal:
             self.bpm = g6_read.number(b[5:])
             self.say(b"\x64\x20\x01" + b[3:])
         elif b == g6_read.ACTIVE:
-            data = self.now.to_bytes().ljust(808, b"\0")
+            data = self.now.bare().ljust(808, b"\0")                 # without the texts, as a real G6 (29/12/2026)
             self.say(b"\x64\x12\x01\x28\x06" + bytes(zoom_usb.pack7(data)) + g6_read.crc5(data))
         elif b[:5] == b"\x64\x20\0\x64\x01":
             self.block = b[5]
@@ -222,7 +222,7 @@ class ControlTest(unittest.TestCase):
         self.c.set(0, 0, 1)
         self.c.set(3, 1, 9)
         self.c.switch(3, False)
-        self.assertEqual(g6_control.differences(self.pedal.now, want), [(0, 0, 72), (3, 1, 20), (3, None, True)])
+        self.assertEqual(g6_control.differences(self.pedal.now, want), [(0, 0, 72), (3, 1, 5), (3, None, True)])
         self.c.restore(want)
         self.assertEqual(g6_control.differences(self.pedal.now, want), [])
         self.assertIsNone(g6_control.differences(self.pedal.now, self.pedal.stored[58]))
@@ -783,9 +783,103 @@ class LiveEditorTest(unittest.TestCase):
         self.answer("Descartar")
         self.pick(ed, 58)
         self.until(lambda: ed.number == 58 and ed.live == "on")
+        before = self.pedal.stored[58].to_bytes()
+        ed.btn_import.click()                                        # plays at once, not stored
+        self.until(lambda: self.pedal.now.to_bytes() == p.to_bytes())
+        self.quiet()
+        self.assertEqual((ed.changed, ed.name.text(), self.pedal.writes, self.pedal.stored[58].to_bytes()), (True, "Mine", 0, before))
+        self.assertNotIn("se perdem", self.questions[0])
+        ed.discard()
+        self.until(lambda: self.pedal.now.to_bytes() == before and not ed.changed and ed.live == "on")
+        ed.knobs[0][2].setValue(1)
+        self.type_name(ed, "Typed")
         ed.btn_import.click()
+        self.until(lambda: self.pedal.now.to_bytes() == p.to_bytes())
+        self.assertIn("se perdem", self.questions[1])
+        self.assertEqual(ed.name.text(), "Mine")
+        ed.btn_store.click()
         self.written(ed, 1)
         self.assertEqual((self.pedal.stored[58].to_bytes(), self.names(57)), (p.to_bytes(), ["Solo"]))
+
+    def test_the_texts_of_a_patch_stay(self):
+        """The pedal leaves them out of the patch being played."""
+        texts = b"\x82\xc6a\0", b"The best drive sound.\0\0\0"
+        first = ptcf.Patch(solo())
+        first.texts = texts
+        with mock.patch(f"{__name__}.solo", first.to_bytes):
+            ed = self.editor()
+        self.assertEqual(self.pedal.stored[57].texts, texts)
+        self.yes()
+        self.assertFalse(ed.changed)
+        ed.knobs[0][2].setValue(5)
+        self.until(lambda: self.pedal.now.blocks[0].param(0) == 5)
+        self.quiet()
+        ed.discard()
+        self.until(lambda: self.pedal.now.blocks[0].param(0) == 72 and not ed.changed)
+        ed._move_effect(0, 1)
+        self.until(lambda: self.pedal.screen is not None)             # taken as played: its screen is drawn again
+        self.quiet()
+        self.assertNotIn("não aceitou", self.win.statusBar().currentMessage())
+        ed.btn_store.click()
+        self.written(ed, 1)
+        self.assertEqual((self.pedal.stored[57].texts, ed.changed), (texts, False))
+        path = self.dir / "x.zptc"
+        self.file(path)
+        ed.btn_export.click()
+        self.assertEqual(ptcf.Patch(path.read_bytes()).texts, texts)
+        other = ptcf.Patch(patch("Mine", HALL))
+        other.texts = b"b\0\0\0", b"Other\0\0\0"
+        path.write_bytes(other.to_bytes())
+        ed.btn_import.click()
+        self.until(lambda: self.pedal.now.name == "Mine")
+        self.quiet()
+        ed.btn_store.click()
+        self.written(ed, 2)
+        self.assertEqual(self.pedal.stored[57].to_bytes(), other.to_bytes())
+
+    def imported(self):
+        path = self.dir / "x.zptc"
+        self.file(path)
+        path.write_bytes(patch("Mine", HALL))
+        return self.editor()
+
+    def test_import_not_wanted(self):
+        ed = self.imported()
+        self.yes(g6_editor.QMessageBox.No)
+        ed.btn_import.click()
+        self.quiet()
+        self.assertEqual((len(self.questions), self.pedal.plays, ed.changed, ed.name.text()), (1, 0, False, "Solo"))
+
+    def test_import_with_the_old_name(self):
+        ed = self.imported()
+        self.yes()
+        ed.btn_import.click()
+        self.until(lambda: self.pedal.now.name == "Mine")
+        self.type_name(ed, "Solo")
+        self.assertEqual(ed.name.text(), "Solo")
+        ed.btn_store.click()
+        self.written(ed, 1)
+        self.assertEqual((self.pedal.stored[57].name, self.pedal.stored[57].blocks[0].effect), ("Solo", HALL))
+
+    def test_import_that_the_pedal_does_not_take(self):
+        ed = self.imported()
+        self.yes()
+        self.pedal.stubborn = True
+        with mock.patch.object(g6_control, "LOAD", 0.1):
+            ed.btn_import.click()
+            self.until(lambda: not ed.changed and ed.name.text() == "Solo")
+        self.assertIn("não aceitou", self.win.statusBar().currentMessage())
+
+    def test_import_when_the_pedal_changes_patches_meanwhile(self):
+        ed = self.imported()
+
+        def ask(*a):
+            ed._opened(58, copy.deepcopy(self.pedal.stored[58]), True)
+            return g6_editor.QMessageBox.Yes
+        with mock.patch.object(g6_editor.QMessageBox, "question", ask):
+            ed.btn_import.click()
+        self.quiet()
+        self.assertEqual(self.pedal.plays, 0)
 
     def test_import_refuses_what_the_pedal_cannot_take(self):
         ed = self.editor()
@@ -793,10 +887,12 @@ class LiveEditorTest(unittest.TestCase):
         self.warnings()
         path = self.dir / "x.zptc"
         self.file(path)
-        for data in (b"nothing", patch("Other", 0x01234567), patch("Heavy", *[AMP] * 9), b""):
+        past = make("Past", [Block.new(HALL, (4095,))])
+        half = make("Half", [Block.new(AMP), Block.new(0)])
+        for data in (b"nothing", patch("Other", 0x01234567), patch("Heavy", *[AMP] * 9), b"", past, half):
             path.write_bytes(data)
             ed.btn_import.click()
-        self.assertEqual((len(self.warned), self.questions, self.pedal.writes), (4, [], 0))
+        self.assertEqual((len(self.warned), self.questions, self.pedal.writes, self.pedal.plays), (6, [], 0, 0))
         self.assertIn("não tem", self.warned[1])
         self.assertIn("não cabe", self.warned[2])
 
