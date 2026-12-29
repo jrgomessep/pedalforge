@@ -1104,7 +1104,7 @@ class EditorPage(QWidget):
     def _connected(self, found):
         switched = self.win.adopt_pedal(found)        # another pedal than the chosen one: the app follows it
         self.win.set_found(found)
-        if found.update_mode:
+        if found.pedal == "g6" or found.update_mode:
             return
         if found.pedal not in patch.SPECS:
             self.banner_text.setText(t(f"{found.name} conectada. O editor só conhece o protocolo da G3 e da G5.", f"{found.name} connected. The editor only knows the G3's and the G5's protocol."))

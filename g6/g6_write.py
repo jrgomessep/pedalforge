@@ -59,6 +59,10 @@ class Unresolved(G6Error):
     """The pedal's state could not be confirmed."""
 
 
+class Unchecked(Unresolved):
+    """The files were written and read back; only the pedal's answers after that are missing."""
+
+
 def error(code):
     return f"{ERRORS.get(code, 'error')} ({code})"
 
@@ -253,6 +257,18 @@ class Writer(Reader):
         self.settle(0)
         self.ask(RELOAD, lambda b: b == b"\x60\x05\0", "reading the effects again", 120)
 
+    def shown(self):
+        """The effects the pedal lists after a reload. Only reads, so it can ask again: a real G6 once left the first request
+        without an answer in time, and answered normally later."""
+        for left in (4, 3, 2, 1, 0):
+            try:
+                return [e["file"] for e in self.effects()]
+            except G6Error:
+                if not left:
+                    raise
+                time.sleep(1)
+                self.settle()
+
 
 # ---- install / remove --------------------------------------------------------------------------------------
 
@@ -344,7 +360,7 @@ def change_capture(port, name, backup, data=None, write=False, log=print):
                     r.upload(name, data)
                     log(f"{name} written and read back")
                 r.reload()
-                after = [e["file"] for e in r.effects()]
+                after = r.shown()
             except (G6Error, zoom_usb.FlashError) as e:
                 raise Unresolved(f"{e}\nThe effect list was not touched. A file that was not closed is not recorded. Wait a "
                                  "minute, turn the pedal off and on, and run this program again without --write.") from e
@@ -367,9 +383,11 @@ def captures(port):
     return out
 
 
-def change(port, name, backup, data=None, write=False, log=print, picture=None):
+def change(port, name, backup, data=None, write=False, log=print, picture=None, in_patches=False):
     """Installs data as `name` (a new file, or a new build of one of ours), or removes it when data is None.
-    picture: its .ZIC; None leaves the one on the pedal, and removing the effect removes it."""
+    picture: its .ZIC; None leaves the one on the pedal, and removing the effect removes it.
+    in_patches: a new build with the same id may replace one that stored patches use (they point to the id). The caller has
+    checked that those patches still fit in the DSP and that the open patch is not one of them."""
     if nam_file.slot_of(name):
         raise G6Error(f"{name} is a name kept for captures")
     r, pic = Writer(port, name), picture_name(name)
@@ -404,7 +422,7 @@ def change(port, name, backup, data=None, write=False, log=print, picture=None):
             if free < need:
                 raise G6Error(f"{free} bytes free on the pedal, {need} needed")
         ids = {i for i in (z and z.id, listed.get(name), name in files and zd2.Zd2.parse(current).id) if i}
-        for i in ids:
+        for i in ids - ({z.id} if in_patches and z else set()):
             if used := patches_using(r, i):
                 raise G6Error(f"stored patches use this effect, take it out of them first: {used}")
         log(f"{name}: {'install, ' + str(len(data)) + ' bytes' if z else 'remove'}"
@@ -436,9 +454,9 @@ def change(port, name, backup, data=None, write=False, log=print, picture=None):
                 raise Unresolved(f"{e}\n{state(r, old)}") from e
             try:
                 r.reload()
-                shown = name in [e["file"] for e in r.effects()]
+                shown = name in r.shown()
             except G6Error as e:
-                raise Unresolved(f"{e}\nThe files are written and were read back. Wait a minute, then turn the "
+                raise Unchecked(f"{e}\nThe files are written and were read back. Wait a minute, then turn the "
                                  "pedal off and on.") from e
         if shown != bool(z):
             raise G6Error(f"{name} is {'not ' if z else 'still '}in the pedal's effect list: turn it off and on and look")

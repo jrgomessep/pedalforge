@@ -188,6 +188,9 @@ class Live(QObject):
                 self.found = found
                 self.connected.emit(found)
                 return
+            if found.pedal == "g6":                         # another protocol: the window goes to its own page
+                self.connected.emit(found)
+                return
             self.found = found
             self.model = found.model
             port.send(patch.editor_mode(self.model, True))
@@ -245,7 +248,7 @@ class Live(QObject):
                 m = port.recv(left)
                 if m and len(m) >= 7 and m[1] == 0x7E and m[3:6] == b"\x06\x02\x52":
                     version = bytes(m[10:14]).decode("ascii", "replace") if len(m) >= 15 else "?"
-                    return device.Found(port.name, m[6], version, device.PEDAL_OF_MODEL.get(m[6]))
+                    return device.Found(port.name, m[6], version, device.pedal_of(m[6], port.name))
         return None
 
     def _pump(self, port):

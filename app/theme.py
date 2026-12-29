@@ -163,6 +163,14 @@ QRadioButton#option {{ padding: 12px 14px; border-radius: 10px; border: 1px soli
 QRadioButton#option:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
 QRadioButton::indicator {{ width: 14px; height: 14px; border-radius: 8px; border: 2px solid #5b5f6a; background: transparent; }}
 QRadioButton::indicator:checked {{ border: 5px solid {ACCENT}; width: 8px; height: 8px; }}
+QFrame#choice {{ background: #1a1b20; border: 1px solid #2c2e35; border-radius: 10px; }}
+QFrame#choice[on="true"] {{ background: {ACCENT_BG}; border-color: {ACCENT}; }}
+QCheckBox#bare, QRadioButton#bare {{ margin: 0; padding: 0; spacing: 0; }}
+QLabel#optionText {{ color: #c5c8cf; }}
+QLabel#warnHead {{ color: #f1d9ad; font-size: 9pt; padding: 4px 8px 4px 0; }}
+QLabel#warnCell, QLabel#warnBad {{ padding: 7px 8px 7px 0; }}
+QLabel#warnBad {{ color: {ERROR}; font-weight: 600; }}
+QLabel#warnCell[line="true"], QLabel#warnBad[line="true"] {{ border-top: 1px solid #5a4520; }}
 QPushButton#modeCard {{ text-align: left; padding: 12px 14px; border-radius: 10px; border: 1px solid #2c2e35; background: #1a1b20; color: {TEXT}; }}
 QPushButton#modeCard:hover {{ border-color: #4a4d56; }}
 QPushButton#modeCard:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}

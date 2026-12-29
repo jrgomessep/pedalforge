@@ -334,6 +334,15 @@ class WriterTest(unittest.TestCase):
         with self.assertRaisesRegex(g6_write.Unresolved, "files are written"):
             self.change(Pedal(lose={("reload", 1)}), effect())
 
+    def test_late_effect_list_after_the_reload(self):
+        port = Pedal(lose={("list", 1), ("list", 2)})                # seen on a real G6
+        self.assertTrue(self.change(port, effect()))
+        self.assertEqual(len([k for k in port.writes() if k == g6_write.RELOAD]), 1)
+        port = Pedal(lose={("list", k) for k in range(1, 9)})
+        with self.assertRaisesRegex(g6_write.Unchecked, "files are written"):
+            self.change(port, effect())
+        self.assertEqual(port.stored[NAME], effect())
+
     def test_only_these_writes_are_allowed(self):
         w = g6_write.Writer(Pedal(), NAME)
         for body in (b"\x60\x10", b"\x60\x24COMP.ZD2\0", b"\x60\x20\x01" + bytes(9) + b"G6.ZUF\0",

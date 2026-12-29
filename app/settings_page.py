@@ -27,6 +27,7 @@ from version import VERSION                                   # noqa: E402
 
 SECTIONS = [("conexao", t("Pedaleira e conexão", "Pedal and connection")), ("gravacao", t("Gravação do firmware", "Firmware flashing")), ("editshare", "Edit&Share"),
             ("editor", t("Editor de patches", "Patch editor")), ("ia", t("Assistente de IA", "AI assistant")), ("irs", "IRs"), ("geral", t("Geral", "General")), ("dados", t("Dados locais", "Local data"))]
+G3_G5_ONLY = [i for i, (key, _) in enumerate(SECTIONS) if key in ("gravacao", "editshare", "editor", "ia", "irs")]     # hidden for the G6
 AUTO_PORT = t("Detectar sozinho (ZOOM)", "Detect automatically (ZOOM)")
 # Dados locais: (key, title, note, checked by default). Backups and settings start unchecked.
 LOCAL_DATA = [
@@ -179,7 +180,7 @@ class SettingsPage(QWidget):
     def _scrolled(self, y):
         if getattr(self, "jumping", False):
             return
-        i = max((k for k, c in enumerate(self.cards) if self._top(c) - 40 <= y), default=0)
+        i = max((k for k, c in enumerate(self.cards) if not c.isHidden() and self._top(c) - 40 <= y), default=0)
         if self.scroll.verticalScrollBar().value() >= self.scroll.verticalScrollBar().maximum() - 4:
             i = len(self.cards) - 1
         self.nav.button(i).setChecked(True)
@@ -582,7 +583,7 @@ class SettingsPage(QWidget):
         keys = [k for k, c in self.data_checks.items() if c.isChecked()]
         if not keys:
             return
-        if self.win.firmware_page.flashing:
+        if self.win.flashing:
             QMessageBox.warning(self, "PedalForge", t("Espere a gravação na pedaleira terminar.", "Wait for the flashing to finish."))
             return
         titles = {k: t for k, t, _n, _o in LOCAL_DATA}
@@ -694,6 +695,10 @@ class SettingsPage(QWidget):
     def refresh(self):
         self.filling = True
         c = self.cfg
+        for i in G3_G5_ONLY:
+            self.cards[i].setHidden(c["pedal"] == "g6")
+            self.nav.button(i).setHidden(c["pedal"] == "g6")
+        self.t_tour.setHidden(c["pedal"] == "g6")            # it points at the pages of the G3 and the G5
         pedal = self._slot9_pedal()
         for i in range(self.slot9.count()):           # the G5's NAM is full rate only
             self.slot9.model().item(i).setEnabled(pedal != "g5" or self.slot9.itemData(i) != "nam_eco")
@@ -913,7 +918,7 @@ class SettingsPage(QWidget):
             webbrowser.open(info["url"])
             return
         fw = self.win.firmware_page
-        if fw.flashing:
+        if self.win.flashing:
             QMessageBox.warning(self, "PedalForge", t("Espere a gravação na pedaleira terminar.", "Wait for the flashing to finish."))
             return
         if QMessageBox.question(self, "PedalForge", t(f"Atualizar para a versão {info['version']}?\n\nO PedalForge "

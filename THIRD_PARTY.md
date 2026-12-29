@@ -69,3 +69,5 @@ SOFTWARE.
 - Repositório: https://github.com/thammer/stomphacks
 - Licença: MIT (texto em `LICENSE` lá).
 - `g6/zd2.py`, `g6/build_effect.py` e `g6/effects/`: escritos para o PedalForge com base na documentação do formato e da interface de áudio (`docs/zd2-format.md`, `docs/zd2-abi.md`) e nas opções do linker; conferidos nos efeitos originais da G6. Nenhum código ou desenho da Zoom foi copiado.
+- `g6/nam/`: os efeitos NAM LOADER e NAM LITE já compilados por `g6/build_nam.py` a partir de `g6/effects/nam_g6.c` e do kernel gerado pelo ZoomMultistompZDL (MIT, acima). Não levam nenhuma captura.
+- `g6/loads.json`: a carga de DSP que cada efeito original da G6 2.00 declara (só os números).

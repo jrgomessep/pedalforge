@@ -31,6 +31,7 @@ PATCHES, BANK, SIZE = 240, 4, 808
 HEAD = bytes([0xF0, 0x52, 0x00, MODEL])
 PC_ON, PC_OFF, EDITOR = b"\x52", b"\x53", b"\x50"
 LIST_START, LIST_NEXT = b"\x64\x04", b"\x64\x05"
+ACTIVE = b"\x64\x13"                # the patch being played, edits included
 OK = b"\x00\x00"
 FILE_STATUS, FILE_NEXT = b"\x60\x05\x00", bytes.fromhex("6022142f60000c000400 0000")
 FILE_CLOSE = b"\x60\x21\x40\0\0\0\0"          # never 60 09 when only reading: it reloads every effect
@@ -61,7 +62,7 @@ def file_request(name):
     return b"\x60\x20\x02" + bytes(9) + name.encode() + b"\0"
 
 
-READS = frozenset([PC_ON, PC_OFF, EDITOR, LIST_START, LIST_NEXT, FILE_STATUS, FILE_NEXT, FILE_CLOSE,
+READS = frozenset([PC_ON, PC_OFF, EDITOR, ACTIVE, OK, LIST_START, LIST_NEXT, FILE_STATUS, FILE_NEXT, FILE_CLOSE,
                    DIR_FIRST, DIR_NEXT, DIR_END, FREE, *map(patch_request, range(PATCHES))])
 
 
@@ -155,6 +156,16 @@ class Reader:
     def __exit__(self, *exc):
         self.send(PC_OFF)
         time.sleep(0.1)
+
+    def active(self):
+        """The patch being played, as edited. Used outside "with": the pedal is in editor mode, not in PC Mode."""
+        self.ask(EDITOR, lambda b: b == OK, "editor mode")
+        self.send(PC_OFF)
+        time.sleep(0.1)
+        r = self.ask(ACTIVE, lambda b: b[:3] == b"\x64\x12\x01", "active patch", 2)
+        self.send(OK)
+        time.sleep(0.05)
+        return Patch(bytes(zoom_usb.unpack7(r[5:-5])))
 
     def patch(self, n):
         """(PTCF as stored, padding included; whether its CRC matches)."""
