@@ -49,6 +49,7 @@ RELOAD = b"\x60\x09"
 BLOCK = 512
 FULL = -4
 SPARE = 100 * 1024                # bytes that must stay free
+CLUSTER = 4090                    # a file takes whole blocks of this many bytes: how the free space moved on a real G6
 ROW, MAX_ROWS = 26, 0x310         # FLST_SEQ.ZT2
 OPEN, CLOSE = b">>>", b"<<<"
 ERRORS = {-1: "general error", -2: "bad request", -3: "flash write error", FULL: "storage full",
@@ -60,11 +61,23 @@ class Unresolved(G6Error):
 
 
 class Unchecked(Unresolved):
-    """The files were written and read back; only the pedal's answers after that are missing."""
+    """The files were written and read back; only the pedal's answers after that are missing.
+
+    good(effects): whether the list the pedal shows later is the right one. A real G6 twice stopped answering that request after
+    the second write of a connection, and answered at once in a new connection, where the caller can ask again."""
+
+    def __init__(self, text, good=lambda shown: True):
+        super().__init__(text)
+        self.good = good
 
 
 def error(code):
     return f"{ERRORS.get(code, 'error')} ({code})"
+
+
+def room(*sizes):
+    """Bytes that files of these sizes take in the storage."""
+    return sum(-(-n // CLUSTER) * CLUSTER for n in sizes)
 
 
 def picture_name(name):
@@ -328,25 +341,36 @@ def check_firmware(r):
         raise G6Error(f"firmware {version}: only {FIRMWARE} is known")
 
 
-def change_capture(port, name, backup, data=None, write=False, log=print):
-    """Installs a capture for NAM LOADER (or a new one with the same number), or removes it when data is None."""
-    r = Writer(port, name)
-    r.writable = (name,)                                      # never the effect list
-    if nam_file.slot_of(name) is None:
-        raise G6Error(f"{name} is not the name of a capture file")
+def change_captures(port, changes, backup, write=False, log=print, progress=lambda done, total: None):
+    """changes: {file name: data, or None to remove it}. Installs captures for NAM LOADER (or new ones with the same number) and
+    removes others, with one reload at the end. The removals go first, to make room."""
+    for name, data in changes.items():
+        if nam_file.slot_of(name) is None:
+            raise G6Error(f"{name} is not the name of a capture file")
+        if data is not None:
+            nam_file.parse(data)
+    if not changes:
+        raise ValueError("nothing to change")
+    r = Writer(port, next(iter(changes)))
+    r.writable = tuple(changes)                               # never the effect list
     saved = load_backup(backup)
-    title = nam_file.parse(data)[0] if data is not None else None
     check_firmware(r)
     with r:
         files, *_ = survey(r, saved)
-        there = name in files
-        if there and r.file(name)[:4] != nam_file.MAGIC:
-            raise G6Error(f"{name} on the pedal is not a capture")
-        if data is None and not there:
-            raise G6Error(f"{name} is not on the pedal")
-        if data is not None and (free := r.free()) < (need := len(data) + SPARE):
+        for name, data in changes.items():
+            if name in files and r.file(name)[:4] != nam_file.MAGIC:
+                raise G6Error(f"{name} on the pedal is not a capture")
+            if data is None and name not in files:
+                raise G6Error(f"{name} is not on the pedal")
+        new = room(*(len(d) for d in changes.values() if d is not None))
+        need = new - room(*(files[n] for n in changes if n in files)) + SPARE
+        if new and (free := r.free()) < need:
             raise G6Error(f"{free} bytes free on the pedal, {need} needed")
-        log(f"{name}: {f'install {title!r}' if data else 'remove'}{' (replaces the one there)' if data and there else ''}")
+        todo = sorted(changes, key=lambda n: (changes[n] is not None, n))
+        for name in todo:
+            data = changes[name]
+            log(f"{name}: {f'install {nam_file.parse(data)[0]!r}' if data else 'remove'}"
+                f"{' (replaces the one there)' if data and name in files else ''}")
         if not write:
             log("checks OK, nothing written (use --write)")
             return False
@@ -354,20 +378,35 @@ def change_capture(port, name, backup, data=None, write=False, log=print):
         log("writing: do not unplug or turn off the pedal")
         with no_interrupt():
             try:
-                if there:
-                    r.delete(name)
-                if data is not None:
-                    r.upload(name, data)
-                    log(f"{name} written and read back")
-                r.reload()
-                after = r.shown()
+                for k, name in enumerate(todo):
+                    progress(k, len(todo))
+                    if name in files:
+                        r.delete(name)
+                    if changes[name] is not None:
+                        r.upload(name, changes[name])
+                        log(f"{name} written and read back")
             except (G6Error, zoom_usb.FlashError) as e:
                 raise Unresolved(f"{e}\nThe effect list was not touched. A file that was not closed is not recorded. Wait a "
                                  "minute, turn the pedal off and on, and run this program again without --write.") from e
+            after = reloaded(r, lambda shown: shown == before)
         if after != before:
             raise G6Error("the pedal's effects are not the same as before: turn it off and on and look")
     log("done")
     return True
+
+
+def change_capture(port, name, backup, data=None, write=False, log=print):
+    """One capture: installs it, or removes it when data is None."""
+    return change_captures(port, {name: data}, backup, write, log)
+
+
+def reloaded(r, good):
+    """Makes the pedal read its effects again. Returns the list it shows then."""
+    try:
+        r.reload()
+        return r.shown()
+    except (G6Error, zoom_usb.FlashError) as e:
+        raise Unchecked(f"{e}\nThe files are written and were read back. Wait a minute, then turn the pedal off and on.", good) from e
 
 
 def captures(port):
@@ -418,7 +457,8 @@ def change(port, name, backup, data=None, write=False, log=print, picture=None, 
         new = without_effect(old, name)
         if z:
             new = with_effect(new, name, z.header[0x59:0x5D].decode("ascii"), z.id)
-            need, free = len(data) + len(picture or b"") + len(new) + SPARE, r.free()
+            there = [files[n] for n in (name, pic if picture else None) if n in files]      # they go first
+            need, free = room(len(data), len(picture or b"")) - room(*there) + SPARE, r.free()
             if free < need:
                 raise G6Error(f"{free} bytes free on the pedal, {need} needed")
         ids = {i for i in (z and z.id, listed.get(name), name in files and zd2.Zd2.parse(current).id) if i}
@@ -452,12 +492,7 @@ def change(port, name, backup, data=None, write=False, log=print, picture=None, 
                     r.delete(pic)
             except (G6Error, zoom_usb.FlashError) as e:
                 raise Unresolved(f"{e}\n{state(r, old)}") from e
-            try:
-                r.reload()
-                shown = name in r.shown()
-            except G6Error as e:
-                raise Unchecked(f"{e}\nThe files are written and were read back. Wait a minute, then turn the "
-                                 "pedal off and on.") from e
+            shown = name in reloaded(r, lambda effects: (name in effects) == bool(z))
         if shown != bool(z):
             raise G6Error(f"{name} is {'not ' if z else 'still '}in the pedal's effect list: turn it off and on and look")
     log("done. " + ("Try it in a patch and do NOT save that patch (auto save off)." if z else "The effect is gone."))

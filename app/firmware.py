@@ -1551,8 +1551,9 @@ class FirmwarePage(QWidget):
         self.tasks.append(task)
         task.start()
 
-    def t3k_nam(self, gears=None, term=""):
-        """Firmware > NAM > Procurar no TONE3000: the A2 Lite version of the picked capture becomes the capture."""
+    def t3k_nam(self, gears=None, term="", then=None):
+        """Firmware > NAM > Procurar no TONE3000: the A2 Lite version of the picked capture becomes the capture, or goes to
+        then(path) (the G6's page)."""
         def got(pick):
             def check(path):
                 import build_nam
@@ -1571,11 +1572,12 @@ class FirmwarePage(QWidget):
             task = Task(None, self)
             task.fn = lambda: tone3000.get_nam(pick, check, task.message.emit)
             task.message.connect(self.log_write)
-            task.done.connect(self._t3k_nam_done)
+            task.done.connect(then or self._t3k_nam_done)
             task.failed.connect(failed)
             self.tasks.append(task)
             task.start()
-        self._set_mode("nam")
+        if then is None:
+            self._set_mode("nam")
         self._t3k_pick("nam", got, gears, term)
 
     def _t3k_nam_done(self, path):
@@ -1613,13 +1615,9 @@ class FirmwarePage(QWidget):
 
     def t3k_library(self, where):
         """Firmware > NAM / CabIR > Baixados: downloads from TONE3000 used again (no network)."""
-        from .t3k_library import Library
-        kinds = (".nam", ".wav") if where == "nam" else (".wav",)
-        d = Library(self, self.t3k_root(), kinds, self.t3k_in_use())
-        if not self.run_library(d):
-            return
-        nams = [str(f) for f in d.chosen if f.suffix.lower() == ".nam"]
-        wavs = [str(f) for f in d.chosen if f.suffix.lower() == ".wav"]
+        chosen = self.t3k_downloaded((".nam", ".wav") if where == "nam" else (".wav",))
+        nams = [f for f in chosen if f.lower().endswith(".nam")]
+        wavs = [f for f in chosen if f.lower().endswith(".wav")]
         if where == "nam":
             if nams:
                 self._nam_set_capture(nams[0])
@@ -1627,6 +1625,12 @@ class FirmwarePage(QWidget):
                 self._nam_add_irs(wavs)
         elif wavs:
             self._add(wavs)
+
+    def t3k_downloaded(self, kinds):
+        """The files picked in the library."""
+        from .t3k_library import Library
+        d = Library(self, self.t3k_root(), kinds, self.t3k_in_use())
+        return [str(f) for f in d.chosen] if self.run_library(d) else []
 
     def run_library(self, d):
         """Shows the library; tests replace this. True = Usar."""

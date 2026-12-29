@@ -1,23 +1,29 @@
-"""Firmware page of the Zoom G6, as in the approved mockup: NAM LOADER and NAM LITE, with the DSP use they declare.
+"""Firmware page of the Zoom G6, as in the approved mockup: NAM LOADER and NAM LITE, and the captures they play. Once an effect is
+on the pedal, the choice of effect and of the DSP use they declare stays behind the gear.
 
 Nothing is flashed as on the G3 and the G5: the effects are files put on the pedal over USB (g6/nam_setup.py does the work).
 The pedal is read when the page opens, to say what is on it and which stored patches would not fit with the other option."""
+import html
+import math
 import sys
 import time
+import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QMessageBox, QPlainTextEdit,
-                               QProgressBar, QPushButton, QRadioButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtCore import QPointF, QRectF, QRegularExpression, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegularExpressionValidator
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea, QVBoxLayout, QWidget)
 
 from . import device, settings, theme                         # device puts loader/ on sys.path
-from .firmware import FirmwarePage, frame, label, repolish, restyle
+from .firmware import FirmwarePage, frame, label, powered_by_t3k, repolish, restyle, set_t3k_credit, t3k_button, t3k_credit_label
 from .i18n import t
 from .widgets import Task
 
 G6_DIR = str(Path(__file__).resolve().parent.parent / "g6")
 sys.path.insert(0, G6_DIR)
+import nam_file                                               # noqa: E402
 import nam_setup                                              # noqa: E402
 import g6_write                                               # noqa: E402
 import zoom_usb                                               # noqa: E402
@@ -28,6 +34,7 @@ NAMES = {key: name for key, (_, _, name) in nam_setup.EFFECTS.items()}
 SHOWN = {key: nam_setup.percent(load) for key, load in nam_setup.LOADS.items()}        # {"full": 48, "small": 36}
 ROOM = {key: int(100 * (nam_setup.LIMIT - load) / nam_setup.LIMIT) for key, load in nam_setup.LOADS.items()}
 STAGES = {"check": 0, "backup": 0, "write": 1}
+NAME_LEN, ON_SCREEN = 16, 8                                   # letters of a capture's name: in the file, on the pedal's screen
 
 
 def both(items):
@@ -97,6 +104,163 @@ class Choice(QFrame):
             self.button.setFocus()
 
 
+def gear_icon(colour):
+    pix = QPixmap(44, 44)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.translate(22, 22)
+    p.setPen(QPen(QColor(colour), 3.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    path = QPainterPath()
+    for k in range(8):
+        for at, r in ((-0.36, 13), (-0.2, 18), (0.2, 18), (0.36, 13)):
+            a = (k + at) * math.pi / 4
+            point = QPointF(r * math.cos(a), r * math.sin(a))
+            path.lineTo(point) if path.elementCount() else path.moveTo(point)
+    path.closeSubpath()
+    p.drawPath(path)
+    p.drawEllipse(QPointF(0, 0), 5.5, 5.5)
+    p.end()
+    return QIcon(pix)
+
+
+def short_name(text):
+    """A name the capture's file takes: plain letters, without accents."""
+    plain = unicodedata.normalize("NFKD", str(text)).encode("ascii", "ignore").decode()
+    return "".join(c for c in plain if c.isprintable()).strip()[:NAME_LEN].strip()
+
+
+def patch_list(patches, most=6):
+    names = [f"{p.n:03d} ({p.name})" for p in patches]
+    more = len(names) - most
+    return ", ".join(names[:most]) + (t(f" e mais {more}", f" and {more} more") if more > 0 else "")
+
+
+@dataclass
+class Capture:
+    """A capture on the page: one on the pedal (old: its file), one to put there, or both."""
+    n: int
+    name: str
+    old: bytes | None = None
+    old_name: str | None = None                                # None: not on the pedal, or damaged there
+    weights: object = None                                     # of the file chosen on the computer
+    path: str = ""
+    out: bool = False
+
+    @property
+    def status(self):
+        """"new", "out", "swap", "name", "bad" (damaged on the pedal) or "same"."""
+        if self.old is None:
+            return "new"
+        if self.out:
+            return "out"
+        if self.weights is not None:
+            return "swap"
+        if self.old_name is None:
+            return "bad"
+        return "same" if self.name.strip() == self.old_name else "name"
+
+    @property
+    def changes(self):
+        return self.status not in ("same", "bad")
+
+    def file(self):
+        """What goes on the pedal; None: nothing, it comes off."""
+        if self.out:
+            return None
+        return nam_file.pack(self.name, self.weights if self.weights is not None else nam_file.parse(self.old)[1])
+
+
+class CaptureRow(QFrame):
+    """A row of the table: Model number, name, what will happen and the buttons."""
+    WIDTHS = (40, 0, 104, 156)
+
+    def __init__(self, page, cap):
+        super().__init__()
+        self.page, self.cap = page, cap
+        self.setObjectName("capRow")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 10, 0, 10)
+        row.setSpacing(12)
+        n = label(str(cap.n), "irPos")
+        n.setFixedWidth(self.WIDTHS[0])
+        row.addWidget(n)
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        self.name = QLineEdit(cap.name)
+        self.name.setObjectName("capName")
+        self.name.setMinimumSize(100, 36)
+        self.name.setMaxLength(NAME_LEN)
+        self.name.setValidator(QRegularExpressionValidator(QRegularExpression("[ -~]*"), self.name))
+        self.name.setAccessibleName(t(f"Nome da captura {cap.n}", f"Name of capture {cap.n}"))
+        self.name.textEdited.connect(self._typed)
+        col.addWidget(self.name)
+        self.screen = label("", "tiny", wrap=True)
+        self.screen.setTextFormat(Qt.RichText)
+        col.addWidget(self.screen)
+        self.credit = t3k_credit_label()
+        set_t3k_credit(self.credit, cap.path)
+        col.addWidget(self.credit)
+        row.addLayout(col, 1)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        col.addStretch(1)
+        self.status = label("", "h3")
+        self.detail = label("", "tiny", wrap=True)
+        self.detail.setTextFormat(Qt.PlainText)
+        self.status.setFixedWidth(self.WIDTHS[2])
+        self.detail.setFixedWidth(self.WIDTHS[2])
+        col.addWidget(self.status)
+        col.addWidget(self.detail)
+        col.addStretch(1)
+        row.addLayout(col)
+        buttons = QWidget()
+        buttons.setFixedWidth(self.WIDTHS[3])
+        h = QHBoxLayout(buttons)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        h.addStretch(1)
+        self.btn_swap = QPushButton(t("Trocar", "Replace"))
+        self.btn_swap.setAccessibleName(t(f"Trocar a captura {cap.n}", f"Replace capture {cap.n}"))
+        self.btn_swap.clicked.connect(lambda: page.swap(cap))
+        self.btn_out = QPushButton(t("Tirar", "Remove"))
+        self.btn_out.setObjectName("danger")
+        self.btn_out.setAccessibleName(t(f"Tirar a captura {cap.n}", f"Remove capture {cap.n}"))
+        self.btn_out.clicked.connect(lambda: page.take_out(cap))
+        self.btn_keep = QPushButton(t("Manter", "Keep"))
+        self.btn_keep.setAccessibleName(t(f"Manter a captura {cap.n}", f"Keep capture {cap.n}"))
+        self.btn_keep.clicked.connect(lambda: page.keep(cap))
+        for b in (self.btn_swap, self.btn_out, self.btn_keep):
+            h.addWidget(b)
+        row.addWidget(buttons)
+        self.fill(True)
+
+    def _typed(self, text):
+        self.cap.name = text
+        self.page._changed()
+
+    def fill(self, enabled):
+        c, status = self.cap, self.cap.status
+        shown = html.escape(c.name.strip()[:ON_SCREEN].rstrip()) or "---"
+        self.screen.setText(t("Na tela da G6: ", "On the G6's screen: ")
+                            + f'<span style="color:#7ff0b0; font-family:Consolas,monospace">{shown}</span>')
+        text, colour = {"new": (t("Vai entrar", "Goes in"), theme.ACCENT), "out": (t("Vai sair", "Comes off"), "#ff9a8c"),
+                        "swap": (t("Vai trocar", "Is replaced"), theme.ACCENT), "name": (t("Nome novo", "New name"), theme.ACCENT),
+                        "bad": (t("Danificada", "Damaged"), "#ff9a8c"), "same": (t("Na G6", "On the G6"), "#7fe0a3")}[status]
+        self.status.setText(text)
+        self.status.setStyleSheet(f"color: {colour};")
+        detail = Path(c.path).name if c.path and not c.out else t(f"Era {c.old_name}", f"Was {c.old_name}") if status == "name" else ""
+        self.detail.setText(detail if len(detail) <= 44 else detail[:28] + "..." + detail[-13:])
+        self.detail.setToolTip(detail)
+        self.detail.setVisible(bool(detail))
+        self.name.setEnabled(enabled and status not in ("out", "bad"))
+        self.btn_swap.setVisible(not c.out)
+        self.btn_out.setVisible(not c.out)
+        self.btn_keep.setVisible(c.out)
+        for b in (self.btn_swap, self.btn_out, self.btn_keep):
+            b.setEnabled(enabled)
+
+
 class G6Page(QWidget):
     stage_changed = Signal(str)
 
@@ -112,6 +276,9 @@ class G6Page(QWidget):
         self.chosen = False                  # the user changed something: a new reading does not change it back
         self.problem = ""                    # why the last reading or writing did not work
         self.tasks = []
+        self.caps, self.rows, self.refused = [], [], ""
+        self.folder = ""                     # where the last capture was picked
+        self.setAcceptDrops(True)
         self.stage_changed.connect(self._stage)
         page = QHBoxLayout(self)
         page.setContentsMargins(0, 0, 0, 0)
@@ -126,7 +293,7 @@ class G6Page(QWidget):
         side, v = frame("side", (16, 18, 16, 16), 16)
         side.setFixedWidth(228)
         v.addWidget(label(t("O QUE VAI NA G6", "WHAT GOES ON THE G6"), "sideTitle"))
-        b = QPushButton(t("NAM\nCapturas como efeito", "NAM\nCaptures as an effect"))
+        b = QPushButton(t("NAM\nO efeito e as capturas", "NAM\nThe effect and the captures"))
         b.setObjectName("modeCard")
         b.setCheckable(True)
         b.setChecked(True)
@@ -148,19 +315,41 @@ class G6Page(QWidget):
         v.setSpacing(14)
         scroll.setWidget(body)
         FirmwarePage._title(v, t("NAM na G6", "NAM on the G6"),
-                            t("O NAM entra na lista de amps da G6 como um efeito novo. O firmware e os outros efeitos ficam como estão.",
-                              "NAM goes into the G6's list of amps as a new effect. The firmware and the other effects stay as they are."),
+                            t("O NAM entra na lista de amps da G6. Cada captura é um som, e você escolhe pelo número no botão Model.",
+                              "NAM goes into the G6's list of amps. Each capture is a sound, and you choose it by its number on the "
+                              "Model knob."),
                             badge="Beta")
 
-        card, cv = frame("card", (16, 14, 16, 14), 10, horizontal=True)
-        self.now = label("", "muted", wrap=True)
-        cv.addWidget(self.now, 1)
+        card, cv = frame("card", (16, 14, 16, 14), 14)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        self.now, self.now_text = label("", "h3", wrap=True), label("", "muted", wrap=True)
+        col.addWidget(self.now)
+        col.addWidget(self.now_text)
+        row.addLayout(col, 1)
         self.btn_read = QPushButton(t("Tentar de novo", "Try again"))
         self.btn_read.clicked.connect(self.read)
-        cv.addWidget(self.btn_read, 0, Qt.AlignVCenter)
+        row.addWidget(self.btn_read, 0, Qt.AlignVCenter)
+        self.gear = QPushButton()
+        self.gear.setObjectName("gear")
+        self.gear.setCheckable(True)
+        self.gear.setFixedSize(44, 44)
+        self.gear.setIconSize(QSize(22, 22))
+        self.gear.setToolTip(t("Configurar o NAM", "Set up NAM"))
+        self.gear.setAccessibleName(t("Configurar o NAM", "Set up NAM"))
+        self.gear.clicked.connect(self._update)
+        row.addWidget(self.gear, 0, Qt.AlignVCenter)
+        cv.addLayout(row)
+        self.config = QFrame()
+        self.config.setObjectName("capRow")                   # a line on top
+        cv.addWidget(self.config)
         v.addWidget(card)
 
-        card, cv = frame("card", (16, 14, 16, 14), 10)
+        cv = QVBoxLayout(self.config)
+        cv.setContentsMargins(0, 14, 0, 0)
+        cv.setSpacing(10)
         cv.addWidget(label(t("Efeito", "Effect"), "h3"))
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -181,9 +370,6 @@ class G6Page(QWidget):
             row.addWidget(c, 1)
             self.effects[key] = box
         cv.addLayout(row)
-        v.addWidget(card)
-
-        card, cv = frame("card", (16, 14, 16, 14), 10)
         cv.addWidget(label(t("Uso de DSP do NAM", "NAM's DSP use"), "h3"))
         self.group = QButtonGroup(self)
         self.options = {}
@@ -216,10 +402,8 @@ class G6Page(QWidget):
             cv.addWidget(c)
         self.options["full"].setChecked(True)
         self.group.buttonClicked.connect(self._changed)
-        cv.addWidget(label(t("O som do NAM é o mesmo nas duas. A escolha vale para o NAM LOADER e o NAM LITE, e você pode trocar depois.",
-                             "NAM sounds the same with both. The choice is for NAM LOADER and NAM LITE, and you can change it later."),
+        cv.addWidget(label(t("O som do NAM é o mesmo nas duas.", "NAM sounds the same with both."),
                            "muted", wrap=True))
-        v.addWidget(card)
 
         self.warn, wv = frame("warnBox", (16, 14, 16, 14), 10)
         self.warn_title = label("", "h3", wrap=True)
@@ -242,8 +426,80 @@ class G6Page(QWidget):
         row.addStretch(1)
         wv.addLayout(row)
         v.addWidget(self.warn)
+        self._captures(v)
         v.addStretch(1)
         return scroll
+
+    def _captures(self, v):
+        card, cv = frame("card", (16, 14, 16, 14), 10)
+        cv.addWidget(label(t("Adicionar captura", "Add a capture"), "h3"))
+        self.btn_pick = QPushButton(t("Escolher arquivos .nam...", "Choose .nam files..."))
+        self.btn_pick.setObjectName("primary")
+        self.btn_pick.clicked.connect(self._pick)
+        self.btn_t3k = t3k_button(t("Procurar no TONE3000", "Browse TONE3000"),
+                                  t("Escolha uma captura NAM no TONE3000 (abre no navegador, com a sua conta de lá); o PedalForge "
+                                    "baixa a versão A2 Lite, a que a pedaleira roda",
+                                    "Pick a NAM capture on TONE3000 (opens in the browser, with your account there); PedalForge "
+                                    "downloads the A2 Lite version, the one the pedal runs"))
+        self.btn_t3k.clicked.connect(lambda: self.win.firmware_page.t3k_nam(then=lambda path: self.add([path])))
+        self.btn_library = QPushButton(t("Baixados", "Downloaded"))
+        self.btn_library.setToolTip(t("As capturas que você já baixou do TONE3000", "The captures you already downloaded from TONE3000"))
+        self.btn_library.clicked.connect(lambda: self.add(self.win.firmware_page.t3k_downloaded((".nam",))))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for b in (self.btn_pick, self.btn_t3k, self.btn_library):
+            row.addWidget(b)
+        row.addStretch(1)
+        cv.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(label(t("Só capturas A2 Lite. Você também pode arrastar os arquivos para esta página.",
+                             "Only A2 Lite captures. You can also drop the files on this page."), "muted", wrap=True), 1)
+        row.addWidget(powered_by_t3k())
+        cv.addLayout(row)
+        v.addWidget(card)
+
+        self.refused_box, rv = frame("dangerBox", (16, 12, 16, 12), 14, horizontal=True)
+        self.refused_text = label("", "dangerText", wrap=True)
+        self.refused_text.setTextFormat(Qt.PlainText)
+        rv.addWidget(self.refused_text, 1)
+        close = QPushButton(t("Fechar", "Close"))
+        close.clicked.connect(lambda: self._refuse(""))
+        rv.addWidget(close, 0, Qt.AlignVCenter)
+        v.addWidget(self.refused_box)
+
+        self.caps_card, cv = frame("card", (16, 14, 16, 14), 6)
+        row = QHBoxLayout()
+        self.count, self.room = label("", "h3"), label("", "muted")
+        row.addWidget(self.count, 1)
+        row.addWidget(self.room)
+        cv.addLayout(row)
+        self.empty = label(t("Nenhuma ainda. Sem captura, o NAM fica com o som seco.",
+                             "None yet. Without a capture, NAM leaves the sound dry."), "muted", wrap=True)
+        cv.addWidget(self.empty)
+        self.head = QWidget()
+        row = QHBoxLayout(self.head)
+        row.setContentsMargins(0, 6, 0, 0)
+        row.setSpacing(12)
+        for text, width in zip(("Model", t("Nome", "Name"), t("Situação", "Status"), t("Mudar", "Change")), CaptureRow.WIDTHS):
+            w = label(text, "tiny")
+            if width:
+                w.setFixedWidth(width)
+            row.addWidget(w, 0 if width else 1)
+        w.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        cv.addWidget(self.head)
+        self.table_caps = QVBoxLayout()
+        self.table_caps.setSpacing(0)
+        cv.addLayout(self.table_caps)
+        self.caps_note = label(t("O patch guarda o número, não o nome. Para mudar o som sem mexer nos patches, use Trocar: a captura nova "
+                                 "fica com o mesmo número.",
+                                 "The patch keeps the number, not the name. To change the sound without touching the patches, use "
+                                 "Replace: the new capture keeps the same number."), "muted", wrap=True)
+        cv.addWidget(self.caps_note)
+        v.addWidget(self.caps_card)
+        self.in_use = QVBoxLayout()
+        self.in_use.setSpacing(14)
+        v.addLayout(self.in_use)
 
     def _write_column(self):
         side, v = frame("sideRight", (20, 20, 20, 20), 14)
@@ -252,13 +508,14 @@ class G6Page(QWidget):
         self.goes = label("", "muted", wrap=True)
         v.addWidget(self.goes)
         self.steps = []
-        for title, text in ((t("Conferir os patches", "Check the patches"),
-                             t("O PedalForge lê a G6 e vê se todos cabem com a opção escolhida.",
-                               "PedalForge reads the G6 and sees whether they all fit with the chosen option.")),
+        for title, text in ((t("Conferir a G6", "Check the G6"),
+                             t("O PedalForge vê se tudo cabe e guarda uma cópia de segurança.",
+                               "PedalForge sees whether everything fits and keeps a backup.")),
                             (t("Gravar pela USB", "Write over USB"),
-                             t("Grava o efeito e lê de volta para conferir.", "Writes the effect and reads it back to check it.")),
+                             t("Grava só o que mudou e lê de volta para conferir.",
+                               "Writes only what changed and reads it back to check it.")),
                             (t("Desligar e ligar a G6", "Turn the G6 off and on"),
-                             t("A opção nova só vale depois disso.", "The new option only counts after that."))):
+                             t("As mudanças só valem depois disso.", "The changes only count after that."))):
             row = QHBoxLayout()
             row.setSpacing(12)
             badge = label("", "stepBadge")
@@ -329,6 +586,146 @@ class G6Page(QWidget):
         if self.state.option:
             self.options[self.state.option].setChecked(True)
 
+    # ------------------------------------------------------------ the captures
+    def _sync(self):
+        """The rows show the pedal's captures, with what the user changed and has not written yet."""
+        pending, self.caps = [c for c in self.caps if c.changes], []
+        for n, data in sorted(self.state.captures.items()):
+            try:
+                name = nam_file.parse(data)[0].strip()
+            except nam_file.NamFileError:
+                name = None
+            self.caps.append(Capture(n, name or "", data, name))
+        there = {c.n: c for c in self.caps}
+        for c in pending:
+            if c.old is None:
+                if c.n in there:
+                    c.n = self._free_number()
+                if c.n:
+                    self.caps.append(c)
+            elif c.n in there:
+                now = there[c.n]
+                now.name, now.weights, now.path, now.out = c.name, c.weights, c.path, c.out
+        self._fill_rows()
+
+    def _free_number(self):
+        used = {c.n for c in self.caps}
+        return next((n for n in range(1, nam_file.MAX_SLOT + 1) if n not in used), None)
+
+    def _fill_rows(self):
+        self.caps.sort(key=lambda c: c.n)
+        for row in self.rows:
+            self.table_caps.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        self.rows = [CaptureRow(self, c) for c in self.caps]
+        for row in self.rows:
+            self.table_caps.addWidget(row)
+
+    def _read_nam(self, path):
+        """(weights, name). ValueError when it is not an A2 Lite capture."""
+        import build_nam                                      # the G3's
+        weights, meta = build_nam.read_capture(path)
+        name = short_name(meta.get("name") or "") or short_name(Path(path).stem) or "NAM"
+        nam_file.pack(name, weights)
+        return weights, name
+
+    def _why_not(self, path, e):
+        name = Path(path).name
+        if "not an A2 Lite capture" in str(e):
+            return t(f"{name} não entrou. Ela não é A2 Lite, e as outras são grandes demais para a G6.",
+                     f"{name} did not go in. It is not A2 Lite, and the others are too big for the G6.")
+        return t(f"{name} não entrou. O PedalForge não conseguiu ler esse arquivo como captura NAM.",
+                 f"{name} did not go in. PedalForge could not read that file as a NAM capture.")
+
+    def _refuse(self, text):
+        self.refused = text
+        self._update()
+
+    @property
+    def can_edit(self):
+        return self.state is not None and self.phase not in ("reading", "writing")
+
+    def add(self, paths):
+        if not self.can_edit or not paths:
+            return
+        wrong, full = [], []
+        for path in paths:
+            try:
+                weights, name = self._read_nam(path)
+            except (ValueError, OSError) as e:
+                wrong.append(self._why_not(path, e))
+                continue
+            n = self._free_number()
+            if n is None or self._room() < 1:
+                full.append(Path(path).name)
+                continue
+            self.caps.append(Capture(n, name, weights=weights, path=str(path)))
+        if full:
+            wrong.append(t(f"Não cabem mais capturas na G6. Ficou de fora: {', '.join(full)}.",
+                           f"No more captures fit on the G6. Left out: {', '.join(full)}."))
+        self.refused = "\n".join(wrong)
+        self._fill_rows()
+        self._changed()
+
+    def _files(self, several):
+        """The files the user picks. Tests replace this."""
+        title, kinds = t("Escolher captura NAM", "Choose NAM capture"), t("Capturas NAM (*.nam)", "NAM captures (*.nam)")
+        if several:
+            paths = QFileDialog.getOpenFileNames(self, title, self.folder, kinds)[0]
+        else:
+            paths = [p for p in [QFileDialog.getOpenFileName(self, title, self.folder, kinds)[0]] if p]
+        if paths:
+            self.folder = str(Path(paths[0]).parent)
+        return paths
+
+    def _pick(self):
+        self.add(self._files(True))
+
+    def swap(self, cap):
+        """Another capture with the same number: the patches go on pointing to it."""
+        paths = self._files(False)
+        if not paths:
+            return
+        try:
+            weights, name = self._read_nam(paths[0])
+        except (ValueError, OSError) as e:
+            self._refuse(self._why_not(paths[0], e))
+            return
+        cap.weights, cap.name, cap.path, cap.out = weights, name, paths[0], False
+        self.refused = ""
+        self._fill_rows()
+        self._changed()
+
+    def take_out(self, cap):
+        if cap.old is None:
+            self.caps.remove(cap)
+        else:
+            cap.out, cap.name, cap.weights, cap.path = True, cap.old_name or "", None, ""
+        self._fill_rows()
+        self._changed()
+
+    def keep(self, cap):
+        cap.out = False
+        self._changed()
+
+    def _changes(self):
+        """{number: file, or None to remove it}"""
+        return {c.n: c.file() for c in self.caps if c.changes}
+
+    def _room(self):
+        """How many more captures fit with what is chosen."""
+        plan = {c.n: None if c.out else b"" for c in self.caps if c.changes}
+        return nam_setup.room_left(self.state, self.keys, self.option, plan)
+
+    def dragEnterEvent(self, e):
+        if self.can_edit and any(u.toLocalFile().lower().endswith(".nam") for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.add([f for f in (u.toLocalFile() for u in e.mimeData().urls()) if f.lower().endswith(".nam")])
+        e.acceptProposedAction()
+
     # ------------------------------------------------------------ reading the pedal
     def refresh(self):
         """Called when the page is shown."""
@@ -336,13 +733,9 @@ class G6Page(QWidget):
             self.read()
 
     def _run(self, fn, done, failed):
-        """fn(task, port) in a thread, with the pedal's port open."""
+        """fn(task, connect) in a thread. connect() opens the pedal's port, for a "with"."""
         task = Task(None, self)
-
-        def run():
-            with zoom_usb.MidiPort("G6") as port:
-                return fn(task, port)
-        task.fn = run
+        task.fn = lambda: fn(task, lambda: zoom_usb.MidiPort("G6"))
         task.message.connect(self._log)
         task.progress.connect(self._progress)
         task.done.connect(lambda r: (self.tasks.remove(task), done(r)))
@@ -356,11 +749,16 @@ class G6Page(QWidget):
         self.phase, self.problem = "reading", ""
         self.progress.setRange(0, 0)
         self._update()
-        self._run(lambda task, port: nam_setup.read_state(port, task.progress.emit), self._was_read, self._not_read)
+
+        def fn(task, connect):
+            with connect() as port:
+                return nam_setup.read_state(port, task.progress.emit)
+        self._run(fn, self._was_read, self._not_read)
 
     def _was_read(self, state):
         self.state, self.phase = state, "ready"
         self._follow_pedal()
+        self._sync()
         self._found(state)
         self._update()
 
@@ -377,10 +775,7 @@ class G6Page(QWidget):
 
     # ------------------------------------------------------------ writing
     def _ask_write(self):
-        out = [NAMES[k] for k in self.state.installed if k not in self.keys]
-        text = t(f"Gravar na G6: {self._choice()}?", f"Write to the G6: {self._choice()}?")
-        if out:
-            text += t(f"\n\nSai da G6: {both(out)}.", f"\n\nComes off the G6: {both(out)}.")
+        text = t("Gravar na G6?", "Write to the G6?") + "\n\n" + "\n".join(f"{what} {names}" for what, names in self._plan())
         text += t("\n\nNão desconecte nem desligue a G6 durante a gravação. Antes de gravar, o PedalForge guarda uma cópia de segurança "
                   "da G6 no computador; a primeira leva uns 2 minutos.",
                   "\n\nDo not unplug the G6 or turn it off while writing. Before writing, PedalForge keeps a backup of the G6 on the "
@@ -394,13 +789,14 @@ class G6Page(QWidget):
 
     def write(self):
         keys, option, backups = self.keys, self.option, settings.backups(self.win.cfg)
+        changes, seen = self._changes(), self.state
         self.flashing, self.cancel_flag, self.phase, self.problem, self.stage = True, False, "writing", "", "check"
         self.win.set_busy(True)
-        self.lines = [time.strftime("%d/%m/%Y %H:%M:%S"), f"G6: {self._choice()}"]
+        self.lines = [time.strftime("%d/%m/%Y %H:%M:%S"), f"G6: {self._choice()}", *(f"{what} {names}" for what, names in self._plan())]
         self.progress.setRange(0, 0)
         self._update()
-        self._run(lambda task, port: nam_setup.install(port, keys, option, backups, self.stage_changed.emit, task.progress.emit,
-                                                       task.message.emit, lambda: self.cancel_flag),
+        self._run(lambda task, connect: nam_setup.install(connect, keys, option, backups, self.stage_changed.emit,
+                                                          task.progress.emit, task.message.emit, lambda: self.cancel_flag, changes, seen),
                   self._written, self._not_written)
 
     def _stage(self, name):
@@ -422,7 +818,9 @@ class G6Page(QWidget):
             pass
 
     def _written(self, state):
-        self.state, self.phase, self.chosen = state, "done", False
+        self.state, self.phase, self.chosen, self.caps = state, "done", False, []
+        self.gear.setChecked(False)
+        self._sync()
         self._end("ok")
         self._update()
 
@@ -431,8 +829,8 @@ class G6Page(QWidget):
         self._end(f"ERRO {error}")
         if isinstance(error, nam_setup.Cancelled):
             self.phase = "ready"
-        elif isinstance(error, nam_setup.Blocked) and error.why in ("fit", "used"):
-            self.phase = "ready"                     # the patches changed since the page read them
+        elif isinstance(error, nam_setup.Blocked) and error.why in ("fit", "used", "room", "captures"):
+            self.phase = "ready"                     # the pedal changed since the page read it
             self.read()
             return
         else:
@@ -451,9 +849,9 @@ class G6Page(QWidget):
                      "written.")
         if self.phase == "writing" and self.stage == "write":
             if isinstance(e, g6_write.Unchecked):
-                return t("O efeito foi gravado e conferido, mas a G6 não respondeu depois. Espere um minuto, desligue e ligue a G6 e "
+                return t("Foi gravado e conferido, mas a G6 não respondeu depois. Espere um minuto, desligue e ligue a G6 e "
                          f"clique em Tentar de novo. Detalhe: {e}",
-                         "The effect was written and checked, but the G6 did not answer afterwards. Wait a minute, turn the G6 off and "
+                         "It was written and checked, but the G6 did not answer afterwards. Wait a minute, turn the G6 off and "
                          f"on and click Try again. Detail: {e}")
             if isinstance(e, g6_write.Unresolved) or not isinstance(e, g6_write.G6Error):
                 return t("A gravação parou no meio. Espere um minuto, desligue e ligue a G6 e clique em Tentar de novo. "
@@ -481,35 +879,57 @@ class G6Page(QWidget):
         return t(f"{both([NAMES[k] for k in self.keys])}, em {SHOWN[self.option]}%",
                  f"{both([NAMES[k] for k in self.keys])}, at {SHOWN[self.option]}%")
 
-    def _installed_text(self):
+    def _dsp_text(self):
         s = self.state
-        if s is None:
-            return t("lendo...", "reading...") if self.phase in ("reading", "unread") else t("não sei ainda.", "not known yet.")
-        if not s.installed:
-            return t("sem NAM.", "no NAM.")
         if s.option:
-            names = both([NAMES[k] for k in s.installed])
-            return t(f"{names}, em {SHOWN[s.option]}%.", f"{names}, at {SHOWN[s.option]}%.")
-        return both([t(f"{NAMES[k]} em {nam_setup.percent(v)}%", f"{NAMES[k]} at {nam_setup.percent(v)}%")
-                     for k, v in s.installed.items()]) + "."
+            return f"{SHOWN[s.option]}%"
+        return ", ".join(f"{NAMES[k]} {nam_setup.percent(v)}%" for k, v in s.installed.items())
 
-    def _update(self):
+    def _plan(self):
+        """[(what happens, to what)] of all that would be written."""
+        s, keys, option = self.state, self.keys, self.option
+        if s is None:
+            return []
+        def caps(status):
+            return ", ".join(f"{c.n} {c.name.strip()}" for c in self.caps if c.status == status)
+        there = [k for k in s.installed if k in keys]
+        load = nam_setup.LOADS[option]
+        new = both([NAMES[k] for k in keys if k not in s.installed])
+        lines = [(t("Entra:", "Goes in:"), new and t(f"{new} ({SHOWN[option]}%)", f"{new} ({SHOWN[option]}%)")),
+                 (t("Uso de DSP:", "DSP use:"), f"{self._dsp_text()} → {SHOWN[option]}%" if any(s.installed[k] != load for k in there) else ""),
+                 (t("Atualiza:", "Updates:"), both([NAMES[k] for k in there if s.installed[k] == load and not s.has(k, option)])),
+                 (t("Sai:", "Comes off:"), both([NAMES[k] for k in s.installed if k not in keys])),
+                 (t("Entra:", "Goes in:"), caps("new")), (t("Troca:", "Replaces:"), caps("swap")),
+                 (t("Muda de nome:", "Renames:"), caps("name")), (t("Sai:", "Comes off:"), caps("out"))]
+        return [(what, names) for what, names in lines if names]
+
+    def _update(self, *_):
         keys, option, s = self.keys, self.option, self.state
         busy = self.phase in ("reading", "writing")
-        strong = f'<span style="color:{theme.TEXT}; font-weight:600">'
-        now = t(f"Na sua G6 agora: {strong}{self._installed_text()}</span>", f"On your G6 now: {strong}{self._installed_text()}</span>")
-        self.now.setText(now)
+        installed = bool(s and s.installed)
+        names = both([NAMES[k] for k in s.installed]) if installed else t("sem NAM", "no NAM") if s else \
+            t("lendo...", "reading...") if self.phase in ("reading", "unread") else t("não sei ainda", "not known yet")
+        self.now.setText(t(f"Na sua G6 agora: {names}", f"On your G6 now: {names}"))
+        self.now_text.setText(t(f"Uso de DSP: {self._dsp_text()}", f"DSP use: {self._dsp_text()}") if installed else
+                              t("Escolha como instalar. Depois, isto fica na engrenagem.",
+                                "Choose how to install it. Afterwards, this stays behind the gear."))
+        self.now_text.setVisible(s is not None)
         self.btn_read.setVisible(s is None and not busy)
-        goes = self._choice() if keys else t("nada ainda", "nothing yet")
-        text = t(f"Vai na G6: {strong}{goes}</span>", f"Goes on the G6: {strong}{goes}</span>")
-        out = [NAMES[k] for k in (s.installed if s else ()) if k not in keys]
-        if keys and out:
-            text += t(f"<br>Sai da G6: {strong}{both(out)}</span>", f"<br>Comes off the G6: {strong}{both(out)}</span>")
-        self.goes.setText(text)
+        self.gear.setVisible(installed)
+        self.gear.setIcon(gear_icon(theme.ACCENT if self.gear.isChecked() else theme.TEXT))
+        self.config.setVisible(s is not None and (not installed or self.gear.isChecked()))
+        plan = self._plan()
+        strong = f'<span style="color:{theme.TEXT}; font-weight:600">'
+        self.goes.setText("<br>".join(f"{what} {strong}{html.escape(n)}</span>" for what, n in plan)
+                          or t(f"Vai na G6: {strong}nada ainda</span>", f"Goes on the G6: {strong}nothing yet</span>"))
 
         bad = nam_setup.misfits(s, option, keys) if s and keys and self.phase != "done" else []
         used = nam_setup.left_out(s, keys) if s and keys else {}
+        left = self._room() if s else 0
+        over = left < 0 and left < nam_setup.room_left(s, (), option)
+        nameless = any(not c.out and c.status != "bad" and not c.name.strip() for c in self.caps)
         self._fill_warning(bad)
+        self._fill_captures(left)
         why = ""
         if self.phase == "reading":
             why = t("Lendo a G6...", "Reading the G6...")
@@ -531,12 +951,16 @@ class G6Page(QWidget):
             why = " ".join(t(f"O {NAMES[k]} está em uso nos patches: {patch_numbers(ns)}. Marque de novo ou tire desses patches.",
                              f"{NAMES[k]} is used by patches: {patch_numbers(ns)}. Tick it again or take it out of them.")
                            for k, ns in used.items())
-        elif s and s.is_done(keys, option):
+        elif nameless:
+            why = t("Dê um nome a cada captura.", "Give each capture a name.")
+        elif over:
+            why = t(f"Não cabe tudo na G6. Capturas a mais: {-left}.", f"It does not all fit on the G6. Captures too many: {-left}.")
+        elif s and not plan:
             why = t("A sua G6 já está assim.", "Your G6 is already like this.")
         self.note.setText(why)
         restyle(self.note, "error" if self.problem and not busy else "ok" if self.phase == "done" else "muted")
         self.note.setVisible(bool(why))
-        can = s is not None and not busy and self.phase != "done" and keys and not bad and not used and not s.is_done(keys, option)
+        can = self.can_edit and self.phase != "done" and keys and not bad and not used and not nameless and not over and plan
         self.btn_write.setEnabled(bool(can))
         self.progress.setVisible(busy)
         self.btn_cancel.setVisible(self.phase == "writing" and self.stage != "write")
@@ -548,6 +972,50 @@ class G6Page(QWidget):
         for i, badge in enumerate(self.steps):
             badge.setText("✓" if i < step else str(i + 1))
             restyle(badge, "stepBadgeOn" if i == step else "stepBadge")
+
+    def _fill_captures(self, left):
+        for b in (self.btn_pick, self.btn_t3k, self.btn_library):
+            b.setEnabled(self.can_edit)
+        self.refused_text.setText(self.refused)
+        self.refused_box.setVisible(bool(self.refused))
+        self.caps_card.setVisible(self.state is not None)
+        n = sum(not c.out for c in self.caps)
+        self.count.setText(t(f"{n} captura", f"{n} capture") if n == 1 else t(f"{n} capturas", f"{n} captures"))
+        self.room.setText(t(f"Cabem mais {max(left, 0)}", f"Room for {max(left, 0)} more"))
+        for w, on in ((self.empty, not self.caps), (self.head, self.caps), (self.caps_note, self.caps)):
+            w.setVisible(bool(on))
+        for row in self.rows:
+            row.fill(self.can_edit)
+        while self.in_use.count():
+            w = self.in_use.takeAt(0).widget()
+            w.hide()
+            w.deleteLater()
+        for c in self.caps:
+            if c.out and self.state and (patches := self.state.plays(c.n)):
+                self.in_use.addWidget(self._in_use_box(c, patches))
+
+    def _in_use_box(self, cap, patches):
+        box, v = frame("warnBox", (16, 14, 16, 14), 10)
+        k, n = len(patches), cap.n
+        v.addWidget(label(t(f"1 patch usa a captura {n}", f"1 patch uses capture {n}") if k == 1 else
+                          t(f"{k} patches usam a captura {n}", f"{k} patches use capture {n}"), "h3"))
+        text = label(t(f"Sem ela, o NAM fica com o som seco {'neste patch' if k == 1 else 'nestes patches'}: {patch_list(patches)}.",
+                       f"Without it, NAM leaves the sound dry in {'this patch' if k == 1 else 'these patches'}: {patch_list(patches)}."),
+                     "warnText", wrap=True)
+        text.setTextFormat(Qt.PlainText)
+        v.addWidget(text)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        stay = QPushButton(t(f"Manter a captura {n}", f"Keep capture {n}"))
+        stay.clicked.connect(lambda: self.keep(cap))
+        other = QPushButton(t("Trocar por outra...", "Replace with another..."))
+        other.clicked.connect(lambda: self.swap(cap))
+        for b in (stay, other):
+            b.setEnabled(self.can_edit)
+            row.addWidget(b)
+        row.addStretch(1)
+        v.addLayout(row)
+        return box
 
     def _fill_warning(self, bad):
         self.warn.setVisible(bool(bad))

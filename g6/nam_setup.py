@@ -1,6 +1,7 @@
-"""Puts NAM LOADER and NAM LITE on a Zoom G6 with one of two declared DSP loads, for the app's Firmware page.
+"""Puts NAM LOADER and NAM LITE on a Zoom G6 with one of two declared DSP loads, and their captures, for the app's Firmware page.
 
-read_state() only reads. install() writes, through g6_write.change(), after checking again that every stored patch still fits.
+read_state() only reads. install() writes, through g6_write, after checking again that every stored patch still fits. Each write
+has a connection of its own: a real G6 twice stopped answering after the second write of a connection (cause not known).
 The effects come ready in g6/nam (made by build_nam.py --reader|--lite --load full|small): no compiler is needed here.
 
 The pedal adds up the declared loads of a patch's effects and wants less than 310 (ARM code of firmware 2.00, 0xC0B612BC).
@@ -9,6 +10,7 @@ have no file and come from the code that registers them (0xC0AD5CEC). With them 
 """
 import json
 import math
+import re
 import shutil
 import struct
 import time
@@ -16,7 +18,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import g6_write
+import nam_file
 import zd2
+import zoom_usb
 from g6_read import FILE_LIST, PATCHES, G6Error, Reader, save_all
 from ptcf import EMPTY, SECOND_HALF, Patch, PatchError
 
@@ -34,8 +38,8 @@ class Cancelled(G6Error):
 
 
 class Blocked(G6Error):
-    """Nothing was written. why: "firmware" (detail: its version), "fit" (Misfits), "used" ({effect: patch numbers}) or
-    "active" (the open patch's name)."""
+    """Nothing was written. why: "firmware" (detail: its version), "fit" (Misfits), "used" ({effect: patch numbers}),
+    "active" (the open patch's name), "room" (how many captures too many) or "captures" (they are not as the caller saw them)."""
 
     def __init__(self, why, detail):
         super().__init__(f"{why}: {detail}")
@@ -49,6 +53,7 @@ class NamPatch:
     name: str
     others: float | None                              # the load of its other effects; None: one of them is not known
     nams: dict                                        # {"loader": how many, "lite": how many}
+    models: tuple = ()                                # the numbers of the captures it plays
 
 
 @dataclass
@@ -58,6 +63,8 @@ class State:
     installed: dict = field(default_factory=dict)     # {"loader" / "lite": declared load}
     patches: list = field(default_factory=list)       # NamPatch
     files: dict = field(default_factory=dict)         # {"loader" / "lite": the .ZD2 on the pedal}
+    captures: dict = field(default_factory=dict)      # {number: the file}
+    free: int = field(default=0, compare=False)
 
     @property
     def option(self):
@@ -68,6 +75,10 @@ class State:
     def has(self, key, option):
         """Whether the pedal already has this very file."""
         return self.files.get(key) == effect_file(key, option)
+
+    def plays(self, number):
+        """The stored patches that play this capture."""
+        return [p for p in self.patches if number in p.models]
 
     def is_done(self, keys, option):
         return set(self.installed) == set(keys) and all(self.has(k, option) for k in keys)
@@ -127,6 +138,19 @@ def left_out(state, keys):
     return {k: ns for k, ns in used.items() if ns}
 
 
+def room_left(state, keys, option, changes=None):
+    """How many more captures fit after the effects in keys and the changes ({number: file, or None to remove}) are in."""
+    free, changes = state.free - g6_write.SPARE, changes or {}
+    for key in keys:
+        if not state.has(key, option):
+            free -= g6_write.room(len(effect_file(key, option)))
+            free += g6_write.room(len(state.files[key])) if key in state.files else -g6_write.room(len(picture(key)))
+    there = set(state.captures)
+    after = there - {n for n, data in changes.items() if data is None} | {n for n, data in changes.items() if data is not None}
+    one = g6_write.room(nam_file.SIZE)
+    return min(free // one - len(after) + len(there), nam_file.MAX_SLOT - len(after))
+
+
 def _version(r):
     _, version = r.identify()
     if version != g6_write.FIRMWARE:
@@ -139,7 +163,8 @@ def read_state(port, progress=lambda done, total: None):
     r = Reader(port)
     state = State(port.name, _version(r))
     with r:
-        files = r.files()
+        files, state.free = r.files(), r.free()
+        state.captures = {nam_file.slot_of(n): r.file(n) for n in sorted(files) if nam_file.slot_of(n)}
         listed = g6_write.entries(g6_write.list_rows(r.file(FILE_LIST)))
         for key, (name, effect_id, _) in EFFECTS.items():
             if name in files and listed.get(name) == effect_id:
@@ -166,19 +191,22 @@ def read_state(port, progress=lambda done, total: None):
             nams = {k: ids.count(i) for i, k in IDS.items() if i in ids}
             if nams:
                 others = [load_of(i) for i in ids if i not in IDS]
-                state.patches.append(NamPatch(n + 1, patch.name, None if None in others else sum(others), nams))
+                state.patches.append(NamPatch(n + 1, patch.name, None if None in others else sum(others), nams,
+                                             tuple(sorted({b.param(0) for b in patch.blocks if b.effect in IDS} - {0}))))
             progress(n + 1, PATCHES)
     return state
 
 
-def check(state, keys, option):
-    """Raises Blocked when the stored patches do not allow this choice."""
+def check(state, keys, option, changes=None):
+    """Raises Blocked when the stored patches or the free space do not allow this choice."""
     if not keys:
         raise ValueError("no effect chosen")
     if used := left_out(state, keys):
         raise Blocked("used", used)
     if bad := misfits(state, option, keys):
         raise Blocked("fit", bad)
+    if (left := room_left(state, keys, option, changes)) < 0 and left < room_left(state, (), option):
+        raise Blocked("room", -left)
 
 
 def find_backup(port, root, progress=lambda text: None, cancelled=lambda: False):
@@ -208,29 +236,78 @@ def find_backup(port, root, progress=lambda text: None, cancelled=lambda: False)
     return folder
 
 
-def install(port, keys, option, backups, stage=lambda name: None, progress=lambda done, total: None, log=lambda text: None,
-            cancelled=lambda: False):
+def keep_captures(folder, state, numbers):
+    """Copies to the backup the captures about to go: the pedal may have the only copy."""
+    folder = Path(folder) / "captures"
+    for n in numbers:
+        data = state.captures[n]
+        try:
+            title = re.sub(r"[^A-Za-z0-9 _-]", "", nam_file.parse(data)[0]).strip()
+        except nam_file.NamFileError:
+            title = "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{time.strftime('%Y%m%d-%H%M%S')} {nam_file.file_name(n)[:-4]} {title}.ZD2"
+        path.write_bytes(data)
+
+
+def write_checked(connect, write, tries=3):
+    """write(port) in a connection of its own. When only the pedal's answers after it are missing, asks again in new ones."""
+    try:
+        with connect() as port:
+            return write(port)
+    except g6_write.Unchecked as e:
+        missing = e
+    for _ in range(tries):
+        time.sleep(2)
+        try:
+            with connect() as port, Reader(port) as r:
+                shown = [e["file"] for e in r.effects()]
+        except (G6Error, zoom_usb.FlashError):
+            continue
+        if missing.good(shown):
+            return True
+        break
+    raise missing
+
+
+def install(connect, keys, option, backups, stage=lambda name: None, progress=lambda done, total: None, log=lambda text: None,
+            cancelled=lambda: False, changes=None, seen=None):
     """Leaves on the pedal the effects in keys, with that option's load, and takes off the other one. Returns the new State.
 
+    connect() gives a new connection, to use in a "with". changes: {capture number: file, or None to remove it}. seen: the State
+    the user chose from; if the captures, or the patches that play the ones to change, are not the same now, nothing is written.
     stage("check" / "backup" / "write") says what starts. cancelled() counts only until "write"."""
+    changes = dict(changes or {})
     stage("check")
-    state = read_state(port, progress)
-    check(state, keys, option)
-    # replacing the file of an effect that is playing was never tried
-    active = Reader(port).active()
-    if any(b.effect in IDS for b in active.blocks):
-        raise Blocked("active", active.name)
-    stage("backup")
-    backup = find_backup(port, backups, log, cancelled)
+    with connect() as port:
+        state = read_state(port, progress)
+        if seen and (seen.captures != state.captures or any(
+                [p.n for p in seen.plays(n)] != [p.n for p in state.plays(n)] for n in changes)):
+            raise Blocked("captures", sorted(changes))
+        check(state, keys, option, changes)
+        # replacing the file of an effect that is playing, or its capture, was never tried
+        active = Reader(port).active()
+        if any(b.effect in IDS for b in active.blocks):
+            raise Blocked("active", active.name)
+        stage("backup")
+        backup = find_backup(port, backups, log, cancelled)
     if cancelled():
         raise Cancelled("cancelled")
+    keep_captures(backup, state, [n for n in changes if n in state.captures])
     stage("write")
-    installed, files = dict(state.installed), dict(state.files)
+    installed, files, captures = dict(state.installed), dict(state.files), dict(state.captures)
+    # the captures first: the ones that go make room for the effects
+    if changes:
+        named = {nam_file.file_name(n): data for n, data in changes.items()}
+        write_checked(connect, lambda port: g6_write.change_captures(port, named, backup, True, log, progress))
+        captures = {n: d for n, d in sorted({**captures, **changes}.items()) if d is not None}
     for key in [k for k in keys if not state.has(k, option)]:
         files[key] = effect_file(key, option)
-        g6_write.change(port, EFFECTS[key][0], backup, files[key], True, log, picture(key), in_patches=True)
+        write_checked(connect, lambda port, key=key: g6_write.change(port, EFFECTS[key][0], backup, files[key], True, log,
+                                                                     picture(key), in_patches=True))
         installed[key] = LOADS[option]
     for key in [k for k in installed if k not in keys]:
-        g6_write.change(port, EFFECTS[key][0], backup, None, True, log)
+        write_checked(connect, lambda port, key=key: g6_write.change(port, EFFECTS[key][0], backup, None, True, log))
         del installed[key], files[key]
-    return replace(state, installed=installed, files=files)
+    return replace(state, installed=installed, files=files, captures=captures,      # free: an estimate until the next reading
+                   free=g6_write.SPARE + room_left(state, keys, option, changes) * g6_write.room(nam_file.SIZE))

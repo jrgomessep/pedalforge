@@ -5,7 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app import device, editor, g6_page, i18n, live, settings, start  # noqa: E402
-from test_g6_setup import DRIVE, G6, HALL, LITE, LOADER, g6_read, ns, patch  # noqa: E402
+from test_g6_setup import DRIVE, G6, HALL, LITE, LOADER, capture, g6_read, ns, patch  # noqa: E402
 
 while str(ROOT / "g6") in sys.path:              # put there by the test modules: its build_nam.py would hide the G3's
     sys.path.remove(str(ROOT / "g6"))
@@ -72,7 +72,7 @@ class G6PageTest(unittest.TestCase):
         self.assertEqual(self.page.tasks, [])
 
     def installed(self, option, keys=("loader",), patches=None):
-        ns.install(self.port, list(keys), option, self.dir / "b")
+        ns.install(lambda: nullcontext(self.port), list(keys), option, self.dir / "b")
         self.port.patches = patches or {}
         self.port.sent.clear()
 
@@ -82,15 +82,18 @@ class G6PageTest(unittest.TestCase):
         self.editor_connects.assert_not_called()                   # the editor's messages are not the G6's
         self.assertIn("sem NAM", page.now.text())
         self.assertIn("Zoom G6", self.win.pill.text())
-        self.assertIn("NAM LOADER, em 48%", page.goes.text())
+        self.assertIn("NAM LOADER (48%)", page.goes.text())
         self.assertTrue(page.btn_write.isEnabled() and page.warn.isHidden())
+        self.assertTrue(page.gear.isHidden() and not page.config.isHidden() and not page.empty.isHidden())
         page.write()
         self.assertTrue(self.win.flashing)
         self.settle()
         self.assertFalse(self.win.flashing)
         self.assertEqual(self.port.stored["PFREAD.ZD2"], ns.effect_file("loader", "full"))
         self.assertIn("desligue e ligue", page.note.text())
-        self.assertIn("NAM LOADER, em 48%.", page.now.text())
+        self.assertIn("NAM LOADER", page.now.text())
+        self.assertIn("48%", page.now_text.text())
+        self.assertTrue(page.config.isHidden() and not page.gear.isHidden())      # from now on, behind the gear
         self.assertFalse(page.btn_write.isEnabled())
 
     def test_nothing_chosen_and_already_done(self):
@@ -101,7 +104,7 @@ class G6PageTest(unittest.TestCase):
         page.effects["loader"].click()
         self.assertIn("pelo menos um", page.note.text())
         page.effects["lite"].click()
-        self.assertIn("Sai da G6", page.goes.text())
+        self.assertIn("Sai:", page.goes.text())
         self.assertTrue(page.btn_write.isEnabled())
 
     def test_patches_that_do_not_fit(self):
@@ -150,6 +153,130 @@ class G6PageTest(unittest.TestCase):
         self.assertIn("Nada foi gravado", page.note.text())
         self.assertTrue(page.btn_write.isEnabled())
 
+    def nam(self, name, weight=0.5):
+        """A file on the computer; _read_nam is replaced, except in the test that reads real ones."""
+        path = self.dir / name
+        path.write_text(str(weight))
+        return str(path)
+
+    def fake_nams(self):
+        def read(path):
+            if "standard" in str(path):
+                raise ValueError("not an A2 Lite capture (3-channel WaveNet, 1871 weights)")
+            return [float(Path(path).read_text())] * g6_page.nam_file.WEIGHTS, g6_page.short_name(Path(path).stem)
+        p = mock.patch.object(g6_page.G6Page, "_read_nam", lambda s, path: read(path))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def with_captures(self, patches=None):
+        self.port.stored.update({"PNAM01.ZD2": capture("JCM800"), "PNAM02.ZD2": capture("5150 Red", .25)})
+        self.installed("small", patches=patches)
+        self.fake_nams()
+        return self.open()
+
+    def test_gear(self):
+        page = self.with_captures()
+        self.assertTrue(page.config.isHidden() and not page.gear.isHidden())
+        page.gear.click()
+        self.assertFalse(page.config.isHidden())
+        page.options["full"].click()
+        self.assertIn("36% → 48%", page.goes.text())
+        page.gear.click()
+        self.assertTrue(page.config.isHidden() and page.btn_write.isEnabled())
+        page.write()
+        self.settle()
+        self.assertIn("48%", page.now_text.text())
+        self.assertEqual(len(page.rows), 2)
+
+    def test_add_rename_replace_and_remove(self):
+        page = self.with_captures()
+        self.assertEqual([(r.cap.n, r.name.text(), r.status.text()) for r in page.rows], [(1, "JCM800", "Na G6"), (2, "5150 Red", "Na G6")])
+        self.assertFalse(page.btn_write.isEnabled())
+        left = page._room()
+        page.add([self.nam("Dual Rectifier.nam"), self.nam("standard.nam"), self.nam("Quinze letras é.nam")])
+        self.assertIn("standard.nam não entrou. Ela não é A2 Lite", page.refused_text.text())
+        self.assertEqual([(c.n, c.name) for c in page.caps[2:]], [(3, "Dual Rectifier"), (4, "Quinze letras e")])
+        self.assertIn("Dual Rec<", page.rows[2].screen.text())
+        self.assertEqual((page.count.text(), page._room()), ("4 capturas", left - 2))
+        page.rows[3].btn_out.click()                                # not on the pedal yet: it just leaves the list
+        page.rows[0].name.setText("Crunch")
+        page.rows[0].name.textEdited.emit("Crunch")
+        self.assertEqual((page.rows[0].status.text(), page.rows[0].detail.text()), ("Nome novo", "Era JCM800"))
+        page._files = lambda several: [self.nam("Novo.nam", .75)]
+        page.rows[1].btn_swap.click()
+        self.assertEqual(page._plan(), [("Entra:", "3 Dual Rectifier"), ("Troca:", "2 Novo"), ("Muda de nome:", "1 Crunch")])
+        page.write()
+        self.settle()
+        self.assertEqual({n: d for n, d in self.port.stored.items() if n.startswith("PNAM")},
+                         {"PNAM01.ZD2": capture("Crunch"), "PNAM02.ZD2": capture("Novo", .75), "PNAM03.ZD2": capture("Dual Rectifier")})
+        self.assertEqual({r.status.text() for r in page.rows}, {"Na G6"})
+        page.rows[0].btn_out.click()
+        self.assertEqual((page.rows[0].status.text(), page.rows[0].name.isEnabled()), ("Vai sair", False))
+        self.assertTrue(page.in_use.count() == 0 and page.btn_write.isEnabled())
+        page.write()
+        self.settle()
+        self.assertNotIn("PNAM01.ZD2", self.port.stored)
+
+    def test_remove_a_capture_in_use(self):
+        page = self.with_captures({12: patch("A<b>", LOADER, model=2), 35: patch("B", LOADER, model=2)})
+        page.rows[1].btn_out.click()
+        texts = [w.text() for w in page.in_use.itemAt(0).widget().findChildren(type(page.note))]
+        self.assertIn("2 patches usam a captura 2", texts)
+        self.assertTrue(any("012 (A<b>), 035 (B)" in x for x in texts))
+        self.assertTrue(page.btn_write.isEnabled())                 # a warning, not a refusal
+        page.keep(page.caps[1])
+        self.assertEqual((page.in_use.count(), page.btn_write.isEnabled()), (0, False))
+
+    def test_name_needed_and_no_room(self):
+        page = self.with_captures()
+        page.rows[0].name.setText("")
+        page.rows[0].name.textEdited.emit("  ")
+        self.assertIn("Dê um nome", page.note.text())
+        self.assertFalse(page.btn_write.isEnabled())
+        page.rows[0].name.textEdited.emit("JCM800")
+        page.state.free = ns.g6_write.SPARE + ns.g6_write.room(g6_page.nam_file.SIZE)
+        page.add([self.nam("a.nam"), self.nam("b.nam")])
+        self.assertEqual(len(page.caps), 3)
+        self.assertIn("Ficou de fora: b.nam", page.refused_text.text())
+
+    def test_reading_again_keeps_what_was_not_written(self):
+        page = self.with_captures()
+        page.add([self.nam("New.nam")])
+        page.rows[1].btn_out.click()
+        self.port.stored["PNAM03.ZD2"] = capture("Elsewhere")
+        page.write()                                                # the captures are not as the page showed them
+        self.settle()
+        self.assertEqual(self.port.writes(), [])
+        self.assertEqual([(c.n, c.name, c.status) for c in page.caps],
+                         [(1, "JCM800", "same"), (2, "5150 Red", "out"), (3, "Elsewhere", "same"), (4, "New", "new")])
+
+    def test_damaged_capture(self):
+        self.port.stored["PNAM05.ZD2"] = b"PNAM" + bytes(100)
+        page = self.with_captures()
+        self.assertEqual((page.rows[2].status.text(), page.btn_write.isEnabled()), ("Danificada", False))
+        page.rows[2].btn_out.click()
+        page.write()
+        self.settle()
+        self.assertNotIn("PNAM05.ZD2", self.port.stored)
+
+    def test_real_file_and_tone3000(self):
+        page = self.open()
+        bad = self.dir / "x.nam"
+        bad.write_text("{}")
+        page.add([str(bad)])
+        self.assertIn("não conseguiu ler", page.refused_text.text())
+        got = []
+        self.win.firmware_page._t3k_pick = lambda fmt, then, gears, term: got.append(fmt)
+        mode = self.win.firmware_page.mode
+        page.btn_t3k.click()
+        self.assertEqual((got, self.win.firmware_page.mode), (["nam"], mode))       # the G3's page stays as it was
+        self.win.firmware_page.t3k_downloaded = lambda kinds: got.append(kinds) or []
+        page.btn_library.click()
+        self.assertEqual(got[1], (".nam",))
+
+    def test_short_names(self):
+        self.assertEqual([g6_page.short_name(x) for x in ("Ação \n 1", "x" * 30, "日本")], ["Acao  1", "x" * 16, ""])
+
     def test_no_pedal_and_back(self):
         fake, self.port = self.port, None
         page = self.open()
@@ -172,7 +299,7 @@ class G6PageTest(unittest.TestCase):
 
     def test_no_answer_after_writing(self):
         page = self.open()
-        self.port.lose = {("list", k) for k in range(1, 9)}
+        self.port.lose = {("list", k) for k in range(1, 40)}
         page.write()
         self.settle()
         self.assertIn("gravado e conferido", page.note.text())

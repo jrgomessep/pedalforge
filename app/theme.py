@@ -157,6 +157,10 @@ QLabel#path {{ font-family: {MONO_FONT}, monospace; color: #c5c8cf; padding: 7px
 QFrame#subcard {{ background: #1a1b20; border: 1px solid #2a2c33; border-radius: 10px; }}
 QFrame#okBox {{ background: #14231a; border: 1px solid #2c4a37; border-radius: 10px; }}
 QLabel#okText {{ color: #b9d8c4; }}
+QFrame#capRow {{ border: none; border-top: 1px solid {BORDER}; }}
+QLineEdit#capName {{ font-family: {UI_FONT}; font-size: 10pt; }}
+QPushButton#gear {{ padding: 0; min-width: 44px; min-height: 44px; border-radius: 8px; }}
+QPushButton#gear:checked {{ border-color: {ACCENT}; background: {ACCENT_BG}; }}
 QPushButton#danger {{ border: 1px solid #4a2a26; background: #221615; color: #ff9a8c; }}
 QPushButton#danger:hover {{ background: #2c1a18; }}
 QRadioButton#option {{ padding: 12px 14px; border-radius: 10px; border: 1px solid #2c2e35; background: #1a1b20; spacing: 12px; }}
