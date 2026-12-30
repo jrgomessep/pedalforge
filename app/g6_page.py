@@ -26,6 +26,11 @@ sys.path.insert(0, G6_DIR)
 import nam_file                                               # noqa: E402
 import nam_setup                                              # noqa: E402
 import g6_write                                               # noqa: E402
+import g6_catalogue                                           # noqa: E402, F401  (these four and ptcf: for g6_editor.py, g6_live.py)
+import g6_chain                                               # noqa: E402, F401
+import g6_control                                             # noqa: E402, F401
+import g6_patch                                               # noqa: E402, F401
+import ptcf                                                   # noqa: E402, F401
 import zoom_usb                                               # noqa: E402
 while G6_DIR in sys.path:                                     # its build_nam.py must not hide the G3's (loader/core.py)
     sys.path.remove(G6_DIR)
@@ -263,6 +268,7 @@ class CaptureRow(QFrame):
 
 class G6Page(QWidget):
     stage_changed = Signal(str)
+    changed = Signal()                       # the state, the phase or the progress: the Patches page shows them too
 
     def __init__(self, win):
         super().__init__()
@@ -275,6 +281,7 @@ class G6Page(QWidget):
         self.cancel_flag = False
         self.closing = False
         self.chosen = False                  # the user changed something: a new reading does not change it back
+        self.answers = False                 # the last error: the pedal answers, but could not be written as it was
         self.problem = ""                    # why the last reading or writing did not work
         self.tasks = []
         self.caps, self.rows, self.refused = [], [], ""
@@ -331,7 +338,7 @@ class G6Page(QWidget):
         col.addWidget(self.now_text)
         row.addLayout(col, 1)
         self.btn_read = QPushButton(t("Tentar de novo", "Try again"))
-        self.btn_read.clicked.connect(self.read)
+        self.btn_read.clicked.connect(self.read_again)
         row.addWidget(self.btn_read, 0, Qt.AlignVCenter)
         self.gear = QPushButton()
         self.gear.setObjectName("gear")
@@ -421,7 +428,7 @@ class G6Page(QWidget):
         self.btn_keep = QPushButton()
         self.btn_keep.clicked.connect(self._keep)
         self.btn_again = QPushButton(t("Conferir de novo", "Check again"))
-        self.btn_again.clicked.connect(self.read)
+        self.btn_again.clicked.connect(self.read_again)
         row.addWidget(self.btn_keep)
         row.addWidget(self.btn_again)
         row.addStretch(1)
@@ -743,6 +750,11 @@ class G6Page(QWidget):
         e.acceptProposedAction()
 
     # ------------------------------------------------------------ reading the pedal
+    @property
+    def port_free(self):
+        """The Patches page may connect. After an error only if the pedal was refused, not when it stopped answering."""
+        return self.phase == "ready" or self.phase == "error" and self.state is not None and self.answers
+
     def refresh(self):
         """Called when the page is shown."""
         if self.phase in ("unread", "lost"):
@@ -750,14 +762,23 @@ class G6Page(QWidget):
 
     def _run(self, fn, done, failed):
         """fn(task, connect) in a thread. connect() opens the pedal's port, for a "with"."""
+        def connect():
+            if not self.win.g6_live.stop():                  # the Patches page's live connection
+                raise nam_setup.Blocked("busy", "USB")
+            return zoom_usb.MidiPort("G6")
         task = Task(None, self)
-        task.fn = lambda: fn(task, lambda: zoom_usb.MidiPort("G6"))
+        task.fn = lambda: fn(task, connect)
         task.message.connect(self._log)
         task.progress.connect(self._progress)
         task.done.connect(lambda r: (self.tasks.remove(task), done(r)))
         task.failed.connect(lambda e: (self.tasks.remove(task), failed(e)))
         self.tasks.append(task)
         task.start()
+
+    def read_again(self):
+        """Asked by the user. Reading goes through PC Mode, and the pedal may then load the stored patch again."""
+        if self.win.g6_patches.leave(t("Ao ler a G6 de novo", "When the G6 is read again")):
+            self.read()
 
     def read(self):
         if self.phase in ("reading", "writing"):
@@ -774,6 +795,12 @@ class G6Page(QWidget):
             with connect() as port:
                 return nam_setup.read_state(port, progress)
         self._run(fn, self._was_read, self._not_read)
+
+    def patches_stored(self, patches):
+        """The Patches page stored these ({number: bytes})."""
+        for n, data in patches.items():
+            self.state.put(n, data)
+        self._update()
 
     def stop_reading(self, limit=10):
         """Before the window closes: a reading cut in the middle leaves the pedal in PC Mode, maybe with a file open, and the next
@@ -798,6 +825,13 @@ class G6Page(QWidget):
         self._found(None)
         self._update()
 
+    def gone(self, error):
+        """The Patches page's connection dropped."""
+        self._not_read(error)
+        self.problem = t("A conexão com a G6 caiu. Confira se ela está ligada e com o cabo USB e clique em Tentar de novo.",
+                         "The connection to the G6 dropped. Check that it is on and its USB cable is in, and click Try again.")
+        self._update()
+
     def _found(self, state):
         if self.win.cfg.get("pedal") == "g6":
             self.win.set_found(state and device.Found(state.port, device.G6_MODEL, state.version, "g6"))
@@ -813,7 +847,7 @@ class G6Page(QWidget):
         go = box.addButton(t("Gravar", "Write"), QMessageBox.AcceptRole)
         box.addButton(t("Cancelar", "Cancel"), QMessageBox.RejectRole)
         box.exec()
-        if box.clickedButton() is go:
+        if box.clickedButton() is go and self.win.g6_patches.leave(t("Ao gravar o NAM", "When NAM is written")):
             self.write()
 
     def write(self):
@@ -863,7 +897,7 @@ class G6Page(QWidget):
             self.read()
             return
         else:
-            self.phase, self.problem = "error", self._explain(error)
+            self.phase, self.problem, self.answers = "error", self._explain(error), isinstance(error, nam_setup.Blocked)
             if self.stage == "write":                # what is on the pedal now is not known
                 self.state = None
         self._update()
@@ -907,6 +941,7 @@ class G6Page(QWidget):
     def _progress(self, done, total):
         self.progress.setRange(0, total)
         self.progress.setValue(done)
+        self.changed.emit()
 
     def _choice(self):
         return t(f"{both([NAMES[k] for k in self.keys])}, em {SHOWN[self.option]}%",
@@ -1008,6 +1043,7 @@ class G6Page(QWidget):
         for i, badge in enumerate(self.steps):
             badge.setText("✓" if i < step else str(i + 1))
             restyle(badge, "stepBadgeOn" if i == step else "stepBadge")
+        self.changed.emit()
 
     def _fill_captures(self, left):
         for b in (self.btn_pick, self.btn_t3k, self.btn_library):

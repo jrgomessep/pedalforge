@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from app import device, editor, g6_page, i18n, live, settings, start  # noqa: E402
+from app import device, editor, g6_live, g6_page, i18n, live, settings, start  # noqa: E402
 from test_g6_setup import DRIVE, G6, HALL, LITE, LOADER, capture, g6_read, ns, patch  # noqa: E402
 
 while str(ROOT / "g6") in sys.path:              # put there by the test modules: its build_nam.py would hide the G3's
@@ -51,6 +51,7 @@ class G6PageTest(unittest.TestCase):
                   mock.patch.object(settings, "move_backups", lambda a, b: None), mock.patch.object(settings, "LOGS", self.dir / "logs"),
                   mock.patch.object(live.Live, "connect", lambda s: self.editor_connects()),
                   mock.patch.object(start.StartScreen, "detect", lambda s: None),
+                  mock.patch.object(g6_live.G6Live, "start", lambda s, stored: None),       # test_g6_live.py has a pedal for it
                   mock.patch.object(g6_page.zoom_usb, "MidiPort", midi), mock.patch.object(g6_read.Reader, "wait", wait),
                   mock.patch.object(g6_read.time, "sleep", lambda s: None), mock.patch.dict(ns.STOCK, {HALL: 100.0, DRIVE: 70.0})):
             p.start()
@@ -78,6 +79,8 @@ class G6PageTest(unittest.TestCase):
 
     def test_first_install(self):
         page = self.open()
+        self.assertIs(self.win.pages.currentWidget(), self.win.g6_patches)
+        self.win._go(1)
         self.assertIs(self.win.pages.currentWidget(), page)
         self.editor_connects.assert_not_called()                   # the editor's messages are not the G6's
         self.assertIn("sem NAM", page.now.text())

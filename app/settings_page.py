@@ -37,7 +37,7 @@ LOCAL_DATA = [
     ("logs", t("Registros das gravações", "Flashing logs"), t("Usados no diagnóstico.", "Used in the diagnostics."), True),
     ("editshare", t("Arquivos de trabalho do Edit&Share", "Edit&Share work files"),
      t("O que já está instalado no Edit&Share não muda e ainda pode ser removido.", "What is already installed in Edit&Share does not change and can still be removed."), True),
-    ("backups", t("Backups de patches (.syx)", "Patch backups (.syx)"), t("Os .syx da pasta de backups (Editor de patches, acima). Não dá para desfazer.", "The .syx files in the backups folder (Patch editor, above). This cannot be undone."), False),
+    ("backups", t("Backups de patches", "Patch backups"), t("Os .syx da pasta de backups e, da G6, os .zptc e os .zip que o PedalForge fez (Editor de patches, acima). Não dá para desfazer.", "The .syx files in the backups folder and, for the G6, the .zptc files and the .zip files PedalForge made (Patch editor, above). This cannot be undone."), False),
     ("settings", t("Configurações", "Settings"),
      t("Pedaleira, porta MIDI, caminhos do updater e das pastas, preferências (também as do Loader antigo).", "Pedal, MIDI port, updater and folder paths, preferences (also the old Loader's)."), False),
 ]
@@ -442,7 +442,7 @@ class SettingsPage(QWidget):
         folder = QFileDialog.getExistingDirectory(self, t("Pasta dos backups de patches", "Patch backups folder"), str(old))
         if not folder or Path(folder).resolve() == old.resolve():
             return
-        n = len(list(old.glob("*.syx"))) if old.is_dir() else 0
+        n = len(settings.patch_files(old)) if old.is_dir() else 0
         if n and QMessageBox.question(self, "PedalForge", t(f"Mover os {n} backup(s) que já existem para a pasta nova?", f"Move the {n} existing backup(s) to the new folder?")
                                       ) == QMessageBox.Yes:
             try:
@@ -566,7 +566,7 @@ class SettingsPage(QWidget):
         if key == "settings":
             return sum(p.stat().st_size for p in (settings.FILE, settings.DIR / "loader.json") if p.exists())
         folder = self._data_dir(key)
-        files = folder.glob("*.syx") if key == "backups" else folder.rglob("*")
+        files = settings.patch_files(folder) if key == "backups" else folder.rglob("*")
         return sum(p.stat().st_size for p in files if p.is_file()) if folder.exists() else 0
 
     def _refresh_local_data(self):
@@ -603,8 +603,8 @@ class SettingsPage(QWidget):
         for k in keys:
             try:
                 if k in LOCAL_DIRS:
-                    if k == "backups":                       # the user's folder: only the .syx files
-                        for f in self._data_dir(k).glob("*.syx"):
+                    if k == "backups":                       # the user's folder: only the patch files
+                        for f in settings.patch_files(self._data_dir(k)):
                             f.unlink()
                     else:
                         shutil.rmtree(self._data_dir(k))
@@ -936,6 +936,11 @@ class SettingsPage(QWidget):
 
         def ok(staging):
             self.tasks.remove(task)
+            # from here on the window has to close: the new version waits for it
+            if self.win.flashing or not self.win.g6_patches.leave(t("Ao atualizar o PedalForge", "When PedalForge updates")):
+                shutil.rmtree(staging, ignore_errors=True)
+                offer()
+                return
             try:
                 updates.start_apply(staging)
             except Exception as e:                              # noqa: BLE001
@@ -947,9 +952,12 @@ class SettingsPage(QWidget):
         def bad(e):
             if task in self.tasks:
                 self.tasks.remove(task)
+            offer()
+            QMessageBox.critical(self, "PedalForge", t(f"A atualização não foi feita (nada mudou):\n{e}", f"The update was not done (nothing changed):\n{e}"))
+
+        def offer():
             self.btn_update.setEnabled(True)
             self.update_state.setText(t(f"PedalForge {VERSION} · versão {info['version']} disponível", f"PedalForge {VERSION} · version {info['version']} available"))
-            QMessageBox.critical(self, "PedalForge", t(f"A atualização não foi feita (nada mudou):\n{e}", f"The update was not done (nothing changed):\n{e}"))
         task.done.connect(ok)
         task.failed.connect(bad)
         task.start()

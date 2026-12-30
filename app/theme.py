@@ -114,6 +114,9 @@ QListWidget#patchList::item:hover:!selected {{ background: #1c1d22; }}
 QFrame#banner {{ background: #1d1f24; border: 1px solid {BORDER2}; border-radius: 10px; }}
 QLineEdit#patchName {{ font-family: {UI_FONT}; font-size: 22pt; font-weight: 800; color: #ffffff; background: transparent; border: none; border-bottom: 1px solid #3a3d45; border-radius: 0; padding: 0 0 2px 0; min-width: 260px; }}
 QLineEdit#patchName:focus {{ border-bottom-color: {ACCENT}; }}
+QSpinBox#tempo {{ font-family: {UI_FONT}; font-size: 10pt; color: {TEXT}; background: #1d1f24; border: 1px solid {BORDER2}; border-radius: 7px; padding: 0 6px; }}
+QSpinBox#tempo:focus {{ border-color: {ACCENT}; }}
+QSpinBox#tempo:disabled {{ color: {TEXT3}; }}
 QLineEdit#patchRename {{ font-family: {UI_FONT}; font-size: 10pt; color: #ffffff; background: #15161a; border: 1px solid {ACCENT}; border-radius: 5px; padding: 0 4px; }}
 QLabel#patchFloat {{ background: #2e2512; border: 1px solid {ACCENT}; border-radius: 7px; padding: 0 8px; color: #ffe0a8; }}
 QLabel#mono {{ font-family: {MONO_FONT}, monospace; font-size: 11pt; }}
@@ -123,6 +126,8 @@ QLabel#dspWarn {{ font-family: {MONO_FONT}, monospace; font-size: 16pt; color: {
 QLabel#dspBad {{ font-family: {MONO_FONT}, monospace; font-size: 16pt; color: #ff6b5a; }}
 QFrame#boardWrap {{ background: #5a3a23; border: 1px solid #3b2a1c; border-radius: 14px; }}
 QLabel#boardTitle {{ color: #f0e4d2; font-size: 8.5pt; font-weight: 700; letter-spacing: 1px; }}
+QPushButton#footMode {{ font-size: 9pt; font-weight: 600; padding: 2px 11px; min-height: 22px; border-radius: 8px; }}
+QPushButton#footMode:checked {{ background: {ACCENT}; border-color: {ACCENT}; color: #1a1305; }}
 QLabel#boardHint {{ color: #f0e4d2; font-size: 8.5pt; background: rgba(10,10,12,0.6); border-radius: 9px; padding: 3px 10px; }}
 QScrollArea#boardScroll {{ background: transparent; }}
 QLabel#knobName {{ color: #c5c8cf; }}
@@ -141,6 +146,7 @@ QFrame#chain {{ background: rgba(10,10,12,0.82); border: 1px solid #2a2b30; bord
 QLabel#chainEnd {{ color: #b4b7bf; font-size: 8pt; font-weight: 600; letter-spacing: 1px; padding: 0 8px; }}
 QFrame#wire {{ background: #555862; border: none; }}
 QPushButton#chainItem {{ background: {PANEL2}; border: 1px solid {BORDER2}; border-radius: 6px; padding: 5px 10px; min-height: 18px; font-size: 9pt; }}
+QPushButton#chainItem[tight="true"] {{ padding: 5px 5px; }}
 QPushButton#chainItem[sel="true"] {{ border-color: {ACCENT}; }}
 QPushButton#chainItem[off="true"] {{ color: {TEXT3}; }}
 QPushButton#chainItem[drop="true"] {{ border: 2px dashed {ACCENT}; background: {ACCENT_BG}; }}

@@ -247,18 +247,23 @@ def set_hosts(cfg, pedal, found):
 
 
 def backups(cfg):
-    """Folder of the patch backups (.syx): the one chosen in Configurações, else the default."""
+    """Folder of the patch backups (.syx; of the G6, .zptc and .zip): the one chosen in Configurações, else the default."""
     return Path(cfg.get("backup_dir") or default_backups())
 
 
+def patch_files(folder):
+    """The patch backups in a folder: of the G3 and G5 (.syx) and of the G6. Not the other files there may be there."""
+    return sorted(f for kind in ("*.syx", "*.zptc", "*_G6_* patches*.zip", f"{'[0-9]' * 4}-[0-9][0-9]-[0-9][0-9] {'[0-9]' * 4} G6 *.zip") for f in Path(folder).glob(kind))
+
+
 def move_backups(src, dst):
-    """Moves the .syx files from src to dst (a name already in dst is kept in src). Returns how many."""
+    """Moves the patch files from src to dst (a name already in dst is kept in src). Returns how many."""
     src, dst = Path(src), Path(dst)
     if not src.is_dir() or src.resolve() == dst.resolve():
         return 0
     import shutil
     moved = 0
-    for f in sorted(src.glob("*.syx")):
+    for f in patch_files(src):
         if (dst / f.name).exists():
             continue
         dst.mkdir(parents=True, exist_ok=True)

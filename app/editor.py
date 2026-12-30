@@ -10,11 +10,11 @@ from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPropertyAnim
                             QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyledItemDelegate, QStyleOptionViewItem,
-                               QVBoxLayout, QWidget)
+                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyle, QStyledItemDelegate,
+                               QStyleOptionButton, QStyleOptionViewItem, QStylePainter, QVBoxLayout, QWidget)
 
 from .i18n import num, t
-from . import effects, patch, settings, theme
+from . import ai_tone, effects, patch, settings, theme
 from .ai_panel import AiPanel
 from .board import Board, ChainLevel, final_order, plan_drop
 from .widgets import Toggle
@@ -120,7 +120,8 @@ TARGET_ROLE = Qt.UserRole + 2       # ("swap"|"copy", number of the dragged patc
 class PatchList(QListWidget):
     """Patch list with three drops: between two patches, the patch moves there and the others shift
     (move_requested(a, to)); on a patch, the two swap places (swap_requested); with Ctrl held, the
-    patch under the drop becomes a copy (copy_requested)."""
+    patch under the drop becomes a copy (copy_requested). The three give positions among the patches, from 0:
+    rows without a patch (Qt.UserRole not set), such as the name of a bank, do not count."""
     swap_requested = Signal(int, int)
     move_requested = Signal(int, int)               # patch, the number it gets
     copy_requested = Signal(int, int)               # from, onto
@@ -148,7 +149,7 @@ class PatchList(QListWidget):
     def mousePressEvent(self, e):
         super().mousePressEvent(e)
         it = self.itemAt(e.position().toPoint())
-        self.press = (e.position().toPoint(), it) if e.button() == Qt.LeftButton and it else None
+        self.press = (e.position().toPoint(), it) if e.button() == Qt.LeftButton and it and it.data(Qt.UserRole) is not None else None
 
     def mouseMoveEvent(self, e):
         pos = e.position().toPoint()
@@ -201,7 +202,7 @@ class PatchList(QListWidget):
 
     def contextMenuEvent(self, e):
         it = self.itemAt(e.pos())
-        if it is not None and not self.floating:
+        if it is not None and it.data(Qt.UserRole) is not None and not self.floating:      # not the name of a bank
             self.menu_requested.emit(it.data(Qt.UserRole), e.globalPos())
 
     def edit_name(self, row, name, prefix):
@@ -258,6 +259,10 @@ class PatchList(QListWidget):
             return
         super().keyReleaseEvent(e)
 
+    def _place_of(self, row):
+        """How many patches there are above this row."""
+        return sum(self.item(k).data(Qt.UserRole) is not None for k in range(row))
+
     def _zone(self, y, ctrl):
         lab, it, dy = self.floating
         a = self.row(it)
@@ -265,21 +270,23 @@ class PatchList(QListWidget):
         if t is None:
             last = self.item(self.count() - 1)
             if last is not None and y > self.visualItemRect(last).bottom() and not ctrl:
-                to = self.count() - 1
-                return ("move", to, self.count() - 1, "bottom") if to != a else None
+                return ("move", self._place_of(self.count()) - 1, self.count() - 1, "bottom") if a != self.count() - 1 else None
             return None
         r = self.row(t)
+        header = t.data(Qt.UserRole) is None         # only a move can end there: to the end of the bank above
+        if ctrl and header:
+            return None
         if ctrl:
             return ("copy", r) if r != a else None
         rect = self.visualItemRect(t)
         g, side = t.data(GAP_ROLE) or (0, "top")
         top = rect.top() + (g if side == "top" else 0)
         rel = (y - top) / max(1, rect.height() - g)
-        if 0.28 <= rel <= 0.72:
+        if 0.28 <= rel <= 0.72 and not header:
             return ("swap", r) if r != a else None
-        k = r if rel < 0.28 else r + 1               # the line goes above row k
-        to = k - 1 if k > a else k
-        if to == a:
+        k = r if rel < 0.28 or header else r + 1     # the line goes above row k
+        to = self._place_of(k) - (k > a)
+        if to == self._place_of(a):
             return None
         if k < self.count():
             return ("move", to, k, "top")
@@ -363,13 +370,13 @@ class PatchList(QListWidget):
             lab.deleteLater()
             self.unsetCursor()
             drop, self.drop = self.drop, None
-            a = self.row(it)
+            a = self._place_of(self.row(it))
             if drop and drop[0] == "move":
                 self._gap(drop[2], drop[3], 0)
                 self.move_requested.emit(a, drop[1])
             elif drop:
                 self.item(drop[1]).setData(TARGET_ROLE, None)
-                (self.swap_requested if drop[0] == "swap" else self.copy_requested).emit(a, drop[1])
+                (self.swap_requested if drop[0] == "swap" else self.copy_requested).emit(a, self._place_of(drop[1]))
             self.press = None
             self.viewport().update()
             return
@@ -397,6 +404,18 @@ class PatchList(QListWidget):
         anim.valueChanged.connect(paint)
         anim.finished.connect(lambda: paint(-1e9))
         anim.start(QVariantAnimation.DeleteWhenStopped)
+
+
+def popup_menu(parent, pos, items):
+    """items: (text, shortcut, enabled, action)."""
+    m = QMenu(parent)
+    for text, keys, on, fn in items:
+        act = m.addAction(text)
+        act.setShortcut(QKeySequence(keys))
+        act.setShortcutVisibleInContextMenu(True)
+        act.setEnabled(bool(on))
+        act.triggered.connect(fn)
+    m.exec(pos)
 
 
 class DropDelegate(QStyledItemDelegate):
@@ -447,6 +466,26 @@ class ChainItem(QPushButton):
         self.setObjectName("chainItem")
         self.setCursor(Qt.OpenHandCursor)
 
+    def set_tight(self):
+        """It gives way when the chain is long, its name cut short."""
+        self.setProperty("tight", True)
+        self.setIconSize(QSize(10, 10))
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        return QSize(min(size.width(), 48), size.height()) if self.property("tight") else size
+
+    def paintEvent(self, e):
+        missing = self.sizeHint().width() - self.width()
+        if not self.property("tight") or missing <= 0:
+            super().paintEvent(e)
+            return
+        o = QStyleOptionButton()
+        self.initStyleOption(o)
+        o.text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, self.fontMetrics().horizontalAdvance(self.text()) - missing)
+        QStylePainter(self).drawControl(QStyle.CE_PushButton, o)
+
     def mousePressEvent(self, e):
         self.press = e.position().toPoint() if e.button() == Qt.LeftButton else None
         self.dragging = False
@@ -480,7 +519,7 @@ class ChainStrip(QFrame):
     swap_requested = Signal(int, int)
     move_requested = Signal(int, int)               # slot, the place it gets
 
-    def __init__(self, n, on_select):
+    def __init__(self, n, on_select, knob=True):
         super().__init__()
         self.setObjectName("chain")
         self.drag_enabled = False
@@ -505,7 +544,14 @@ class ChainStrip(QFrame):
             self.wires.append(w)
         row.addWidget(self._wire(), 1)
         self.all_items = list(self.items)
-        self.level = ChainLevel(patch.LEVEL_MAX)     # SAÍDA with the patch level knob
+        self.level = ChainLevel(patch.LEVEL_MAX) if knob else QLabel(t("SAÍDA", "OUTPUT"))      # with the patch level knob
+        if not knob:                                 # nine effects, in a narrower page
+            self.level.setObjectName("chainEnd")
+            row.setContentsMargins(6, 8, 6, 8)
+            for b in self.items:
+                b.set_tight()
+            for w in self.findChildren(QFrame, "wire"):
+                w.setMinimumWidth(6)
         row.addWidget(self.level)
 
     def set_count(self, n):
@@ -514,6 +560,18 @@ class ChainStrip(QFrame):
         for k, (b, w) in enumerate(zip(self.all_items, self.wires)):
             b.setVisible(k < n)
             w.setVisible(k < n)
+
+    def show_item(self, k, text, colour, on, empty, chosen, tip):
+        b = self.items[k]
+        b.setText(text)
+        b.setIcon(QIcon(swatch(colour, on)))
+        b.setProperty("sel", chosen)
+        b.setProperty("off", not on or empty)
+        f = b.font()
+        f.setStrikeOut(not on and not empty)
+        b.setFont(f)
+        b.setToolTip(tip + t(" · clique seleciona · arraste: entre dois, vai para lá; sobre outro, trocam de lugar", " · click selects · drag it: between two, it goes there; onto another, they swap places"))
+        self._polish(b)
 
     @staticmethod
     def _wire():
@@ -582,9 +640,10 @@ class ChainStrip(QFrame):
             t.setProperty("drop", True)
             self._polish(t)
 
-    def drop(self):
+    def cancel(self):
+        """Puts everything back; (the item, the plan) of the drag that was going on, or None."""
         if not self.floating:
-            return
+            return None
         item, lab, _ = self.floating
         self.floating = None
         if self.slide is not None:
@@ -596,11 +655,17 @@ class ChainStrip(QFrame):
         self._polish(item)
         self._mark(None)
         plan, self.plan = self.plan, None
-        order = final_order(len(self.items), item.k, plan)
         self.order = None
         lay = self.layout()                         # the items back where the layout puts them: the
         lay.invalidate()                            # board shows the change and the strip follows it
         lay.activate()
+        return item, plan
+
+    def drop(self):
+        item, plan = self.cancel() or (None, None)
+        if item is None:
+            return
+        order = final_order(len(self.items), item.k, plan)
         if plan and plan[0] == "swap":
             self.swap_requested.emit(item.k, plan[1])
         elif order != list(range(len(self.items))):
@@ -914,20 +979,11 @@ class EditorPage(QWidget):
         return outer
 
     def _refresh_chain(self):
-        for k, b in enumerate(self.chain.items):
+        for k in range(len(self.chain.items)):
             s = self.patch.slots[k]
             e = self.catalogue[s.effect]
-            b.setText(e.name)
-            b.setIcon(QIcon(swatch(e.colour, s.on)))
-            b.setProperty("sel", k == self.sel)
-            b.setProperty("off", not s.on or e.empty)
-            f = b.font()
-            f.setStrikeOut(not s.on and not e.empty)
-            b.setFont(f)
-            b.setToolTip(f"Slot {k + 1}: {e.name}" + ("" if s.on else " (desligado)")
-                         + t(" · clique seleciona · arraste: entre dois, vai para lá; sobre outro, trocam de lugar", " · click selects · drag it: between two, it goes there; onto another, they swap places"))
-            b.style().unpolish(b)
-            b.style().polish(b)
+            self.chain.show_item(k, e.name, e.colour, s.on, e.empty, k == self.sel,
+                                 f"Slot {k + 1}: {e.name}" + ("" if s.on else t(" (desligado)", " (off)")))
 
     def _knobs_card(self):
         f = QFrame()
@@ -1283,6 +1339,14 @@ class EditorPage(QWidget):
         self.ai.patch_left()
 
     # ------------------------------------------------------------ tone assistant
+    tone = ai_tone
+
+    def ai_ready(self):
+        return self.patch is not None
+
+    def ai_original(self):
+        return copy.deepcopy(self.patch)
+
     def _ai_open(self, on):
         if not on and not self.ai.isHidden() and not self.ai.ask_close():    # an unused tone: Cancelar keeps it open
             self.btn_ai.blockSignals(True)
@@ -1291,13 +1355,14 @@ class EditorPage(QWidget):
             return
         if not on:
             self.ai.release()                           # a request running is dropped, a preview undone
+        if on:
+            self.ai.load_setup()
         self.ai.setVisible(on)
         self.t_library.setVisible(not on)
         if self.btn_ai.isChecked() != on:
             self.btn_ai.setChecked(on)
 
     def ai_context(self):
-        from . import ai_tone
         hosts, rig = settings.ai_rig(self.win.cfg, self.spec.pedal)     # with what was told by hand in Configurações
         files = {}
         for k, v in (rig.get("ir_files") or {}).items():
@@ -1586,15 +1651,7 @@ class EditorPage(QWidget):
 
     # ------------------------------------------------------------ copy, paste, delete
     def _menu(self, pos, items):
-        """items: (text, shortcut, enabled, action)."""
-        m = QMenu(self)
-        for text, keys, on, fn in items:
-            act = m.addAction(text)
-            act.setShortcut(QKeySequence(keys))
-            act.setShortcutVisibleInContextMenu(True)
-            act.setEnabled(bool(on))
-            act.triggered.connect(fn)
-        m.exec(pos)
+        popup_menu(self, pos, items)
 
     def _pedal_menu(self, slot, pos):
         if self.patch is None:

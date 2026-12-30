@@ -1,5 +1,5 @@
-PedalForge - editor de patches e IRs para Zoom G3 e G5
-======================================================
+PedalForge - editor de patches, IRs e NAM para Zoom G3, G5 e G6
+===============================================================
 
 Requer Windows 10 ou 11 (64 bits). No Windows 7, 8 ou 8.1 ele não abre.
 
@@ -25,12 +25,12 @@ Na primeira vez, o Windows pode mostrar "O Windows protegeu o computador" (o
 programa não tem assinatura digital): clique em "Mais informações" e depois em
 "Executar assim mesmo".
 
-Para gravar o firmware com IRs você também vai precisar do updater oficial da
+Para gravar o firmware da G3 ou da G5 você também vai precisar do updater oficial da
 Zoom (baixe no site da Zoom):
   G3: Zoom G3v2 G3X System v2.10 Updater.exe
   G5: Zoom G5 System v1.20 Updater.exe
 e de fazer o backup da flash antes da primeira gravação. O editor de patches
-não precisa deles.
+e a G6 (firmware 2.00) não precisam deles.
 
 Versões novas: o PedalForge avisa quando sair uma (Configurações > Geral).
 Clique em "Atualizar": ele baixa, confere e abre de novo já atualizado. Se a
@@ -45,8 +45,8 @@ Modificar o firmware pode inutilizar o pedal. Use por sua conta e risco.
 "Zoom" é marca da Zoom Corporation; este projeto não tem ligação com a Zoom.
 
 
-PedalForge - patch and IR editor for the Zoom G3 and G5
-=======================================================
+PedalForge - patch, IR and NAM editor for the Zoom G3, G5 and G6
+================================================================
 
 Needs Windows 10 or 11 (64-bit). It does not run on Windows 7, 8 or 8.1.
 
@@ -71,12 +71,12 @@ instead of copying the .exe.
 The first time, Windows may show "Windows protected your PC" (the program is not
 digitally signed): click "More info", then "Run anyway".
 
-To flash firmware with IRs you also need Zoom's official updater (download it
+To flash a G3 or G5 you also need Zoom's official updater (download it
 from Zoom's website):
   G3: Zoom G3v2 G3X System v2.10 Updater.exe
   G5: Zoom G5 System v1.20 Updater.exe
-and to back up the flash before your first flash. The patch editor does not
-need them.
+and to back up the flash before your first flash. The patch editor and
+the G6 (firmware 2.00) do not need them.
 
 New versions: PedalForge tells you when one is out (Configurações > Geral).
 Click "Atualizar" (Update): it downloads, checks and opens again already

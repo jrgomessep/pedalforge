@@ -8,6 +8,8 @@ from .i18n import t
 from . import extensions, i18n, settings
 from .editor import EditorPage
 from .firmware import FirmwarePage
+from .g6_editor import G6Patches
+from .g6_live import G6Live
 from .g6_page import G6Page
 from .live import Live
 from .settings_page import SettingsPage, apply as apply_settings
@@ -29,17 +31,6 @@ def restyle(w, name):
     w.setObjectName(name)
     w.style().unpolish(w)
     w.style().polish(w)
-
-
-class Placeholder(QWidget):
-    def __init__(self, title, text):
-        super().__init__()
-        self.setObjectName("page")
-        v = QVBoxLayout(self)
-        v.setContentsMargins(28, 24, 28, 24)
-        v.addWidget(label(title, "h1"))
-        v.addWidget(label(text, "muted", wrap=True))
-        v.addStretch(1)
 
 
 class MainWindow(QMainWindow):
@@ -82,11 +73,9 @@ class MainWindow(QMainWindow):
             self.extra_pages.append(page)
             self.pages.addWidget(page)
         # the G6's own pages, shown in place of Patches and Firmware (see _go): after the add-ons', whose indexes are the nav's ids
+        self.g6_live = G6Live(self)
         self.g6_page = G6Page(self)
-        self.g6_patches = Placeholder("Patches", t("O editor de patches ainda não funciona com a G6. Por enquanto, o PedalForge só "
-                                                   "coloca o NAM nela, em Firmware.",
-                                                   "The patch editor does not work with the G6 yet. For now, PedalForge only puts "
-                                                   "NAM on it, in Firmware."))
+        self.g6_patches = G6Patches(self)
         self.pages.addWidget(self.g6_page)
         self.pages.addWidget(self.g6_patches)
         mv.addWidget(self.pages, 1)
@@ -138,8 +127,8 @@ class MainWindow(QMainWindow):
         self.nav.button(i).setChecked(True)
         if self.is_g6 and i < 2:
             self.pages.setCurrentWidget(self.g6_page if i else self.g6_patches)
-            if i:
-                self.g6_page.refresh()
+            self.g6_page.refresh()                       # one reading serves both pages
+            self.g6_patches.resume()
             return
         self.pages.setCurrentIndex(i)
         if i == 0 and self.editor_page.patch is not None:
@@ -155,7 +144,7 @@ class MainWindow(QMainWindow):
 
     @property
     def flashing(self):
-        return self.firmware_page.flashing or self.g6_page.flashing
+        return self.firmware_page.flashing or self.g6_page.flashing or self.g6_patches.storing
 
     def _chosen(self, pid, remember, found):
         self.cfg.update(pedal=pid, remember=remember)
@@ -165,9 +154,9 @@ class MainWindow(QMainWindow):
 
     def _enter(self):
         self.root.setCurrentIndex(1)
-        self._go(1 if self.is_g6 else 0)
+        self._go(0)
         self.set_found(self.found)
-        if self.is_g6:                         # the editor speaks the G3's and the G5's protocol; the G6's page reads it
+        if self.is_g6:                         # the editor speaks the G3's and the G5's protocol; the G6's own pages read it
             return
         self.editor_page.connect_pedal()       # editor mode on; the pill shows what answered
         if not self.cfg.get("tour_done"):
@@ -191,18 +180,22 @@ class MainWindow(QMainWindow):
         if self.flashing:
             QMessageBox.warning(self, "PedalForge", t("Espere a gravação na pedaleira terminar.", "Wait for the flashing to finish."))
             return
+        if not self.g6_patches.leave(t("Ao trocar de pedaleira", "When you change pedals")):
+            return
+        self.g6_patches.hush()
+        self.g6_live.stop()
         self.editor_page.before_disconnect()
         self.live.disconnect()
         self.root.setCurrentWidget(self.start)
         self.start.detect()
 
-    def set_busy(self, busy):
-        """While writing the firmware the other pages and the pedal choice are locked."""
-        for i in [k for k in range(len(self.nav.buttons())) if k != 1]:   # add-ons' pages too
+    def set_busy(self, busy, stay=1):
+        """While writing the firmware (or, with stay 0, a patch of the G6) the other pages and the pedal choice are locked."""
+        for i in [k for k in range(len(self.nav.buttons())) if k != stay]:   # add-ons' pages too
             self.nav.button(i).setEnabled(not busy)
 
     def closeEvent(self, e):
-        if self.g6_page.flashing:
+        if self.g6_page.flashing or self.g6_patches.storing:
             QMessageBox.warning(self, "PedalForge", t("Espere a gravação na G6 terminar.", "Wait for the writing to the G6 to finish."))
             e.ignore()
             return
@@ -217,7 +210,12 @@ class MainWindow(QMainWindow):
                 "assim?", "The IR bank has changes that were neither saved nor flashed. Quit anyway?")) != QMessageBox.Yes:
             e.ignore()
             return
+        if not getattr(self, "updating", False) and not self.g6_patches.leave(t("Ao fechar o PedalForge", "When PedalForge closes")):
+            e.ignore()
+            return
         self.g6_page.stop_reading()
+        self.g6_patches.hush()
+        self.g6_live.stop()
         self.editor_page.before_disconnect()
         self.live.disconnect()
         e.accept()
@@ -230,9 +228,9 @@ class MainWindow(QMainWindow):
             return False
         self.cfg["pedal"] = found.pedal
         settings.save(self.cfg)
-        if self.is_g6:                                       # the editor lets go of the port, then the G6's page uses it
+        if self.is_g6:                                       # the editor lets go of the port, then the G6's pages use it
             self.live.disconnect(wait=False)
-            QTimer.singleShot(1000, lambda: self._go(1) if self.is_g6 else None)
+            QTimer.singleShot(1000, lambda: self._go(0) if self.is_g6 else None)
         elif self.pages.currentIndex() == 1:
             self.firmware_page.refresh()
         elif self.pages.currentIndex() == 2:
