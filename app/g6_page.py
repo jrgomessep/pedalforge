@@ -281,6 +281,7 @@ class G6Page(QWidget):
         self.cancel_flag = False
         self.closing = False
         self.chosen = False                  # the user changed something: a new reading does not change it back
+        self.answers = False                 # the last error: the pedal answers, but could not be written as it was
         self.problem = ""                    # why the last reading or writing did not work
         self.tasks = []
         self.caps, self.rows, self.refused = [], [], ""
@@ -749,6 +750,11 @@ class G6Page(QWidget):
         e.acceptProposedAction()
 
     # ------------------------------------------------------------ reading the pedal
+    @property
+    def port_free(self):
+        """The Patches page may connect. After an error only if the pedal was refused, not when it stopped answering."""
+        return self.phase == "ready" or self.phase == "error" and self.state is not None and self.answers
+
     def refresh(self):
         """Called when the page is shown."""
         if self.phase in ("unread", "lost"):
@@ -891,7 +897,7 @@ class G6Page(QWidget):
             self.read()
             return
         else:
-            self.phase, self.problem = "error", self._explain(error)
+            self.phase, self.problem, self.answers = "error", self._explain(error), isinstance(error, nam_setup.Blocked)
             if self.stage == "write":                # what is on the pedal now is not known
                 self.state = None
         self._update()

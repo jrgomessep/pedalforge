@@ -89,6 +89,7 @@ class LivePedal:
             self.say(g6_read.OK)
         elif b == g6_read.PC_ON:
             self.pc = True
+            self.keep()
             self.say(g6_read.OK)
         elif b == g6_read.PC_OFF:
             if self.pc:                                       # the changes not stored are gone
@@ -139,9 +140,15 @@ class LivePedal:
                 raise AssertionError("this freezes the G6")
             if (b[3], b[4]) not in self.deaf:
                 self.now.blocks[b[3]].set_param(b[4] - 2, g6_read.number(b[5:]))
+                self.keep()
                 self.say(b"\x64\x20\x01" + b[3:])
         elif b not in (g6_read.OK, g6_control.RELEASE):
             raise AssertionError(b.hex(" "))
+
+    def keep(self):
+        """AUTOSAVE, as on a real G6 (30/12/2026): a knob or PC Mode stores the open patch, PLAY does not."""
+        if self.autosave:
+            self.stored[self.slot] = copy.deepcopy(self.now)
 
     def change(self, block, effect):
         old, e = self.now.blocks[block], g6_catalogue.effect(effect)
@@ -1053,6 +1060,151 @@ class LiveEditorTest(unittest.TestCase):
         self.assertEqual((ports, self.pedal.now.blocks[0].param(0)), ([False], 72))
         self.until(lambda: ed.live == "on")
         self.assertEqual(self.opens, 2)
+
+    def test_a_patch_chosen_on_the_pedal_does_not_lose_a_writing(self):
+        ed = self.editor()
+        done = []
+        self.win.g6_live.stored.connect(lambda *a: done.append(a))
+        real = g6_control.Control.settled
+
+        def settled(c, *a):                                  # the writing is asked for while the change of patch settles
+            if not ed.storing and not done:
+                ed._begin("...")
+                self.win.g6_live.put([60], lambda old, _: {60: ptcf.Patch.empty()}, self.dir / "b")
+            return real(c, *a)
+        with mock.patch.object(g6_control.Control, "settled", settled):
+            self.pedal.step_on(58)
+            self.until(lambda: done and not ed.storing and ed.live == "on")
+        self.assertEqual((ed.number, self.pedal.writes), (58, 1))
+
+    def test_a_question_answered_after_the_pedal_changed_patches(self):
+        ed = self.editor()
+        self.win.cfg["confirm_store"] = True
+
+        def step(*_):
+            self.pedal.step_on(58)
+            self.until(lambda: ed.number == 58 and ed.live == "on")
+            ed.knobs[0][2].setValue(3)
+            return g6_editor.QMessageBox.Yes
+        ed.knobs[0][2].setValue(5)
+        with mock.patch.object(g6_editor.QMessageBox, "question", step):
+            ed.btn_store.click()
+        self.quiet()
+        self.assertEqual((self.pedal.writes, ed.changed), (0, True))
+        self.assertIn("mudou de patch", self.win.statusBar().currentMessage())
+
+        def exec_(box):
+            self.pedal.step_on(57)
+            self.until(lambda: ed.number == 57 and ed.live == "on")
+            next(b for b in box.buttons() if b.text() == "Salvar").click()
+        with mock.patch.object(g6_editor.QMessageBox, "exec", exec_):
+            self.assertFalse(ed.leave("..."))
+        self.assertEqual(self.pedal.writes, 0)
+
+    def test_discard_with_autosave_puts_the_stored_patch_back(self):
+        ed = self.editor()
+        want = self.pedal.stored[57].bare()
+        ed.autosave.click()
+        self.until(lambda: self.pedal.autosave == 1)
+        for off in (False, True):                             # True: turned off after the changes were stored
+            for change in (lambda: ed._move_effect(0, 2), lambda: ed.knobs[0][2].setValue(5)):
+                change()
+                self.until(lambda: self.pedal.now.bare() != want)
+                self.quiet()
+                self.assertTrue(ed.changed)
+                if off:
+                    ed.autosave.click()
+                    self.until(lambda: self.pedal.autosave == 0)
+                ed.discard()
+                self.until(lambda: ed.live == "on" and not ed.undoing and self.pedal.now.bare() == want)
+                self.quiet()
+                self.assertEqual((ed.changed, ed.patches[56].bare(), ed.patch.bare(), self.pedal.stored[57].bare()), (False, want, want, want))
+                if off:
+                    ed.autosave.click()
+                    self.until(lambda: self.pedal.autosave == 1)
+
+    def test_discard_with_autosave_that_cannot_be_written(self):
+        ed = self.editor()
+        self.pedal.autosave = 1
+        ed.knobs[0][2].setValue(5)
+        self.until(lambda: self.pedal.stored[57].blocks[0].param(0) == 5)
+        self.quiet()
+        self.pedal.fault = "refuse"
+        with mock.patch.object(g6_editor.QMessageBox, "warning") as told:
+            ed.discard()
+            self.until(lambda: told.called and ed.live == "on")
+        self.assertEqual((ed.patch.blocks[0].param(0), ed.patches[56].blocks[0].param(0), ed.changed), (5, 5, False))
+
+    def test_tempo_follows_after_a_typed_number(self):
+        ed = self.editor()
+        ed.tempo.lineEdit().selectAll()
+        QTest.keyClicks(ed.tempo.lineEdit(), "150")
+        self.assertTrue(ed.tempo.lineEdit().isModified())
+        ed.tempo.clearFocus()
+        from PySide6.QtGui import QFocusEvent
+        self.app.sendEvent(ed.tempo, QFocusEvent(QFocusEvent.FocusOut))
+        self.until(lambda: self.pedal.bpm == 150)
+        self.quiet(0.1)
+        self.pedal.bpm = 90
+        self.pedal.say(bytes([0x64, 0x20, 0, 0x64, 2, 90, 0, 0, 0, 0]))
+        self.until(lambda: ed.tempo.value() == 90)
+
+    def test_a_refused_nam_writing_leaves_the_patches_working(self):
+        ed = self.editor()
+        self.page.phase, self.page.stage, self.page.lines = "writing", "check", []
+        self.page._update()
+        self.assertEqual(ed.live, "off")
+        self.win.g6_live.stop()
+        self.page._not_written(g6_editor.nam_setup.Blocked("active", "Nam"))
+        self.until(lambda: ed.live == "on")
+        self.assertIn("usa o NAM", self.page.note.text())
+        self.page.phase = "writing"
+        self.page._update()
+        self.win.g6_live.stop()
+        self.page._not_written(OSError("no answer"))         # it may be stuck: the user says when to try again
+        self.quiet()
+        self.assertEqual((ed.live, ed.btn_connect.isHidden()), ("off", False))
+        self.assertIn("no answer", ed.banner_text.text())
+
+    def test_the_updater_asks_before_it_starts(self):
+        from app import settings_page
+        ed, page = self.editor(), self.win.settings_page
+        ed.knobs[0][2].setValue(5)
+        staging = self.dir / "staging"
+        page.update_info = {"version": "9.9.9"}
+        calls = []
+        with mock.patch.object(settings_page.updates, "can_self_update", lambda i: None), \
+                mock.patch.object(settings_page.updates, "download", lambda i, log: (staging.mkdir(), staging)[1]), \
+                mock.patch.object(settings_page.updates, "start_apply", calls.append), \
+                mock.patch.object(settings_page.QMessageBox, "question", return_value=settings_page.QMessageBox.Yes):
+            self.answer("Cancelar")
+            page._update()
+            self.until(lambda: not page.tasks)
+            self.assertEqual((calls, staging.exists(), page.btn_update.isEnabled(), getattr(self.win, "updating", False)), ([], False, True, False))
+            self.answer("Descartar")
+            page._update()
+            self.until(lambda: calls)
+            self.quiet()
+        self.assertEqual((len(self.asked), self.win.g6_live.running, self.pedal.now.blocks[0].param(0)), (1, False, 72))
+
+    def test_local_data_has_the_g6_backups(self):
+        from app import settings
+        folder = self.dir / "all"
+        folder.mkdir()
+        ours = ["a.syx", "20261229-101112_G6_057 Solo.zptc", "20261229-101112_G6_3 patches.zip", "2026-12-29 1011 G6 todos os patches.zip"]
+        for name in [*ours, "My G6 photos.zip", "notes.txt"]:
+            (folder / name).write_bytes(b"x")
+        self.assertEqual({f.name for f in settings.patch_files(folder)}, set(ours))
+        self.editor()
+        self.win.cfg["backup_dir"] = str(folder)
+        page = self.win.settings_page
+        self.assertEqual(page._data_size("backups"), 4)
+        for key, check in page.data_checks.items():
+            check.setChecked(key == "backups")
+        with mock.patch.object(g6_editor.QMessageBox, "exec", lambda box: next(b for b in box.buttons() if b.text() == "Apagar").click()), \
+                mock.patch.object(g6_editor.QMessageBox, "information"):
+            page._clear_data()
+        self.assertEqual({f.name for f in folder.iterdir()}, {"My G6 photos.zip", "notes.txt"})
 
     def test_close_and_change_pedal(self):
         ed = self.editor()

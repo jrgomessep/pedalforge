@@ -93,6 +93,27 @@ class ToneTest(unittest.TestCase):
         c = tone.check(answer(slot("MS 800"), slot("IR 1", VOL=510, LO=-4), slot("Delay", Time=4022)), self.ctx)
         self.assertEqual((c.slots[1].value("VOL"), c.slots[1].value("LO"), c.slots[2].value("Time"), len(c.warnings)), (400, 0, 3999, 3))
 
+    def test_what_the_open_patch_has_may_be_kept(self):
+        first = tone.check(answer(slot("Delay"), slot("IR 1")), self.ctx)
+        base = tone.to_patch(first, self.ctx)
+        delay, ir = (next(b for b in base.blocks if b.effect == cat_id) for cat_id in (NAMES["Delay"], cat.IR_FIRST))
+        delay.set_param(next(k.index for k in cat.effect(delay.effect).knobs if k.name == "Time"), 4010)
+        ir.set_param(next(k.index for k in cat.effect(ir.effect).knobs if k.name == "VOL"), 430)
+        ctx = tone.Context.of(state(), base)
+        c = tone.check(tone.describe_patch(base, ctx), ctx)
+        self.assertEqual((c.slots[0].value("Time"), c.slots[1].value("VOL"), c.warnings), (4010, 430, []))
+        c = tone.check(answer(slot("Delay", Time=4011), slot("IR 1", VOL=431)), ctx)
+        self.assertEqual((c.slots[0].value("Time"), c.slots[1].value("VOL"), len(c.warnings)), (3999, 400, 2))
+        for e in cat.stock().values():                       # the defaults given in the request
+            c = tone.check(answer(slot(e.name, **{k.name: k.default for k in e.shown_knobs})), self.ctx)
+            self.assertEqual(c.warnings, [], e.name)
+
+    def test_names_of_captures_with_a_cabinet(self):
+        for name in ("Twin FullRig", "5150_cab", "JCM800 cab", "AC30+Cab", "full-rig", "Deluxe cabinet"):
+            self.assertTrue(tone.full_rig(name), name)
+        for name in ("JCM800 no cab", "5150_nocab", "JCM800 NoCab", "sem cab", "without cab", "Cabaret", "JCM800"):
+            self.assertFalse(tone.full_rig(name), name)
+
     def test_four_footswitches(self):
         c = tone.check(answer(*[slot(n, foot=True) for n in ("Comp", "TS Drive", "Chorus", "Delay", "Hall")]), self.ctx)
         self.assertEqual(([x.foot for x in c.slots], len(c.warnings)), ([True] * 4 + [False], 1))

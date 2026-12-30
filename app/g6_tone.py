@@ -35,13 +35,19 @@ class Context:
     """What the assistant may use: this pedal's effects, loads, captures and IRs."""
     state: nam_setup.State
     own_irs: frozenset = frozenset()                 # the numbers of the player's IRs that the stored patches use
+    base: ptcf.Patch | None = None                   # the open patch, whose values may always be kept
 
     @classmethod
-    def of(cls, state):
+    def of(cls, state, base=None):
         """From the reading of the pedal. Which of the player's IRs are there is only known by the patches that play them."""
         used = {b.effect - g6_catalogue.IR_FIRST + 1 for data in state.stored for b in ptcf.Patch(data).blocks
                 if g6_catalogue.effect(b.effect).is_ir}
-        return cls(state, frozenset(n for n in used if n > FACTORY_IRS))
+        return cls(state, frozenset(n for n in used if n > FACTORY_IRS), base)
+
+    def keeps(self, effect, knob, value):
+        """Whether this is the knob's default, or what it has in the open patch: a note of the tempo, for one."""
+        return value == knob.default or self.base is not None and any(
+            b.effect == effect.id and b.param(knob.index) == value for b in self.base.blocks)
 
     def usable(self):
         """{name: Effect} the assistant may choose, but for the IRs."""
@@ -79,8 +85,11 @@ def gear():
 
 
 def full_rig(name):
-    """The capture already has the cabinet in it: its name says so."""
-    return bool(re.search(r"full[\s_-]*rig|\bcab\b", name, re.I))
+    """The capture already has the cabinet in it: its name says so ("no cab" says that it does not)."""
+    name = re.sub(r"[\W_]+", " ", name.lower())
+    if re.search(r"\b(no|non|without|w o|sem|minus) ?cab|\bcabless\b", name):
+        return False
+    return bool(re.search(r"full ?rig|\bcab(s|inet|inets)?\b", name))
 
 
 # ---------------------------------------------------------------- what is sent
@@ -271,7 +280,7 @@ def _slot(s, where, ctx, out):
         if e.id in nam_setup.IDS and k.name == "Model" and v not in ctx.captures:
             out.errors.append(f"{where} ({name}): no capture {v} on the pedal")
             continue
-        fit = max(0, min(v, _top(e, k)))
+        fit = v if 0 <= v <= k.max and ctx.keeps(e, k, v) else max(0, min(v, _top(e, k)))
         if fit != v:
             out.warnings.append(t(f"{name}: {k.name} {v} fora da faixa, ficou {fit}", f"{name}: {k.name} {v} out of range, set to {fit}"))
         c.values[k.index] = fit

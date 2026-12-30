@@ -163,6 +163,15 @@ class PanelsTest(live.LiveEditorTest):
         self.assertIn("não está conectada", ed.ai.status.text())
         self.assertEqual(self.pedal.plays, 0)
 
+    def test_discard_with_an_effect_whose_file_is_gone(self):
+        ed = self.assistant(self.tone())
+        before, real = self.pedal.now.to_bytes(), type(ed.state).load_of
+        amp = ed.patch.blocks[0].effect
+        self.make(ed)
+        with mock.patch.object(type(ed.state), "load_of", lambda s, e: None if e == amp else real(s, e)):
+            ed.ai.btn_drop.click()
+            self.until(lambda: self.pedal.now.to_bytes() == before)
+
     def test_senders_that_do_not_know_the_g6(self):
         ed = self.assistant(self.tone())
         with mock.patch.object(extensions, "tone_sender", mock.Mock(spec=["available", "button"])):
@@ -225,6 +234,15 @@ class PanelsTest(live.LiveEditorTest):
         self.pick(ed, 58)
         self.until(lambda: ed.number == 58 and ed.live == "on")
         self.assertEqual((ed.library.isHidden(), self.pedal.beat), (False, True))
+        ed.hush()
+        self.win.g6_live.stop()
+        self.assertFalse(self.pedal.beat)
+
+    def test_the_rhythm_stops_while_a_patch_opens(self):
+        ed = self.rhythm()
+        ed.rhythm.btn_play.click()
+        self.until(lambda: self.pedal.beat)
+        ed.live = "opening"                                         # as right after a patch was stored
         ed.hush()
         self.win.g6_live.stop()
         self.assertFalse(self.pedal.beat)

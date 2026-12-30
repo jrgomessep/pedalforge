@@ -253,7 +253,7 @@ def backups(cfg):
 
 def patch_files(folder):
     """The patch backups in a folder: of the G3 and G5 (.syx) and of the G6. Not the other files there may be there."""
-    return sorted(f for kind in ("*.syx", "*.zptc", "*_G6_* patches*.zip", "* G6 *.zip") for f in Path(folder).glob(kind))
+    return sorted(f for kind in ("*.syx", "*.zptc", "*_G6_* patches*.zip", f"{'[0-9]' * 4}-[0-9][0-9]-[0-9][0-9] {'[0-9]' * 4} G6 *.zip") for f in Path(folder).glob(kind))
 
 
 def move_backups(src, dst):

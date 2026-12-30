@@ -173,6 +173,7 @@ class G6Patches(QWidget):
         self.tempo = TempoBox()
         self.tempo.setToolTip(tip)
         self.tempo.valueChanged.connect(lambda bpm: self.pedal.set_tempo(bpm))
+        self.tempo.editingFinished.connect(lambda: self.tempo.lineEdit().setModified(False))    # Qt does it only for Enter
         self.btn_tap = QPushButton("Tap")
         self.btn_tap.setToolTip(t("Clique no ritmo da música, pelo menos 2 vezes.\n", "Click along with the music, at least twice.\n") + tip)
         self.btn_tap.pressed.connect(self._tap)
@@ -380,7 +381,7 @@ class G6Patches(QWidget):
             self.entries = self._effects()
             self._fill_list()
             self._show()
-        if page.phase != "ready":
+        if not page.port_free:
             if self.live != "off":                   # the Firmware page has the port now
                 self.live = "off"
                 self._show()
@@ -412,6 +413,8 @@ class G6Patches(QWidget):
             box, name = "dangerBox", "dangerText"
             if self.patches:
                 text += t(" Os patches abaixo são da última leitura.", " The patches below are from the last reading.")
+        elif phase == "error" and not page.port_free:
+            text, box, name = page.problem.replace(t("Tentar de novo", "Try again"), t("Conectar", "Connect")), "dangerBox", "dangerText"
         elif self.storing:
             text = self.doing
             box, name = "banner", "muted"
@@ -438,7 +441,7 @@ class G6Patches(QWidget):
         if self.banner.objectName() != box:
             restyle(self.banner, box)
             restyle(self.banner_text, name)
-        apart = phase == "done" or page.state is None and phase not in ("unread", "reading", "writing")
+        apart = phase == "done" or phase == "error" and not page.port_free or page.state is None and phase not in ("unread", "reading", "writing")
         self.btn_connect.setVisible(apart)
         self.btn_read.setEnabled(not apart and phase not in ("unread", "reading", "writing") and not self.storing)
         ready = self.live == "on" and not self.storing
@@ -554,7 +557,7 @@ class G6Patches(QWidget):
         self._ask_pedal()
         if self.live != "on" or not self.changed:
             return True
-        name = self.new_name or patch_name(self.patch)[0]
+        number, name = self.number, self.new_name or patch_name(self.patch)[0]
         box = QMessageBox(QMessageBox.Question, "PedalForge", t(
             f"O patch {self.number:03d} ({name}) tem mudanças que não foram salvas.",
             f"Patch {self.number:03d} ({name}) has changes that were not saved."), parent=self.win)
@@ -566,11 +569,22 @@ class G6Patches(QWidget):
         box.setDefaultButton(keep)
         box.setEscapeButton(stay)
         box.exec()
+        if box.clickedButton() is stay:
+            return False
+        if self.live != "off" and self._moved_from(number):  # the answer was about the other patch
+            return False
         if box.clickedButton() is keep:
             return self._store_now()
         if box.clickedButton() is not go:
             return False
         self.discard()
+        return True
+
+    def _moved_from(self, number):
+        """While a question was open: whether patch `number` is no longer the one being edited. Says so."""
+        if self.live == "on" and self.number == number:
+            return False
+        self.win.statusBar().showMessage(t("A G6 mudou de patch: nada foi salvo.", "The G6 changed patches: nothing was saved."), 6000)
         return True
 
     def _ask_pedal(self, limit=3):
@@ -586,11 +600,11 @@ class G6Patches(QWidget):
 
     def _save(self):
         """The Salvar no pedal button."""
-        name = self.new_name or patch_name(self.patch)[0]
+        number, name = self.number, self.new_name or patch_name(self.patch)[0]
         if self.win.cfg["confirm_store"] and QMessageBox.question(
                 self.win, "PedalForge", t(f"Salvar as mudanças no patch {self.number:03d} ({name}) da pedaleira? O patch salvo antes é substituído.",
                                           f"Save the changes to patch {self.number:03d} ({name}) on the pedal? The patch saved before is replaced.")
-                ) != QMessageBox.Yes:
+                ) != QMessageBox.Yes or self._moved_from(number):
             return
         self.store()
 
@@ -941,7 +955,7 @@ class G6Patches(QWidget):
         self.ai.let_go()
         want = self.patches[self.number - 1]
         self.undoing, self.new_name = True, None
-        self.pedal.undo(self.number, copy.deepcopy(want))
+        self.pedal.undo(self.number, copy.deepcopy(want), settings.backups(self.win.cfg))
         self.patch, self.shown = copy.deepcopy(want), {}
         self._show()
         self._banner()
@@ -1023,7 +1037,7 @@ class G6Patches(QWidget):
         return self.live == "on" and not self.storing
 
     def ai_context(self):
-        return g6_tone.Context.of(self.state)
+        return g6_tone.Context.of(self.state, self.ai.original or self.patch)
 
     def ai_original(self):
         """The open patch as the pedal has it now, with the name typed here."""
@@ -1037,7 +1051,8 @@ class G6Patches(QWidget):
         def change(_):
             self.new_name = None
             return copy.deepcopy(patch), 0
-        if self._rebuild(change) and patch is not self.ai.original:
+        back = patch is self.ai.original                     # it was playing before the preview: it fits, whatever its effects are
+        if self._rebuild(change, back) and not back:
             self._reveal(self.ai.result)
 
     def _beat(self, on):
@@ -1046,7 +1061,7 @@ class G6Patches(QWidget):
 
     def hush(self):
         """The window closes, or goes to another pedal: a rhythm started here does not go on without it."""
-        if self.beating and self.live == "on":
+        if self.beating and self.live != "off":              # "opening" too: it is asked, and G6Live.stop() does what was asked
             self._beat(False)
 
     def _rhythm_is(self, state):
@@ -1237,9 +1252,9 @@ class G6Patches(QWidget):
                 "return": t("Já tem um retorno neste patch", "This patch already has a return"),
                 "unknown": t("Não sei quanto do DSP outro efeito usa", "The DSP use of another effect is not known")}[why]
 
-    def _rebuild(self, change):
+    def _rebuild(self, change, fits=False):
         """change(patch) gives (the patch with other effects or another order, the place to choose), or None. The G6 plays it
-        at once; as with a knob, it is stored only with Salvar no pedal."""
+        at once; as with a knob, it is stored only with Salvar no pedal. fits: the pedal has played it already."""
         if self.live != "on" or self.storing:
             return False
         number = self.number
@@ -1252,7 +1267,7 @@ class G6Patches(QWidget):
         patch, self.sel = new
         self.patch, self.shown, self.backup, self.stuck = patch, {}, None, False
         self._show()
-        self.pedal.play(number, patch, self.state.load_of, self.slots[self.sel].at - 1)
+        self.pedal.play(number, patch, None if fits else self.state.load_of, self.slots[self.sel].at - 1)
         self._banner()
         return True
 

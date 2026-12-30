@@ -210,7 +210,7 @@ class MainWindow(QMainWindow):
                 "assim?", "The IR bank has changes that were neither saved nor flashed. Quit anyway?")) != QMessageBox.Yes:
             e.ignore()
             return
-        if not self.g6_patches.leave(t("Ao fechar o PedalForge", "When PedalForge closes")):
+        if not getattr(self, "updating", False) and not self.g6_patches.leave(t("Ao fechar o PedalForge", "When PedalForge closes")):
             e.ignore()
             return
         self.g6_page.stop_reading()

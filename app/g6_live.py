@@ -119,19 +119,20 @@ class G6Live(QObject):
                 self.jobs.setdefault(("rhythm", None), (None, self.rhythms))
 
     def _drop(self, *keep):
-        """Forgets what was asked for the patch that is being left. With the lock taken."""
-        self.jobs = {k: v for k, v in self.jobs.items() if k[0] in ("autosave", "tempo", "rhythm", "beat", *keep)}
+        """Forgets what was asked for the patch that is being left. With the lock taken. Writing and reading the memory stay: the page
+        waits for their end, and a change to a patch that is not open any more is refused there (_store)."""
+        self.jobs = {k: v for k, v in self.jobs.items() if k[0] in ("autosave", "tempo", "rhythm", "beat", "store", "read", *keep)}
 
     def check(self):
         """Asks for the open patch as it is now: patch comes."""
         self._ask(("check",), None)
 
-    def undo(self, number, patch):
-        """Patch `number`, if the pedal is still in it, gets the knobs and switches of `patch` back."""
+    def undo(self, number, patch, folder):
+        """Patch `number`, if the pedal is still in it, is again as `patch`, the stored one. folder: see _undo."""
         with self.lock:
             self.edits += 1
             self._drop()
-            self.jobs[("undo",)] = (number, patch)
+            self.jobs[("undo",)] = (number, patch, folder)
 
     def select(self, number):
         with self.lock:
@@ -197,17 +198,21 @@ class G6Live(QObject):
             c.start()
             at, patch = c.slot(), c.look()
             self._event.emit(session, self.selects, "opened", (at, patch, False))
-            self._event.emit(session, 0, "autosave", (c.autosave(),))
+            on = c.autosave()
+            self._event.emit(session, 0, "autosave", (on,))
             self._event.emit(session, self.tempos, "tempo", (c.tempo(),))
-            self._serve(session, stopping, stored, c, at)
+            self._serve(session, stopping, stored, c, at, on)
         except Exception as e:                                # noqa: BLE001  (told before the port is closed: see stop)
             self._gone(session, e)
 
-    def _serve(self, session, stopping, stored, c, at):
+    def _serve(self, session, stopping, stored, c, at, autosave):
+        kept = None                                           # the patch that was open with AUTOSAVE on: its changes may be stored
         check = None                                          # when to read the open patch again
         heard = time.monotonic()                              # when the pedal was last known to be there
         while True:
             key, value, edits, selects = self._take()
+            if autosave:
+                kept = at
             if key is None:
                 if stopping.is_set():
                     return
@@ -225,7 +230,8 @@ class G6Live(QObject):
                 self._event.emit(session, selects, "opened", (at, patch, True))
                 check = None
             elif key[0] == "autosave":
-                self._event.emit(session, 0, "autosave", (c.set_autosave(value),))
+                autosave = c.set_autosave(value)
+                self._event.emit(session, 0, "autosave", (autosave,))
             elif key[0] == "tempo":
                 self._event.emit(session, value[1], "tempo", (c.set_tempo(value[0]),))
             elif key[0] == "rhythm":
@@ -245,12 +251,11 @@ class G6Live(QObject):
                     if c.slot() == value[0] and not c.play(*value[1:]):
                         self._event.emit(session, edits, "not_played", ())
                 elif key[0] == "undo" and c.slot() == value[0]:
-                    if g6_control.beyond(c.active(), value[1]):
-                        at, patch = c.reload(stored)
+                    if (opened := self._undo(session, stored, c, *value, kept == at)) is not None:
+                        at, patch = opened
                         self._event.emit(session, selects, "opened", (at, patch, True))
                         check = None
                         continue
-                    c.restore(value[1])
                 check = time.monotonic() + (CHECK if key[0] == "knob" else 0)
             if key is not None:
                 heard = time.monotonic()
@@ -263,6 +268,7 @@ class G6Live(QObject):
                 heard = time.monotonic()
             for kind, what in c.events(0 if key else 0.03):
                 if kind in ("autosave", "tempo"):
+                    autosave = what if kind == "autosave" else autosave
                     self._event.emit(session, self.tempos if kind == "tempo" else 0, kind, (what,))
                     continue
                 if kind == "patch" and what != at and c.slot() != at:      # not a late echo of our own change
@@ -281,6 +287,21 @@ class G6Live(QObject):
             if check is not None and not waiting and time.monotonic() >= check:
                 check = None
                 self._event.emit(session, edits, "patch", (c.look(),))
+
+    def _undo(self, session, stored, c, number, want, folder, kept):
+        """The open patch as stored (want) again. (slot, Patch) when the pedal has loaded it from its memory, None when only its knobs
+        and switches were put back. With AUTOSAVE on (kept: it was) the changes may be in the memory, and PC Mode puts them there while
+        a patch of play() is never stored (seen on a real G6, 30/12/2026): then want is written, with a backup in folder."""
+        if kept or c.autosave():
+            try:
+                g6_patch.store(c.port, [number], lambda old: {number: want}, folder)
+            except g6_patch.NotStored as e:                   # opened shows what the pedal has
+                self._event.emit(session, 0, "not_stored", (e,))
+            return c.settled(stored)
+        if g6_control.beyond(c.active(), want):
+            return c.reload(stored)
+        c.restore(want)
+        return None
 
     @staticmethod
     def _still_there(c):
