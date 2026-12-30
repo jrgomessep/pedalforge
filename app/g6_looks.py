@@ -252,6 +252,27 @@ def size_of(look):
     return CABS[look[1:3]] if look[0] == "cab" else L.size_of(look)[:2]
 
 
+COVERINGS = {"red": "#b3262c", "orange": "#e8772a", "navy": "#3f66b8", "tweed": "#d0a35c", "fawn": "#c9ab7e", "brown": "#a06a44"}
+
+
+def light_of(effect):
+    """The colour of the effect's footswitch: the one its picture is known by, bright enough to be a light. Black gear lends the
+    colour of its piping or its name."""
+    look = look_for(effect)
+    if look[0] == "pedal":
+        body, ink = QColor(look[2][0]), look[3]
+        if body.hslSaturationF() < .15 and .28 < body.lightnessF() < .5:
+            return QColor("#a3aab5")                     # grey, not the white of its name
+        colours = [body, ink]
+    else:
+        covering, piping, ink = (look[2], look[5], look[7]) if look[0] == "amp" else (look[3], look[5], look[6])
+        colours = [COVERINGS.get(covering, "#000000"), piping or "#000000", ink]
+    colours = [QColor(c) for c in colours]
+    colour = next((c for c in colours if c.lightnessF() > .7 or c.lightnessF() > .32 and c.hslSaturationF() > .25), colours[0])
+    h, s, light, _ = colour.getHslF()
+    return QColor.fromHslF(max(h, 0), s, min(max(light, .58), .93))
+
+
 def paint_cab(p, base, look, name):
     """A cabinet: covering, grille cloth with the speakers showing through it, corners and the name."""
     _, rows, cols, tolex, grille, piping, ink = look

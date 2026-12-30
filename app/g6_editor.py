@@ -12,10 +12,11 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QL
                                QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from . import settings, theme
-from .editor import DropDelegate, DspMeter, PatchList, Toggle, WheelSlider, fold, popup_menu
+from .editor import ChainStrip, DropDelegate, DspMeter, PatchList, Toggle, WheelSlider, fold, popup_menu
 from .firmware import frame, label, restyle
-from .g6_board import GROUPS, SLOTS, ChainRow, SlotCard, chain
+from .g6_board import GROUPS, SLOTS, ChainRow, FootRow, SlotCard, chain
 from .g6_library import Entry, Library
+from .g6_looks import light_of
 from .g6_page import g6_catalogue, g6_chain, g6_control, g6_patch, nam_file, nam_setup, ptcf
 from .i18n import t
 
@@ -85,6 +86,7 @@ class G6Patches(QWidget):
         self.undoing = self.stuck = False            # an undo is on its way; one did not undo everything
         self.number, self.sel = 1, 0                 # the open patch (1 to 240) and the chosen Slot of its chain
         self.slots, self.cards, self.knobs = [], [], []
+        self.giving = False                          # the footswitches are being given: a click on an effect gives or takes one
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
@@ -267,7 +269,15 @@ class G6Patches(QWidget):
         row.addStretch(1)
         self.hint = label("", "boardHint")
         row.addWidget(self.hint)
-        row.addStretch(1)
+        row.addSpacing(6)
+        self.btn_feet = QPushButton()
+        self.btn_feet.setObjectName("footMode")
+        self.btn_feet.setCheckable(True)
+        self.btn_feet.setToolTip(t("Escolher quais efeitos os 4 footswitches da G6 ligam e desligam",
+                                   "Choose which effects the G6's 4 footswitches turn on and off"))
+        self.btn_feet.clicked.connect(self._give_feet)
+        row.addWidget(self.btn_feet)
+        row.addSpacing(6)
         row.addWidget(label(t("→ SAÍDA", "→ OUTPUT"), "boardTitle"))
         bv.addLayout(row)
         self.strip = ChainRow()
@@ -275,17 +285,33 @@ class G6Patches(QWidget):
         self.strip.moved.connect(self._move_effect)
         scroll = QScrollArea()
         scroll.setObjectName("boardScroll")
-        scroll.setWidget(self.strip)
+        self.feet = FootRow(self.strip)
+        self.feet.pressed.connect(self._foot_clicked)
+        both = QWidget()
+        both.setObjectName("chainRow")
+        both.setStyleSheet("QWidget#chainRow { background: transparent; }")
+        column = QVBoxLayout(both)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self.strip)
+        column.addWidget(self.feet)
+        column.addStretch(1)
+        scroll.setWidget(both)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setFixedHeight(SlotCard.HEIGHT + 12)
+        scroll.setFixedHeight(SlotCard.HEIGHT + self.feet.height() + 12)
         self.strip.dragged_to.connect(lambda x: self.board_scroll.ensureVisible(x, 0, 60, 0))
         self.board_scroll = scroll
         bv.addWidget(scroll)
+        self.chain = ChainStrip(SLOTS, self._card_clicked, knob=False)       # the small chain, as on the G3 and G5
+        self.chain.swap_requested.connect(self._swap_effects)
+        self.chain.move_requested.connect(self._move_effect)
+        bv.addWidget(self.chain)
         cv.addWidget(board)
 
         card, kv = frame("card", (18, 14, 18, 16), 12)
+        self.fx_card = card
         self.fx, self.fx_text = label("", "h2"), label("", "muted", wrap=True)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -398,15 +424,27 @@ class G6Patches(QWidget):
         self.name.setReadOnly(not ready)
         self.btn_discard.setEnabled(ready and self.changed)
         self.btn_store.setEnabled(ready and self.changed)
-        self.strip.drag_enabled = ready
-        self.library.setEnabled(ready)
+        if self.giving and not ready:
+            self._give_feet(False)
+            return
+        self.strip.drag_enabled = self.chain.drag_enabled = ready and not self.giving
+        self.library.setEnabled(ready and not self.giving)
+        self.fx_card.setEnabled(not self.giving)
+        self.btn_feet.setEnabled(ready)
+        self.btn_feet.setChecked(self.giving)
+        self.btn_feet.setText(t("Concluir", "Done") if self.giving else t("Editar footswitches", "Edit footswitches"))
         self._effect_buttons()
         self.content.setEnabled(not self.storing)
         self.list.setEnabled(not self.storing)
         self.list.drag_enabled = ready
         for b in (self.btn_backup, self.btn_restore, self.btn_export, self.btn_import):
             b.setEnabled(ready)
-        self.hint.setText(t("Clique num efeito para editar · arraste: entre dois, ele vai para lá; sobre outro, trocam de lugar",
+        self.hint.setText(
+                          (t("Os 4 estão em uso. Clique num efeito aceso para liberar um.", "All 4 are in use. Click a lit effect to free one.")
+                           if len(g6_chain.on_foot(self.patch)) == 4 else
+                           t("Clique nos efeitos que você quer ligar com o pé.", "Click the effects you want to turn on with your foot."))
+                          if self.giving else
+                          t("Clique num efeito para editar · arraste: entre dois, ele vai para lá; sobre outro, trocam de lugar",
                             "Click an effect to edit it · drag it: between two, it goes there; onto another, they swap places") if self.live == "on" else
                           t("Clique num efeito para ver os botões", "Click an effect to see its knobs"))
         self.content.setVisible(bool(self.patches))
@@ -902,7 +940,7 @@ class G6Patches(QWidget):
         if patch.name == known.name:                         # the pedal leaves the texts out
             patch.texts = known.texts
         if number != self.number:
-            self.sel, self.new_name, self.backup = 0, None, None
+            self.sel, self.new_name, self.backup, self.giving = 0, None, None, False
             self.name.setModified(False)                     # a name being typed was for the other patch
             self._item(self.number).setData(CHANGED, False)
         self.number, self.live, self.stuck, self.undoing = number, "on", False, False
@@ -984,8 +1022,16 @@ class G6Patches(QWidget):
         """A knob or the switch of this slot changed."""
         self.stuck = self.undoing = False
         self.cards[self.slots.index(slot)].refresh()
+        self.feet.refresh()
+        self._show_chain()
         self._mark()
         self._banner()
+
+    def _show_chain(self):
+        for k, s in enumerate(self.slots):
+            name = s.effect.name if s.effect else t("Vazio", "Empty")
+            self.chain.show_item(k, name, light_of(s.effect) if s.effect else "#3a3d45", s.on, s.effect is None,
+                                 k == self.sel and not self.giving, f"{s.place}: {name}" + ("" if s.on or not s.effect else t(" (desligado)", " (off)")))
 
     def _turned(self, slot, knob, value):
         slot.block.set_param(knob.index, value)
@@ -1007,21 +1053,67 @@ class G6Patches(QWidget):
             self.name.setText(self.new_name or patch_name(patch)[0])
         self.slots = chain(patch, self.shown)
         focus = any(c.hasFocus() for c in self.cards)
+        foot = next((b.number for b in self.feet.feet if b.hasFocus()), None)
         self.cards = []
         for k, s in enumerate(self.slots):
             c = SlotCard(s)
-            c.clicked.connect(lambda _=False, k=k: self.select(k))
+            c.clicked.connect(lambda _=False, k=k: self._card_clicked(k))
             if c.power:
-                c.power.set_live(self.live == "on")
+                c.power.set_live(self.live == "on" and not self.giving)
                 c.power.clicked.connect(lambda _=False, s=s: self._switched(s))
             c.menu_requested.connect(lambda pos, k=k: self._effect_menu(k, pos))
             c.clip_action.connect(lambda kind, k=k: self._effect_clip(k, kind))
             self.cards.append(c)
         self.strip.set_cards(self.cards)
+        self.chain.cancel()                                  # what was being dragged may be another effect now
+        self.chain.set_count(len(self.slots))
+        on_foot = g6_chain.on_foot(patch)
+        self.feet.set_feet([s for k in on_foot for s in self.slots if s.effect and s.at == k + 1], self.live == "on", self.giving)
+        if self.giving:
+            for c in self.cards:
+                c.set_foot("has" if c.slot.at - 1 in on_foot else "cannot" if c.slot.effect is None or len(on_foot) == 4 else "can")
         self._show_dsp()
         self.select(min(self.sel, len(self.slots) - 1))
         if focus:
             self.cards[self.sel].setFocus()
+
+        elif foot:                                           # a footswitch without an effect lets go of the focus
+            (self.feet.feet[foot - 1] if self.feet.feet[foot - 1].slot else self.cards[self.sel]).setFocus()
+
+    # ------------------------------------------------------------ the footswitches
+    def _give_feet(self, on):
+        """As on the pedal's screen: while it is on, a click on an effect gives it a footswitch or takes it back."""
+        self.giving = bool(on) and self.live == "on" and not self.storing
+        self._show()
+        self._banner()
+
+    def _card_clicked(self, k):
+        if not self.giving:
+            self.select(k)
+            return
+        at = self.slots[k].at
+
+        def change(patch):
+            if not any(s.at == at and s.effect for s in self.slots):         # the pedal told of another chain meanwhile
+                return None
+            k = next(i for i, s in enumerate(self.slots) if s.at == at)
+            new = g6_chain.switch(patch, k)
+            return new and (new, k)
+        self._rebuild(change)
+
+    def _foot_clicked(self, k):
+        """As on the pedal: a footswitch turns its effect on and off."""
+        if self.giving:
+            self._card_clicked(k)
+        elif self.live == "on" and not self.storing:
+            self._switched(self.slots[k])
+
+    def keyPressEvent(self, e):
+        if self.giving and e.key() == Qt.Key_Escape:
+            self._give_feet(False)
+            self.btn_feet.setFocus()
+            return
+        super().keyPressEvent(e)
 
     # ------------------------------------------------------------ other effects in the chain
     def _effects(self):
@@ -1114,12 +1206,14 @@ class G6Patches(QWidget):
 
     def _effect_buttons(self):
         slot = self.slots[self.sel] if self.slots else None
-        on = self.live == "on" and not self.storing and slot is not None and slot.effect is not None
+        on = self.live == "on" and not self.storing and not self.giving and slot is not None and slot.effect is not None
         self.btn_left.setEnabled(on and self.sel > 0)
         self.btn_right.setEnabled(on and self.sel < len(self.slots) - 1)
         self.btn_remove.setEnabled(on)
 
     def _effect_menu(self, k, pos):
+        if self.giving:
+            return
         self.select(k)
         slot, clip = self.slots[k], self.fx_clip
         on = self.live == "on" and not self.storing
@@ -1130,6 +1224,8 @@ class G6Patches(QWidget):
             (t("Tirar efeito", "Remove effect"), "Del", on and slot.effect, lambda: self._effect_clip(k, "delete"))])
 
     def _effect_clip(self, k, kind):
+        if self.giving:
+            return
         slot = self.slots[k]
         if kind == "copy":
             if slot.effect and slot.effect.known:
@@ -1173,7 +1269,8 @@ class G6Patches(QWidget):
     def select(self, k):
         self.sel = k
         for i, c in enumerate(self.cards):
-            c.setChecked(i == k)
+            c.setChecked(i == k and not self.giving)
+        self._show_chain()
         slot = self.slots[k]
         while self.knob_grid.count():
             w = self.knob_grid.takeAt(0).widget()
@@ -1204,6 +1301,8 @@ class G6Patches(QWidget):
             parts.append(t(f"{nam_setup.percent(load)}% do DSP", f"{nam_setup.percent(load)}% of the DSP"))
         if slot.span == 2:
             parts.append(t("ocupa 2 espaços", "takes 2 blocks"))
+        if slot in (feet := [b.slot for b in self.feet.feet]):
+            parts.append(f"footswitch {feet.index(slot) + 1}")
         if not slot.on:
             parts.append(t("desligado", "off"))
         self.fx_text.setText(" · ".join(parts) if e.known else

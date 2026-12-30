@@ -10,8 +10,8 @@ from PySide6.QtCore import (QEasingCurve, QParallelAnimationGroup, QPropertyAnim
                             QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QRegularExpressionValidator
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyledItemDelegate, QStyleOptionViewItem,
-                               QVBoxLayout, QWidget)
+                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QStyle, QStyledItemDelegate,
+                               QStyleOptionButton, QStyleOptionViewItem, QStylePainter, QVBoxLayout, QWidget)
 
 from .i18n import num, t
 from . import effects, patch, settings, theme
@@ -466,6 +466,26 @@ class ChainItem(QPushButton):
         self.setObjectName("chainItem")
         self.setCursor(Qt.OpenHandCursor)
 
+    def set_tight(self):
+        """It gives way when the chain is long, its name cut short."""
+        self.setProperty("tight", True)
+        self.setIconSize(QSize(10, 10))
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+
+    def minimumSizeHint(self):
+        size = super().minimumSizeHint()
+        return QSize(min(size.width(), 48), size.height()) if self.property("tight") else size
+
+    def paintEvent(self, e):
+        missing = self.sizeHint().width() - self.width()
+        if not self.property("tight") or missing <= 0:
+            super().paintEvent(e)
+            return
+        o = QStyleOptionButton()
+        self.initStyleOption(o)
+        o.text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight, self.fontMetrics().horizontalAdvance(self.text()) - missing)
+        QStylePainter(self).drawControl(QStyle.CE_PushButton, o)
+
     def mousePressEvent(self, e):
         self.press = e.position().toPoint() if e.button() == Qt.LeftButton else None
         self.dragging = False
@@ -499,7 +519,7 @@ class ChainStrip(QFrame):
     swap_requested = Signal(int, int)
     move_requested = Signal(int, int)               # slot, the place it gets
 
-    def __init__(self, n, on_select):
+    def __init__(self, n, on_select, knob=True):
         super().__init__()
         self.setObjectName("chain")
         self.drag_enabled = False
@@ -524,7 +544,14 @@ class ChainStrip(QFrame):
             self.wires.append(w)
         row.addWidget(self._wire(), 1)
         self.all_items = list(self.items)
-        self.level = ChainLevel(patch.LEVEL_MAX)     # SAÍDA with the patch level knob
+        self.level = ChainLevel(patch.LEVEL_MAX) if knob else QLabel(t("SAÍDA", "OUTPUT"))      # with the patch level knob
+        if not knob:                                 # nine effects, in a narrower page
+            self.level.setObjectName("chainEnd")
+            row.setContentsMargins(6, 8, 6, 8)
+            for b in self.items:
+                b.set_tight()
+            for w in self.findChildren(QFrame, "wire"):
+                w.setMinimumWidth(6)
         row.addWidget(self.level)
 
     def set_count(self, n):
@@ -533,6 +560,18 @@ class ChainStrip(QFrame):
         for k, (b, w) in enumerate(zip(self.all_items, self.wires)):
             b.setVisible(k < n)
             w.setVisible(k < n)
+
+    def show_item(self, k, text, colour, on, empty, chosen, tip):
+        b = self.items[k]
+        b.setText(text)
+        b.setIcon(QIcon(swatch(colour, on)))
+        b.setProperty("sel", chosen)
+        b.setProperty("off", not on or empty)
+        f = b.font()
+        f.setStrikeOut(not on and not empty)
+        b.setFont(f)
+        b.setToolTip(tip + t(" · clique seleciona · arraste: entre dois, vai para lá; sobre outro, trocam de lugar", " · click selects · drag it: between two, it goes there; onto another, they swap places"))
+        self._polish(b)
 
     @staticmethod
     def _wire():
@@ -601,9 +640,10 @@ class ChainStrip(QFrame):
             t.setProperty("drop", True)
             self._polish(t)
 
-    def drop(self):
+    def cancel(self):
+        """Puts everything back; (the item, the plan) of the drag that was going on, or None."""
         if not self.floating:
-            return
+            return None
         item, lab, _ = self.floating
         self.floating = None
         if self.slide is not None:
@@ -615,11 +655,17 @@ class ChainStrip(QFrame):
         self._polish(item)
         self._mark(None)
         plan, self.plan = self.plan, None
-        order = final_order(len(self.items), item.k, plan)
         self.order = None
         lay = self.layout()                         # the items back where the layout puts them: the
         lay.invalidate()                            # board shows the change and the strip follows it
         lay.activate()
+        return item, plan
+
+    def drop(self):
+        item, plan = self.cancel() or (None, None)
+        if item is None:
+            return
+        order = final_order(len(self.items), item.k, plan)
         if plan and plan[0] == "swap":
             self.swap_requested.emit(item.k, plan[1])
         elif order != list(range(len(self.items))):
@@ -933,20 +979,11 @@ class EditorPage(QWidget):
         return outer
 
     def _refresh_chain(self):
-        for k, b in enumerate(self.chain.items):
+        for k in range(len(self.chain.items)):
             s = self.patch.slots[k]
             e = self.catalogue[s.effect]
-            b.setText(e.name)
-            b.setIcon(QIcon(swatch(e.colour, s.on)))
-            b.setProperty("sel", k == self.sel)
-            b.setProperty("off", not s.on or e.empty)
-            f = b.font()
-            f.setStrikeOut(not s.on and not e.empty)
-            b.setFont(f)
-            b.setToolTip(f"Slot {k + 1}: {e.name}" + ("" if s.on else " (desligado)")
-                         + t(" · clique seleciona · arraste: entre dois, vai para lá; sobre outro, trocam de lugar", " · click selects · drag it: between two, it goes there; onto another, they swap places"))
-            b.style().unpolish(b)
-            b.style().polish(b)
+            self.chain.show_item(k, e.name, e.colour, s.on, e.empty, k == self.sel,
+                                 f"Slot {k + 1}: {e.name}" + ("" if s.on else t(" (desligado)", " (off)")))
 
     def _knobs_card(self):
         f = QFrame()

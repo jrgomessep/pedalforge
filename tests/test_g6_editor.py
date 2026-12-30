@@ -34,6 +34,8 @@ class CatalogueTest(unittest.TestCase):
             for k in e.knobs:
                 self.assertTrue(0 <= k.default <= k.max, (e.name, k))
                 self.assertTrue(k.name in cat.HIDDEN or k.shown, (e.name, k))
+        for e in cat.stock().values():                              # a light, never black
+            self.assertGreater(g6_looks.light_of(e).lightnessF(), .55, e.name)
         self.assertEqual(set(g6_looks.LOOKS), {e.name for e in cat.stock().values()} | {"NAM LOADER", "NAM LITE"})
 
     def test_only_these_values_are_not_known(self):

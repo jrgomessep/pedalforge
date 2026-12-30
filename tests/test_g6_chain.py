@@ -46,14 +46,14 @@ def patch(*effects, count=9, fields=()):
 
 class ChainTest(unittest.TestCase):
     def setUp(self):
-        # wah 0, drive 1, amp 2-3, hall 4: footswitches on the drive, the amp and its second half; the amp in one more mask
+        # wah 0, drive 1, amp 2-3, hall 4: footswitches on the drive and the amp; the amp in one more mask
         self.p = patch(WAH, DRIVE, AMP, HALL, fields=[(gc.PEDAL, 11, 1), (161, 11, 1 << 2), (77, 8, 90),
-                                                      *zip(gc.SWITCHES, (4,) * 4, (1, 2, 3, 15))])
+                                                      *zip(gc.SWITCHES, (4,) * 4, (1, 2, 15, 15))])
 
     def test_what_names_a_block_moves_with_it(self):
         p = gc.move(self.p, 2, 0)                                   # the amp first
         self.assertEqual(ids(p)[:5], [AMP, 1, WAH, DRIVE, HALL])
-        self.assertEqual((field(p, gc.PEDAL, 11), field(p, 161, 11), switches(p)), (1 << 2, 1 << 0, [3, 0, 1, 15]))
+        self.assertEqual((field(p, gc.PEDAL, 11), field(p, 161, 11), switches(p)), (1 << 2, 1 << 0, [0, 3, 15, 15]))
         self.assertEqual((field(p, 77, 8), field(p, 85, 20)), (90, 0x43210))
         p = gc.swap(self.p, 0, 3)
         self.assertEqual((ids(p)[:5], field(p, gc.PEDAL, 11)), ([HALL, DRIVE, AMP, 1, WAH], 1 << 4))
@@ -69,12 +69,26 @@ class ChainTest(unittest.TestCase):
     def test_replace_keeps_the_footswitch(self):
         p, k = gc.put(self.p, 2, gc.new(DELAY))                     # two blocks to one: the other stays empty
         self.assertEqual((ids(p)[:5], k), ([WAH, DRIVE, DELAY, 0, HALL], 2))
-        self.assertEqual((field(p, 161, 11), switches(p)), (0, [1, 2, 2, 15]))
+        self.assertEqual((field(p, 161, 11), switches(p)), (0, [1, 2, 15, 15]))
         p, k = gc.put(self.p, 1, gc.new(KRAMPUS))                   # one to two: takes the first empty block after it
         self.assertEqual((ids(p), k), ([WAH, KRAMPUS, 1, AMP, 1, HALL, 0, 0, 0], 1))
-        self.assertEqual((switches(p), field(p, 161, 11)), ([1, 3, 4, 15], 1 << 3))
+        self.assertEqual((switches(p), field(p, 161, 11)), ([1, 3, 15, 15], 1 << 3))
         p, _ = gc.put(gc.remove(self.p, 0), 4, gc.new(WAH))
         self.assertEqual((ids(p)[5], field(p, gc.PEDAL, 11)), (WAH, 1 << 5))
+
+    def test_footswitches_follow_the_chain(self):
+        self.assertEqual(gc.on_foot(self.p), [1, 2])
+        p = gc.switch(self.p, 0)                                    # the wah comes before the others
+        self.assertEqual(switches(p), [0, 1, 2, 15])
+        self.assertEqual(switches(gc.switch(p, 1)), [0, 2, 15, 15])
+        full = gc.switch(p, 3)
+        self.assertEqual(switches(full), [0, 1, 2, 4])
+        self.assertIsNone(gc.switch(self.p, 4))                     # an empty place
+        self.assertIsNone(gc.switch(gc.put(full, 4, gc.new(DELAY))[0], 4))
+        self.assertEqual(switches(gc.move(full, 3, 0)), [0, 1, 2, 3])
+        self.assertEqual(switches(gc.remove(full, 1)), [0, 2, 4, 15])
+        self.assertTrue(gc.alike(gc.switch(p, 0), self.p))          # nothing else changes
+        self.assertEqual(switches(self.p), [1, 2, 15, 15])
 
     def test_the_empty_block_before(self):
         p = patch(0, HALL, *[DELAY] * 7)
@@ -167,6 +181,68 @@ class LibraryTest(live.LiveEditorTest):
         self.assertEqual((len(self.copies()), self.names(ed)[1]), (1, "Delay"))
         ed.knobs[1][2].setValue(34)                                 # live again
         self.until(lambda: self.pedal.now.blocks[2].param(1) == 34)
+
+    def feet(self, ed):
+        return [b.slot and b.slot.effect.name for b in ed.feet.feet]
+
+    def test_footswitches(self):
+        ed = self.editor()
+        ed.cards[1].click()
+        self.use(ed, "Delay")
+        self.until(lambda: ids(self.pedal.now)[2] == DELAY)
+        self.assertEqual((self.feet(ed), ed.btn_feet.text()), ([None] * 4, "Editar footswitches"))
+        ed.btn_feet.click()
+        self.assertEqual((ed.btn_feet.text(), ed.strip.drag_enabled, ed.library.isEnabled(), ed.fx_card.isEnabled()),
+                         ("Concluir", False, False, False))
+        self.assertEqual([c.foot for c in ed.cards[:4]], ["can", "can", "can", "cannot"])
+        self.assertIn("ligar com o pé", ed.hint.text())
+        hall = self.names(ed)[2]
+        ed.cards[2].click()
+        self.assertEqual(self.feet(ed), [hall, None, None, None])
+        ed.cards[0].click()                                         # it comes before in the chain: it is footswitch 1
+        self.assertEqual((self.feet(ed), ed.cards[0].foot), (["MS 1959", hall, None, None], "has"))
+        self.until(lambda: switches(self.pedal.now) == [0, 3, 15, 15])
+        self.assertTrue(ed.changed and not self.pedal.writes)
+        ed.feet.feet[0].click()                                     # a footswitch is the same as its effect
+        self.until(lambda: switches(self.pedal.now) == [3, 15, 15, 15])
+        ed.cards[0].clip_action.emit("delete")
+        self.assertEqual(self.names(ed)[0], "MS 1959")
+        QTest.keyClick(ed.cards[0], Qt.Key_Escape)
+        self.assertEqual((ed.giving, ed.library.isEnabled(), ed.cards[0].foot), (False, True, None))
+        foot, k = ed.feet.feet[0], ed.sel                           # now it turns the effect on and off, as on the pedal
+        self.assertEqual((foot.toolTip(), ed.slots[2].on), (f"Footswitch 1: desligar {hall}", True))
+        foot.click()
+        self.until(lambda: not self.pedal.now.blocks[3].on)
+        self.assertEqual((ed.sel, ed.slots[2].on, ed.changed, foot.toolTip()), (k, False, True, f"Footswitch 1: ligar {hall}"))
+        self.assertTrue(ed.chain.items[2].font().strikeOut())
+        foot.click()
+        self.until(lambda: self.pedal.now.blocks[3].on)
+        self.assertEqual(self.feet(ed), [hall, None, None, None])
+        ed.cards[2].click()
+        self.assertEqual((ed.sel, "footswitch 1" in ed.fx_text.text()), (2, True))
+        ed.btn_left.click()                                         # and it goes along
+        self.until(lambda: switches(self.pedal.now) == [2, 15, 15, 15])
+        self.quiet()
+        ed.btn_store.click()
+        self.until(lambda: not ed.storing and ed.live == "on")
+        self.assertEqual((switches(self.pedal.stored[57]), self.feet(ed)[0], ed.changed), ([2, 15, 15, 15], hall, False))
+
+    def test_four_footswitches_at_most(self):
+        ed = self.editor()
+        ed.patch = patch(WAH, *[DELAY] * 5, fields=[*zip(gc.SWITCHES, (4,) * 4, (0, 1, 2, 3))])
+        self.pedal.now = copy.deepcopy(ed.patch)
+        ed._show()
+        ed.btn_feet.click()
+        self.assertEqual([c.foot for c in ed.cards], ["has"] * 4 + ["cannot"] * 5)
+        self.assertIn("Os 4 estão em uso", ed.hint.text())
+        ed.cards[5].click()
+        self.assertEqual(gc.on_foot(ed.patch), [0, 1, 2, 3])
+        ed.cards[0].click()
+        self.assertEqual((gc.on_foot(ed.patch), ed.cards[5].foot), ([1, 2, 3], "can"))
+        self.pick(ed, 57)
+        self.pedal.step_on(58)                                      # another patch on the pedal: the mode ends
+        self.until(lambda: ed.number == 58 and ed.live == "on")
+        self.assertEqual((ed.giving, ed.btn_feet.text()), (False, "Editar footswitches"))
 
     def other_effects(self, ed, name):
         """The reverb replaced live."""
@@ -405,6 +481,59 @@ class LibraryTest(live.LiveEditorTest):
         drag(0, c.x() + c.width() - 4)                              # after the amp
         self.assertEqual(self.names(ed)[:3], ["", "MS 1959", hall])
         self.assertIsNone(ed.strip.floating)
+
+    def test_small_chain(self):
+        ed = self.editor()
+        self.win.resize(1500, 1000)
+        self.win.show()
+        self.addCleanup(self.win.hide)
+        self.quiet(0.1)
+
+        def shown():
+            return [b.text() for b in ed.chain.items]
+
+        def same():
+            self.assertEqual(shown(), [n or "Vazio" for n in self.names(ed)])
+            self.assertEqual([b.isVisible() for b in ed.chain.all_items], [k < len(ed.slots) for k in range(9)])
+
+        def drag(a, x, drop=True):
+            item, start = ed.chain.items[a], QPoint(12, 10)
+            QTest.mousePress(item, Qt.LeftButton, Qt.NoModifier, start)
+            at = ed.chain.mapFrom(item, start)
+            for f in (0.3, 0.7, 1, 1):
+                self.move(item, item.mapFrom(ed.chain, QPoint(at.x() + round((x - at.x()) * f), at.y())))
+            if drop:
+                QTest.mouseRelease(item, Qt.LeftButton)
+            return item
+        same()
+        ed.chain.items[2].click()
+        self.assertEqual((ed.sel, ed.chain.items[2].property("sel"), ed.chain.items[0].property("sel")), (2, True, False))
+        first = next(k for k, s in enumerate(ed.slots) if s.effect)
+        on = ed.slots[first].on
+        ed.cards[first].power.click()                               # turned off: crossed out
+        self.assertEqual((ed.chain.items[first].font().strikeOut(), ed.chain.items[first].property("off")), (on, on))
+        before = self.names(ed)
+        c = ed.chain.items[2]
+        drag(0, c.x() + c.width() // 2)                             # onto another: they swap, on the pedal too
+        self.assertEqual(self.names(ed)[:3], [before[2], before[1], before[0]])
+        same()
+        self.quiet(0.1)
+        now, c = self.names(ed), ed.chain.items[2]
+        drag(0, c.x() + c.width() + 3)                              # between two: it goes there
+        self.assertEqual(self.names(ed)[:3], [now[1], now[2], now[0]])
+        same()
+        self.quiet(0.1)
+        now, c = self.names(ed), ed.chain.items[2]
+        item = drag(0, c.x() + c.width() // 2, drop=False)
+        ed._show()                                                  # the pedal told of something meanwhile: the drag ends
+        QTest.mouseRelease(item, Qt.LeftButton)
+        self.assertEqual((self.names(ed), ed.chain.floating), (now, None))
+        self.assertLess(ed.chain.minimumSizeHint().width(), 9 * 98)  # never what makes the page wide
+        ed.btn_feet.click()                                         # while giving footswitches it does what the effects do
+        k = next(k for k, s in enumerate(ed.slots) if s.effect)
+        self.assertFalse(ed.chain.drag_enabled)
+        ed.chain.items[k].click()
+        self.assertIn(ed.slots[k].effect.name, self.feet(ed))
 
     def move(self, w, pos):
         self.app.sendEvent(w, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(w.mapToGlobal(pos)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))

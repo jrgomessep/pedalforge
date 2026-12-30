@@ -874,10 +874,13 @@ class LiveEditorTest(unittest.TestCase):
         ed = self.imported()
 
         def ask(*a):
-            ed._opened(58, copy.deepcopy(self.pedal.stored[58]), True)
+            other = copy.deepcopy(self.pedal.stored[58])
+            other.shown = {}                                    # as g6_control.Control.now gives it
+            ed._opened(58, other, True)
             return g6_editor.QMessageBox.Yes
         with mock.patch.object(g6_editor.QMessageBox, "question", ask):
             ed.btn_import.click()
+        self.assertEqual((ed.number, ed.name.text()), (58, self.pedal.stored[58].name))
         self.quiet()
         self.assertEqual(self.pedal.plays, 0)
 

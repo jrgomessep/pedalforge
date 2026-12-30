@@ -15,7 +15,7 @@ PEDAL, SEND, RETURN = 33, 117, 139                   # the masks that follow fro
 MASKS = (*range(0, 77, MASK), *range(117, 194, MASK))
 VIEW, VIEW_BITS = 85, 20                             # the five blocks on the pedal's screen, 4 bits each
 VIEW_START = 0x43210
-SWITCHES, NONE = (228, 232, 236, 240), 15            # the block of each footswitch, 4 bits
+SWITCHES, NONE = (228, 232, 236, 240), 15            # the block of each footswitch, 4 bits: see on_foot()
 FX_LOOP, FX_SEND, FX_RETURN = 0x1A000020, 0x1A000023, 0x1A000026
 PEDALS = 0x0B
 LEAST = 7                                            # blocks of a new patch: the screen starts with five of them
@@ -71,8 +71,29 @@ def masks_of(effect_id):
     return out
 
 
-def arranged(patch, order):
-    """A copy of the patch with these units (nine blocks in all) in place of its own."""
+def on_foot(patch):
+    """The blocks with a footswitch, from footswitch 1 on. As on the pedal's screen (0xC0B27890, and so in the 240 patches of a real G6)
+    each is the first block of an effect, only once, and they are in the order of the chain, with no footswitch free in between."""
+    settings = int.from_bytes(patch._parts[PRM2], "little")
+    return [k for k in (settings >> s & 15 for s in SWITCHES) if k != NONE]
+
+
+def switch(patch, k):
+    """The patch with a footswitch for unit k, or without the one it has. None: the place is empty or the four are taken."""
+    order = units(patch)
+    at, feet = sum(u.span for u in order[:k]), on_foot(patch)
+    if at in feet:
+        feet.remove(at)
+    elif order[k].empty or len(feet) >= len(SWITCHES):
+        return None
+    else:
+        feet.append(at)
+    return arranged(patch, order, feet)
+
+
+def arranged(patch, order, feet=None):
+    """A copy of the patch with these units (nine blocks in all) in place of its own. feet: the blocks of the patch to have a footswitch,
+    when not the same."""
     blocks = [b for u in order for b in u.blocks]
     if len(blocks) != MAX_BLOCKS:
         raise ValueError(f"{len(blocks)} blocks")
@@ -81,17 +102,20 @@ def arranged(patch, order):
 
     def read(at, bits):
         return settings >> at & (1 << bits) - 1
-    at, to, masks = 0, {}, dict.fromkeys(MASKS, 0)
+    feet = on_foot(patch) if feet is None else feet
+    at, to, masks, pressed = 0, {}, dict.fromkeys(MASKS, 0), []
     for u in order:
         for i, old in enumerate(u.was):
             to[old] = at + min(i, u.span - 1)
             for m in () if u.other else MASKS:
                 masks[m] |= (read(m, MASK) >> old & 1) << to[old]
+        if not u.empty and any(old in feet for old in u.was):
+            pressed.append(at)
         at += u.span
     for m in (PEDAL, SEND, RETURN):
         masks[m] = sum(1 << k for k, b in enumerate(blocks) if m in masks_of(b.effect))
     fields = [(m, MASK, v) for m, v in masks.items()] + [(VIEW, VIEW_BITS, VIEW_START)]
-    fields += [(s, 4, to.get(read(s, 4), NONE)) for s in SWITCHES]
+    fields += [(s, 4, k) for s, k in zip(SWITCHES, pressed + [NONE] * len(SWITCHES))]
     for at, bits, value in fields:
         settings = settings & ~((1 << bits) - 1 << at) | value << at
     out._parts[PRM2] = settings.to_bytes(len(patch._parts[PRM2]), "little")
