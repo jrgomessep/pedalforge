@@ -6,18 +6,20 @@ import math
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEventLoop, QPointF, QRegularExpression, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEventLoop, QPoint, QPointF, QRegularExpression, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QRegularExpressionValidator
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
                                QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from . import settings, theme
+from . import g6_tone, settings, theme
+from .ai_panel import AiPanel
 from .editor import ChainStrip, DropDelegate, DspMeter, PatchList, Toggle, WheelSlider, fold, popup_menu
 from .firmware import frame, label, restyle
 from .g6_board import GROUPS, SLOTS, ChainRow, FootRow, SlotCard, chain
 from .g6_library import Entry, Library
 from .g6_looks import light_of
 from .g6_page import g6_catalogue, g6_chain, g6_control, g6_patch, nam_file, nam_setup, ptcf
+from .g6_rhythm import RhythmPanel
 from .i18n import t
 
 BANK = 4
@@ -96,6 +98,7 @@ class G6Patches(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(self._main())
+        self.page_scroll = scroll
         row.addWidget(scroll, 1)
         self.source.changed.connect(self._follow)
         self.pedal.opened.connect(self._opened)
@@ -103,6 +106,8 @@ class G6Patches(QWidget):
         self.pedal.knob.connect(self._turned_there)
         self.pedal.autosave.connect(self._autosave_is)
         self.pedal.tempo.connect(self._tempo_is)
+        self.pedal.rhythm.connect(self._rhythm_is)
+        self.pedal.beat.connect(self.rhythm.show_playing)
         self.pedal.moving.connect(self._moving)
         self.pedal.not_played.connect(self._not_played)
         self.pedal.stored.connect(self._stored)
@@ -216,6 +221,15 @@ class G6Patches(QWidget):
         col.addWidget(self.name)
         row.addLayout(col)
         row.addStretch(1)
+        self.btn_ai = QPushButton(t("✨ Criar timbre com IA", "✨ Make a tone with AI"))
+        self.btn_ai.setToolTip(t("Descreva o som e o seu equipamento: a IA propõe um patch, que toca na hora sem gravar.",
+                                 "Describe the sound and your gear: the AI proposes a patch, which plays right away without being stored."))
+        self.btn_rhythm = QPushButton(t("Ritmo", "Rhythm"))
+        self.btn_rhythm.setToolTip(t("A bateria da G6 e os ajustes do looper", "The G6's drum machine and the looper's settings"))
+        for b, name in ((self.btn_ai, "ai"), (self.btn_rhythm, "rhythm")):
+            b.setCheckable(True)
+            b.clicked.connect(lambda on, name=name: self._open_panel(name if on else None))
+            row.addWidget(b, 0, Qt.AlignBottom)
         self.btn_read = QPushButton(t("Ler de novo", "Read again"))
         self.btn_read.setToolTip(t("Lê de novo todos os patches da G6", "Reads all the G6's patches again"))
         self.btn_read.clicked.connect(self.source.read_again)
@@ -341,6 +355,14 @@ class G6Patches(QWidget):
         self.library.refused.connect(lambda text: self.win.statusBar().showMessage(text, 6000))
         self.library.fit_only_set.connect(self._set_fit_only)
         row.addWidget(self.library, 2)
+        self.ai, self.rhythm = AiPanel(self), RhythmPanel()   # they take the library's place while open
+        self.beating = False                                  # the rhythm was started here
+        self.rhythm.play.connect(self._beat)
+        self.rhythm.changed.connect(self.pedal.set_rhythm)
+        for w in (self.ai, self.rhythm):
+            w.closed.connect(lambda: self._open_panel(None, asked=True))
+            w.hide()
+            row.addWidget(w, 2)
         cv.addLayout(row)
         v.addWidget(self.content)
         v.addStretch(1)
@@ -354,6 +376,7 @@ class G6Patches(QWidget):
             self.patches = [ptcf.Patch(data) for data in self.state.stored]
             self.patch, self.shown, self.live = copy.deepcopy(self.patches[self.number - 1]), {}, "off"
             self.new_name, self.backup = None, None
+            self.ai.let_go()
             self.entries = self._effects()
             self._fill_list()
             self._show()
@@ -429,6 +452,10 @@ class G6Patches(QWidget):
             return
         self.strip.drag_enabled = self.chain.drag_enabled = ready and not self.giving
         self.library.setEnabled(ready and not self.giving)
+        self.ai.setEnabled(ready and not self.giving)
+        self.rhythm.setEnabled(ready)
+        self.btn_ai.setEnabled(self.btn_ai.isChecked() or ready and not self.giving)
+        self.btn_rhythm.setEnabled(self.btn_rhythm.isChecked() or ready)
         self.fx_card.setEnabled(not self.giving)
         self.btn_feet.setEnabled(ready)
         self.btn_feet.setChecked(self.giving)
@@ -911,6 +938,7 @@ class G6Patches(QWidget):
     def discard(self):
         if self.live != "on" or not self.changed:
             return
+        self.ai.let_go()
         want = self.patches[self.number - 1]
         self.undoing, self.new_name = True, None
         self.pedal.undo(self.number, copy.deepcopy(want))
@@ -936,6 +964,8 @@ class G6Patches(QWidget):
         """The pedal is in this patch. loaded: it has just read it from its memory, so this is what is stored there."""
         if self.live == "off":
             return
+        if loaded or number != self.number:
+            self.ai.let_go()
         known = self.patch if number == self.number and not loaded else self.patches[number - 1]
         if patch.name == known.name:                         # the pedal leaves the texts out
             patch.texts = known.texts
@@ -958,8 +988,74 @@ class G6Patches(QWidget):
         self.autosave.setChecked(bool(on))
         self._banner()
 
+    # ------------------------------------------------------------ the panels in place of the library
+    tone = g6_tone
+
+    def _open_panel(self, name, asked=False):
+        """name: "ai", "rhythm" or None (the library). A tone not used yet is asked about first, unless it was already."""
+        if name != "ai" and not asked and not self.ai.isHidden() and self.live == "on" and not self.ai.ask_close():
+            name = "ai"                                      # Cancelar: it stays open
+        if name == "ai" and self.ai.isHidden():
+            self.ai.load_setup()
+        for b, w, key in ((self.btn_ai, self.ai, "ai"), (self.btn_rhythm, self.rhythm, "rhythm")):
+            b.setChecked(name == key)
+            w.setVisible(name == key)
+        self.library.setVisible(name is None)
+        self.pedal.watch_rhythm(name == "rhythm")
+        self._banner()
+        if name:
+            self._reveal(self.ai if name == "ai" else self.rhythm)
+
+    def _reveal(self, w):
+        """Scrolls down to w once it is laid out: in a small window it is below the chain."""
+        def go():
+            if not w.isVisible():
+                return
+            top, view, bar = w.mapTo(self.page_scroll.widget(), QPoint()).y(), self.page_scroll.viewport().height(), self.page_scroll.verticalScrollBar()
+            bar.setValue(max(bar.value(), min(top - 14, top + w.height() + 14 - view)))
+        QTimer.singleShot(0, self, lambda: QTimer.singleShot(0, self, go))
+
+    @property
+    def program(self):
+        return self.number
+
+    def ai_ready(self):
+        return self.live == "on" and not self.storing
+
+    def ai_context(self):
+        return g6_tone.Context.of(self.state)
+
+    def ai_original(self):
+        """The open patch as the pedal has it now, with the name typed here."""
+        self._ask_pedal()
+        patch = copy.deepcopy(self.patch)
+        patch.name = self.new_name or patch.name
+        return patch
+
+    def ai_show(self, patch):
+        """The assistant's preview, or the patch it gives back: the G6 plays it without storing it."""
+        def change(_):
+            self.new_name = None
+            return copy.deepcopy(patch), 0
+        if self._rebuild(change) and patch is not self.ai.original:
+            self._reveal(self.ai.result)
+
+    def _beat(self, on):
+        self.beating = on
+        self.pedal.play_rhythm(on)
+
+    def hush(self):
+        """The window closes, or goes to another pedal: a rhythm started here does not go on without it."""
+        if self.beating and self.live == "on":
+            self._beat(False)
+
+    def _rhythm_is(self, state):
+        if state is not None:
+            self.rhythm.show_state(state)
+
     def _tempo_is(self, bpm):
         """Shown without sending it back. A number being typed is left alone."""
+        self.rhythm.show_tempo(bpm)
         self.tempo_row.setVisible(bpm is not None)
         if bpm is not None and not self.tempo.lineEdit().isModified():
             self.tempo.blockSignals(True)
@@ -1014,6 +1110,9 @@ class G6Patches(QWidget):
         if self.storing:
             self._end_storing()
         self.live, self.new_name, self.backup = "off", None, None
+        self.ai.let_go()
+        self.beating = False
+        self.rhythm.show_playing(None)
         self.source.gone(error)
         self._show()
 

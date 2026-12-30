@@ -49,6 +49,9 @@ class Context:
         found = [g6_catalogue.effect(i) for i in ids if self.state.has_effect(i) and self.state.load_of(i) is not None]
         return {e.name: e for e in found if e.id not in nam_setup.IDS or self.captures}
 
+    def use_text(self, checked):
+        return f"DSP {nam_setup.percent(checked.dsp)}%"
+
     @property
     def captures(self):
         """{number: name} of the NAM captures on the pedal."""

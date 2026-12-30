@@ -182,6 +182,7 @@ class MainWindow(QMainWindow):
             return
         if not self.g6_patches.leave(t("Ao trocar de pedaleira", "When you change pedals")):
             return
+        self.g6_patches.hush()
         self.g6_live.stop()
         self.editor_page.before_disconnect()
         self.live.disconnect()
@@ -213,6 +214,7 @@ class MainWindow(QMainWindow):
             e.ignore()
             return
         self.g6_page.stop_reading()
+        self.g6_patches.hush()
         self.g6_live.stop()
         self.editor_page.before_disconnect()
         self.live.disconnect()

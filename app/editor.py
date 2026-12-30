@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGraphicsDropS
                                QStyleOptionButton, QStyleOptionViewItem, QStylePainter, QVBoxLayout, QWidget)
 
 from .i18n import num, t
-from . import effects, patch, settings, theme
+from . import ai_tone, effects, patch, settings, theme
 from .ai_panel import AiPanel
 from .board import Board, ChainLevel, final_order, plan_drop
 from .widgets import Toggle
@@ -1339,6 +1339,14 @@ class EditorPage(QWidget):
         self.ai.patch_left()
 
     # ------------------------------------------------------------ tone assistant
+    tone = ai_tone
+
+    def ai_ready(self):
+        return self.patch is not None
+
+    def ai_original(self):
+        return copy.deepcopy(self.patch)
+
     def _ai_open(self, on):
         if not on and not self.ai.isHidden() and not self.ai.ask_close():    # an unused tone: Cancelar keeps it open
             self.btn_ai.blockSignals(True)
@@ -1347,13 +1355,14 @@ class EditorPage(QWidget):
             return
         if not on:
             self.ai.release()                           # a request running is dropped, a preview undone
+        if on:
+            self.ai.load_setup()
         self.ai.setVisible(on)
         self.t_library.setVisible(not on)
         if self.btn_ai.isChecked() != on:
             self.btn_ai.setChecked(on)
 
     def ai_context(self):
-        from . import ai_tone
         hosts, rig = settings.ai_rig(self.win.cfg, self.spec.pedal)     # with what was told by hand in Configurações
         files = {}
         for k, v in (rig.get("ir_files") or {}).items():

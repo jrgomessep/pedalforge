@@ -39,7 +39,8 @@ class LivePedal:
         self.queue, self.sent, self.autosave, self.bpm = queue.Queue(), [], 0, 214
         self.bank, self.block, self.deaf, self.stubborn, self.gone, self.unplugged = 0, None, set(), False, False, False
         self.pc, self.writing, self.writes, self.fault = False, None, 0, ""
-        self.plays, self.screen = 0, None
+        self.plays, self.screen, self.beat = 0, None, None
+        self.drums = dict(pattern=0, volume=80, count=1, ending=0, loop=78)
         self.load(slot)
 
     def load(self, slot):
@@ -105,7 +106,15 @@ class LivePedal:
         elif b == b"\x64\x0a":
             r = bytearray(56)
             r[:2], r[2:4], r[9] = b"\x64\x09", (self.bpm & 127, self.bpm >> 7), self.autosave
+            for name, (_, at, _) in g6_control.RHYTHM.items():
+                r[at] = self.drums[name]
             self.say(bytes(r))
+        elif b in (g6_control.START, g6_control.STOP):       # it says nothing back
+            self.beat = b == g6_control.START
+        elif b[:4] == b"\x64\x20\0\x64" and 0x5A <= b[4] <= 0x5F:
+            name = next(n for n, (p, _, _) in g6_control.RHYTHM.items() if p == b[4])
+            self.drums[name] = g6_read.number(b[5:])
+            self.say(b"\x64\x20\x01" + b[3:])
         elif b[:5] == b"\x64\x20\0\x64\x0f":
             self.autosave = b[5]
             self.say(b"\x64\x20\x01" + b[3:])
@@ -184,6 +193,8 @@ class ControlTest(unittest.TestCase):
     def test_only_these_messages_go_out(self):
         for body in ("64 20 00 00 00 01 00 00 00 00", "64 20 00 08 01 01 00 00 00 00", "64 20 00 09 02 01 00 00 00 00", "64 12", "52",
                      "64 20 00 64 01 09 00 00 00 00", "64 20 00 64 02 27 00 00 00 00", "64 20 00 64 02 7B 01 00 00 00", "64 20 00 64 00 50 00 00 00 00", "64 20 00 5C 00 01 00 00 00 00", "28", "56", "57",
+                     "64 20 00 64 61 00 00 00 00 00", "64 20 00 64 60 00 00 00 00 00", "64 20 00 5C 01 01 00 00 00 00", "64 20 00 64 5A 44 00 00 00 00",
+                     "64 20 00 64 5B 65 00 00 00 00", "64 20 00 64 5E 03 00 00 00 00", "64 20 00 64 5D 01 00 00 00 00",
                      "64 20 00 64 0F 02 00 00 00 00", "64 20 00 64 0F 01 01 00 00 00", "64 20 00 64 0E 01 00 00 00 00",
                      "64 20 00 00 02 01 00 00 00", "45 00 00 00 00 00 00"):
             with self.assertRaises(g6_read.G6Error, msg=body):

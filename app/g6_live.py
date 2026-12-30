@@ -23,6 +23,8 @@ class G6Live(QObject):
     knob = Signal(int, int, int)             # block, index, value: turned on the pedal
     autosave = Signal(object)                # the pedal's AUTOSAVE: True, False or None (not known)
     tempo = Signal(object)                   # the pedal's tempo in BPM, or None (not known)
+    rhythm = Signal(object)                  # {name of g6_control.RHYTHM: value}, or None (not known)
+    beat = Signal(bool)                      # the rhythm was told to play or to stop
     moving = Signal()                        # another patch was chosen on the pedal: opened comes next
     not_played = Signal()                    # the pedal did not take the patch of play(): what it has comes next
     stored = Signal(object, object)          # {number: bytes}, the backup file: opened comes next
@@ -36,8 +38,9 @@ class G6Live(QObject):
         super().__init__(parent)
         self.lock = threading.Lock()
         self.thread, self.stopping, self.gone = None, threading.Event(), None      # gone: the session that lost the pedal
-        self.session = self.edits = self.selects = self.tempos = 0     # an event of another session, or read before the last edit, is old news
+        self.session = self.edits = self.selects = self.tempos = self.rhythms = 0     # an event of another session, or read before the last edit, is old news
         self.jobs = {}                       # in the order to do them
+        self.watching = False                # the rhythm is on screen: read every so often, as the pedal does not tell of its changes
         self._event.connect(self._dispatch)
 
     # ------------------------------------------------------------ window side
@@ -99,9 +102,25 @@ class G6Live(QObject):
             self.tempos += 1
             self.jobs[("tempo",)] = (bpm, self.tempos)
 
+    def set_rhythm(self, name, value):
+        with self.lock:
+            self.rhythms += 1
+            self.jobs[("rhythm", name)] = (value, self.rhythms)
+
+    def play_rhythm(self, on):
+        with self.lock:                      # after what was asked before it
+            self.jobs.pop(("beat",), None)
+            self.jobs[("beat",)] = on
+
+    def watch_rhythm(self, on):
+        self.watching = on
+        if on:
+            with self.lock:
+                self.jobs.setdefault(("rhythm", None), (None, self.rhythms))
+
     def _drop(self, *keep):
         """Forgets what was asked for the patch that is being left. With the lock taken."""
-        self.jobs = {k: v for k, v in self.jobs.items() if k[0] in ("autosave", "tempo", *keep)}
+        self.jobs = {k: v for k, v in self.jobs.items() if k[0] in ("autosave", "tempo", "rhythm", "beat", *keep)}
 
     def check(self):
         """Asks for the open patch as it is now: patch comes."""
@@ -147,7 +166,8 @@ class G6Live(QObject):
             self.lost.emit(data)
         elif kind in ("stored", "not_stored", "all_read", "progress"):
             getattr(self, kind).emit(*data)
-        elif kind == "autosave" or edits == (self.tempos if kind == "tempo" else self.selects if kind in ("opened", "moving") else self.edits):
+        elif kind in ("autosave", "beat") or edits == (self.tempos if kind == "tempo" else self.rhythms if kind == "rhythm" else
+                                             self.selects if kind in ("opened", "moving") else self.edits):
             getattr(self, kind).emit(*data)
 
     # ------------------------------------------------------------ the thread
@@ -208,6 +228,12 @@ class G6Live(QObject):
                 self._event.emit(session, 0, "autosave", (c.set_autosave(value),))
             elif key[0] == "tempo":
                 self._event.emit(session, value[1], "tempo", (c.set_tempo(value[0]),))
+            elif key[0] == "rhythm":
+                now = c.rhythm() if key[1] is None else c.set_rhythm(key[1], value[0])
+                self._event.emit(session, value[1], "rhythm", (now,))
+            elif key[0] == "beat":
+                c.play_rhythm(value)
+                self._event.emit(session, 0, "beat", (value,))
             else:
                 if key[0] == "knob":
                     c.set(*key[1:], value)
@@ -231,6 +257,9 @@ class G6Live(QObject):
             elif time.monotonic() - heard > ALIVE:            # raises when it was turned off or unplugged: nothing else would tell
                 if (now := self._still_there(c)) != at:
                     c.heard.append(("patch", now))
+                if self.watching:
+                    asked = self.rhythms                      # before it is read: one asked meanwhile is newer
+                    self._event.emit(session, asked, "rhythm", (c.rhythm(),))
                 heard = time.monotonic()
             for kind, what in c.events(0 if key else 0.03):
                 if kind in ("autosave", "tempo"):

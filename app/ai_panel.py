@@ -37,6 +37,7 @@ class AiPanel(QFrame):
     def __init__(self, editor):
         super().__init__()
         self.ed = editor
+        self.tone = editor.tone      # what knows the pedal: ai_tone, or g6_tone with the same functions
         self.cfg = editor.win.cfg
         self.setObjectName("card")
         self.ctx = None              # ai_tone.Context of the tone being made
@@ -155,8 +156,9 @@ class AiPanel(QFrame):
         tv.setSpacing(6)
         self.tip_text = _label("", None)
         tv.addWidget(self.tip_text)
-        b = QPushButton(t("Abrir Firmware (NAM e CabIR)", "Open Firmware (NAM and CabIR)"))
-        b.setToolTip(t("A aba onde você carrega capturas NAM e IRs de caixa na pedaleira",
+        b = QPushButton(self._firmware_text())
+        b.setToolTip(t("A aba onde você carrega capturas NAM na pedaleira", "The tab where you load NAM captures into the pedal") if self.g6 else
+                     t("A aba onde você carrega capturas NAM e IRs de caixa na pedaleira",
                        "The tab where you load NAM captures and cabinet IRs into the pedal"))
         b.clicked.connect(self._open_rig)
         tr = QHBoxLayout()
@@ -205,7 +207,26 @@ class AiPanel(QFrame):
         self.btn_gear.setChecked(not s.guitar)
         self.refresh_mode()
 
+    @property
+    def g6(self):
+        return self.tone is not ai_tone
+
+    def _firmware_text(self):
+        return t("Abrir Firmware (NAM)", "Open Firmware (NAM)") if self.g6 else t("Abrir Firmware (NAM e CabIR)", "Open Firmware (NAM and CabIR)")
+
     # ------------------------------------------------------------ state
+    def load_setup(self):
+        """The gear as it was saved, maybe in the panel of another pedal."""
+        s = ai_tone.Setup.from_cfg(self.cfg.get("ai_setup"))
+        for w, text in ((self.guitar, s.guitar), (self.pickup_model, s.pickup_model), (self.amp, s.amp), (self.notes, s.notes)):
+            w.setText(text)
+        for w, k in ((self.pickups, ai_tone.PICKUPS.index(s.pickups)), (self.output, ai_tone.OUTPUTS.index(s.output))):
+            w.blockSignals(True)
+            w.setCurrentIndex(k)
+            w.blockSignals(False)
+        self.btn_gear.setChecked(not s.guitar)
+        self._gear_title()
+
     def setup(self):
         return ai_tone.Setup(guitar=self.guitar.text().strip(), pickups=self.pickups.currentData(),
                              pickup_model=self.pickup_model.text().strip(), output=self.output.currentData(),
@@ -234,6 +255,8 @@ class AiPanel(QFrame):
     def sender(self):
         """How the messages reach the AI: an add-on's sender when it is available, copy and paste otherwise."""
         s = extensions.tone_sender
+        if self.g6 and not getattr(s, "g6", False):              # it would send the rules of the G3 and G5
+            return PASTE
         return s if s is not None and s.available(self) else PASTE
 
     def run_dialog(self, dlg):
@@ -259,19 +282,19 @@ class AiPanel(QFrame):
         cur = self.ed.patch if self.from_current.isChecked() else None
         if self.original is not None and cur is not None:       # the open patch, not a preview
             cur = self.original
-        return ai_tone.user_message(ctx, self.setup(), self.request.toPlainText(), lang(), cur)
+        return self.tone.user_message(ctx, self.setup(), self.request.toPlainText(), lang(), cur)
 
     def paste_request(self):
         """The whole request as one text for an AI chat (the modal copies it)."""
         ctx = self.ed.ai_context()
         cur = (self.original or self.ed.patch) if self.from_current.isChecked() else None
-        return ai_tone.copy_paste_prompt(ctx, self.setup(), self.request.toPlainText(), lang(), cur)
+        return self.tone.copy_paste_prompt(ctx, self.setup(), self.request.toPlainText(), lang(), cur)
 
     def _go(self):
         if not self.request.toPlainText().strip():
             self.status.setText(t("Descreva o som que você quer.", "Describe the sound you want."))
             return
-        if self.ed.patch is None:
+        if not self.ed.ai_ready():
             self.status.setText(t("Conecte a pedaleira e abra um patch primeiro.", "Connect the pedal and open a patch first."))
             return
         self._save_setup()
@@ -298,6 +321,10 @@ class AiPanel(QFrame):
     # ------------------------------------------------------------ answers
     def handle_answer(self, txt):
         """An answer from the AI (pasted, or brought by a sender): a new version, or a correction request."""
+        if not self.ed.ai_ready():                               # gone while the player was at the AI's chat
+            self.status.setText(t("A pedaleira não está conectada. Conecte e gere o timbre de novo.",
+                                  "The pedal is not connected. Connect it and make the tone again."))
+            return
         try:
             answer = ai_tone.parse_answer(txt)
         except ai_tone.AnswerError:
@@ -307,7 +334,7 @@ class AiPanel(QFrame):
                             "PedalForge reads (a JSON block). Maybe only part of the answer was copied."),
                           ["your answer had no JSON patch; answer with the patch as JSON"])
             return
-        checked = ai_tone.check(answer, self.ed.ai_context(), self.setup())
+        checked = self.tone.check(answer, self.ed.ai_context(), self.setup())
         if not checked.ok:
             self._correct(t("A resposta da IA tem problemas", "The AI's answer has problems"),
                           t("O timbre usa algo que a sua pedaleira não aceita (efeito que não existe, DSP demais, "
@@ -324,9 +351,9 @@ class AiPanel(QFrame):
     # ------------------------------------------------------------ versions and preview
     def _add_version(self, checked):
         if self.original is None:
-            self.original = copy.deepcopy(self.ed.patch)
+            self.original = self.ed.ai_original()
             self.original_n = self.ed.program
-        p = ai_tone.to_patch(checked, self.ed.ai_context(), self.original)
+        p = self.tone.to_patch(checked, self.ed.ai_context(), self.original)
         self.versions.append((checked, p))
         self._fill_versions()
         self._pick_version(len(self.versions) - 1)
@@ -361,7 +388,7 @@ class AiPanel(QFrame):
         if not acts:
             b = box.addButton(t("Procurar no TONE3000", "Browse TONE3000"), QMessageBox.ActionRole)
             acts[b] = self._t3k
-        go = box.addButton(t("Abrir Firmware (NAM e CabIR)", "Open Firmware (NAM and CabIR)"), QMessageBox.AcceptRole)
+        go = box.addButton(self._firmware_text(), QMessageBox.AcceptRole)
         acts[go] = self._open_rig
         box.addButton("OK", QMessageBox.RejectRole)
         clicked = self.run_alert(box)
@@ -394,8 +421,11 @@ class AiPanel(QFrame):
         checked, p = self.versions[k]
         if self.vgroup.button(k):
             self.vgroup.button(k).setChecked(True)
-        lim = self.ctx.limit_for(e for e, _, _ in checked.slots) if self.ctx else 0
-        self.title.setText(f"{p.name} · DSP {num(checked.dsp, 1)} / {num(lim, 0)}")
+        if self.g6:
+            use = self.ctx.use_text(checked)
+        else:
+            use = f"DSP {num(checked.dsp, 1)} / {num(self.ctx.limit_for(e for e, _, _ in checked.slots) if self.ctx else 0, 0)}"
+        self.title.setText(f"{p.name} · {use}")
         self.summary.setText(checked.summary)
         self.why.setText("\n".join("• " + w for w in checked.why))
         self.warn.setText("\n".join("⚠ " + w for w in checked.warnings))
@@ -413,8 +443,8 @@ class AiPanel(QFrame):
         kind (a pedal into an amp's input, an amp otherwise); term: what the AI says to search for."""
         self._open_rig()
         out = self.setup().output
-        self.ed.win.firmware_page.t3k_nam("pedal" if out == "amp_input" else "amp" if out == "fx_return" else None,
-                                          term)
+        kind = "pedal" if out == "amp_input" else "amp" if out == "fx_return" else None
+        self.ed.win.firmware_page.t3k_nam(kind, term, (lambda path: self.ed.win.g6_page.add([path])) if self.g6 else None)
 
     def _t3k_ir(self, term=""):
         """The tip's "Procurar IR no TONE3000": the CabIR page and TONE3000's picker for a cabinet IR."""
@@ -432,7 +462,7 @@ class AiPanel(QFrame):
             return
         msg = ai_tone.adjust_message(text)
         if self.current != len(self.versions) - 1:       # adjusting an older version: say which
-            d = ai_tone.describe_patch(self.versions[self.current][1], self.ctx)
+            d = self.tone.describe_patch(self.versions[self.current][1], self.ctx)
             msg = (f"Start from version {self.current + 1} instead of the last one: "
                    + json.dumps(d, ensure_ascii=False) + "\n" + msg)
         self.adjust.clear()
@@ -457,6 +487,13 @@ class AiPanel(QFrame):
         if self.original is not None and self.ed.program != self.original_n:
             self.original, self.original_n = None, -1
             self.result.hide()
+
+    def let_go(self):
+        """The open patch was stored, or is as stored again: there is no preview to undo."""
+        if self.original is not None:
+            self.original, self.original_n = None, -1
+            self.result.hide()
+            self.status.setText("")
 
     def release(self):
         """Lets go of the tone in progress: a preview gives the open patch back."""
@@ -495,8 +532,8 @@ class AiPanel(QFrame):
     def _show_sent(self):
         from PySide6.QtWidgets import QDialog, QDialogButtonBox
         ctx = self.ed.ai_context()
-        text = (ai_tone.system_prompt(ctx) + "\n----\n" + self.first_text()) if self.ed.patch is not None else \
-            ai_tone.system_prompt(ctx)
+        text = (self.tone.system_prompt(ctx) + "\n----\n" + self.first_text()) if self.ed.patch is not None else \
+            self.tone.system_prompt(ctx)
         d = QDialog(self)
         d.setWindowTitle(t("O que é copiado para a IA", "What is copied for the AI"))
         d.resize(760, 560)
@@ -585,6 +622,8 @@ def rig_tip(checked, ctx, setup):
         if checked.tip_note:
             parts.append(checked.tip_note)
         return head + " ".join(parts)
+    if not hasattr(ctx, "hosts"):                             # the G6: its amps have IRs already
+        return ""
     if any(e.id in ctx.hosts and not e.empty for e, on, _ in checked.slots if on):
         return ""                                             # it already plays the pedal's NAM or CabIR
     amp = next((e.name for e, on, _ in checked.slots if on and e.cat == "amp" and not e.custom), "")

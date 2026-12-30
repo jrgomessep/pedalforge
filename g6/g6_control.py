@@ -24,6 +24,19 @@ AUTOSAVE_AT, STATE_LEN = 9, 56
 TEMPO = b"\x64\x02"              # the same for the tempo in BPM: two bytes of 7 bits at TEMPO_AT (seen on a real G6).
 # One for the whole pedal, looper and rhythm included: not part of the patch
 TEMPO_AT, TEMPOS = 2, range(40, 251)
+# The rhythm and the looper, of the whole pedal too: {name: (parameter of 64 20 00 64, where it is in the answer to STATE, values)}.
+# Whether they are playing cannot be read, and what is changed on the pedal is not told. The looper's POSITION (61) and LOOP MODE erase
+# the loop, and its play message starts recording when it is empty: none of them goes out.
+RHYTHM = {"pattern": (0x5A, 37, range(68)), "volume": (0x5B, 38, range(101)), "count": (0x5C, 39, range(2)),
+          "ending": (0x5E, 41, range(3)), "loop": (0x5F, 42, range(101))}
+START, STOP = b"\x64\x20\x00\x5B\x00\x01\0\0\0\0", b"\x64\x20\x00\x5B\x01\x01\0\0\0\0"
+# The patterns by number, as in the manual (v2); a number is sent less 1
+PATTERNS = """GUIDE 8Beats1 8Beats2 8Beats3 16Beats1 16Beats2 16Beats3 Rock1 Rock2 Rock3 ROCKABLY R'n'R HardRock HeavyMtl MtlCore Punk
+FastPunk Emo TomTomBt Funk1 Funk2 FunkRock JazzFunk R&B1 R&B2 70's_Soul 90's_Soul Motown HipHop Disco Pop PopRock IndiePop EuroPop
+NewWave OneDrop Steppers Rockers Ska 2nd_Line Country Shuffle1 Shuffle2 Blues1 Blues2 Jazz1 Jazz2 Fusion Swing1 Swing2 Bossa1 Bossa2
+Samba1 Samba2 Breaks1 Breaks2 Breaks3 12/8_Grv Waltz JzWaltz1 JzWaltz2 CtWaltz1 CtWaltz2 5/4_Grv Metro3 Metro4 Metro5 Metro"""
+PATTERNS = tuple(name.replace("_", " ") for name in PATTERNS.split())
+METERS = {58: "12/8", **dict.fromkeys((59, 60, 61, 62, 63, 65), "3/4"), 64: "5/4", 67: "5/4", 68: ""}      # by number; the others: 4/4
 DISPLAY = bytes([0x64, 2, 0, MAX_BLOCKS - 1, 0])          # what the screen shows of every block
 PRESS, RELEASE = b"\x64\x20\x00\x5A\x00\x01\0\0\0\0", b"\x64\x20\x00\x5A\x00\x00\0\0\0\0"        # on/off of the selected block
 FIRST = 2                         # number of the first knob in the messages: 0 is on/off, 1 the kind of effect
@@ -44,7 +57,7 @@ def knob_message(block, index, value):
 
 
 def is_live(body):
-    if body in (EDITOR, PC_OFF, ACTIVE, OK, SLOT, STATE, DISPLAY, PRESS, RELEASE):
+    if body in (EDITOR, PC_OFF, ACTIVE, OK, SLOT, STATE, DISPLAY, PRESS, RELEASE, START, STOP):
         return True
     if len(body) != 10 or body[:3] != b"\x64\x20\x00" or max(body) > 0x7F:
         return False
@@ -54,6 +67,8 @@ def is_live(body):
         return number(body[5:]) in (0, 1)
     if body[3:5] == TEMPO:
         return number(body[5:]) in TEMPOS
+    if body[3] == 0x64:
+        return any(body[4] == p and number(body[5:]) in values for p, _, values in RHYTHM.values())
     return body[3] < MAX_BLOCKS and FIRST <= body[4] < FIRST + len(WIDTHS)
 
 
@@ -197,6 +212,22 @@ class Control(Reader):
         r = self.ask(STATE, lambda b: b[:2] == b"\x64\x09", "settings")
         bpm = r[TEMPO_AT] | r[TEMPO_AT + 1] << 7 if len(r) == STATE_LEN else 0
         return bpm if bpm in TEMPOS else None
+
+    def rhythm(self):
+        """{name of RHYTHM: value}; None when the answer is not as expected."""
+        r = self.ask(STATE, lambda b: b[:2] == b"\x64\x09", "settings")
+        out = {name: r[at] for name, (_, at, _) in RHYTHM.items()} if len(r) == STATE_LEN else {}
+        return out if out and all(out[name] in values for name, (_, _, values) in RHYTHM.items()) else None
+
+    def set_rhythm(self, name, value):
+        """What all of them are afterwards."""
+        message = bytes([0x64, RHYTHM[name][0]])
+        self.send(b"\x64\x20\0" + message + val5(value))
+        self.wait(lambda b: b[:5] == b"\x64\x20\x01" + message)
+        return self.rhythm()
+
+    def play_rhythm(self, on):
+        self.send(START if on else STOP)
 
     def set_tempo(self, bpm):
         """What it is afterwards."""
